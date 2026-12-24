@@ -1155,6 +1155,14 @@ export class ScreenClient {
   }
 
   _bindStageTouch() {
+    window.addEventListener("blur", () => {
+      this.touchState = null;
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") {
+        this.touchState = null;
+      }
+    });
     this.stage.addEventListener(
       "touchstart",
       (e) => {

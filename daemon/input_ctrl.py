@@ -269,12 +269,26 @@ class NativeInputBackend:
         self._virt_x = 0.0
         self._virt_y = 0.0
         self._virt_ts = 0.0
-        self._source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+        self._source = Quartz.CGEventSourceCreate(
+            getattr(
+                Quartz,
+                "kCGEventSourceStatePrivate",
+                Quartz.kCGEventSourceStateHIDSystemState,
+            )
+        )
 
     def _mouse_pos(self) -> tuple[float, float]:
         ev = self._Quartz.CGEventCreate(None)
         loc = self._Quartz.CGEventGetLocation(ev)
         return float(loc.x), float(loc.y)
+
+    def _clear_event_flags(self, *events: Any) -> None:
+        set_flags = getattr(self._Quartz, "CGEventSetFlags", None)
+        if set_flags is None:
+            return
+        for ev in events:
+            if ev is not None:
+                set_flags(ev, 0)
 
     def _effective_mouse_pos(self) -> tuple[float, float]:
         lock = getattr(self, "_cursor_lock", None)
@@ -351,6 +365,7 @@ class NativeInputBackend:
         )
         ev = Q.CGEventCreateMouseEvent(self._source, ev_type, (nx, ny), btn)
         if ev is not None:
+            self._clear_event_flags(ev)
             Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventDeltaX, int(round(dx)))
             Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventDeltaY, int(round(dy)))
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
@@ -369,6 +384,7 @@ class NativeInputBackend:
         btn = Q.kCGMouseButtonLeft
         ev = Q.CGEventCreateMouseEvent(self._source, ev_type, (x, y), btn)
         if ev is not None:
+            self._clear_event_flags(ev)
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
 
     def click(self, btn: str, count: int = 1) -> None:
@@ -379,6 +395,7 @@ class NativeInputBackend:
         down = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
         up = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
         if down is not None and up is not None:
+            self._clear_event_flags(down, up)
             Q.CGEventSetIntegerValueField(down, Q.kCGMouseEventClickState, click_state)
             Q.CGEventSetIntegerValueField(up, Q.kCGMouseEventClickState, click_state)
             Q.CGEventPost(Q.kCGHIDEventTap, down)
@@ -390,6 +407,7 @@ class NativeInputBackend:
         button, down_type, _ = self._button_constants(btn)
         ev = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
         if ev is not None:
+            self._clear_event_flags(ev)
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
             self._held_buttons.add(btn)
 
@@ -399,6 +417,7 @@ class NativeInputBackend:
         button, _, up_type = self._button_constants(btn)
         ev = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
         if ev is not None:
+            self._clear_event_flags(ev)
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
             self._held_buttons.discard(btn)
 

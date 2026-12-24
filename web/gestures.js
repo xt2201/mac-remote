@@ -85,11 +85,33 @@ export class TrackpadGestureEngine {
     this._onMove = this.onTouchMove.bind(this);
     this._onEnd = this.onTouchEnd.bind(this);
     this._onCancel = this.onTouchCancel.bind(this);
+    this._onResetState = () => this._resetTransientState();
 
     this.el.addEventListener("touchstart", this._onStart, { passive: false });
     this.el.addEventListener("touchmove", this._onMove, { passive: false });
     this.el.addEventListener("touchend", this._onEnd, { passive: false });
     this.el.addEventListener("touchcancel", this._onCancel, { passive: false });
+    if (typeof window !== "undefined") {
+      window.addEventListener("blur", this._onResetState);
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this._onResetState);
+    }
+  }
+
+  _resetTransientState() {
+    this.stopInertia();
+    if (this.dragGraceTimer) {
+      clearTimeout(this.dragGraceTimer);
+      this.dragGraceTimer = null;
+    }
+    if (this.threeFingerDragging) {
+      this.threeFingerDragging = false;
+      this.send({ t: "up", btn: "left" });
+    }
+    this.maxFingers = 0;
+    this.lastPos = null;
+    this.gestureFired = false;
   }
 
   destroy() {
@@ -100,6 +122,12 @@ export class TrackpadGestureEngine {
     this.el.removeEventListener("touchmove", this._onMove);
     this.el.removeEventListener("touchend", this._onEnd);
     this.el.removeEventListener("touchcancel", this._onCancel);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("blur", this._onResetState);
+    }
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this._onResetState);
+    }
   }
 
   setDragLock(enabled) {
@@ -211,7 +239,14 @@ export class TrackpadGestureEngine {
       this.dragGraceTimer = null;
     }
 
-    if (count > this.maxFingers) {
+    const changedCount = e.changedTouches?.length ?? count;
+    if (count === changedCount && !this.threeFingerDragging) {
+      // Fresh gesture starting from 0 fingers (recovers cleanly if iOS dropped an earlier touchend).
+      this.maxFingers = count;
+      this.startTime = now;
+      this.movedDist = 0;
+      this.gestureFired = false;
+    } else if (count > this.maxFingers) {
       this.maxFingers = count;
     }
 
@@ -220,16 +255,10 @@ export class TrackpadGestureEngine {
     this.lastPos = pos;
     this.lastMoveTs = now;
 
-    if (count === 1 && !this.threeFingerDragging) {
-      this.startTime = now;
-      this.movedDist = 0;
-      this.gestureFired = false;
-    } else {
+    if (count > 1) {
       this.startSpread = avgSpread(touches, pos);
       this.lastSpread = this.startSpread;
-      if (count >= 2) {
-        this.gestureFired = false;
-      }
+      this.gestureFired = false;
     }
   }
 
@@ -379,7 +408,7 @@ export class TrackpadGestureEngine {
       } else if (!this.gestureFired && elapsed < 260 && this.movedDist < 12) {
         if (this.maxFingers === 1 && (profile?.tap_to_click ?? true)) {
           const now = performance.now();
-          const isDouble = now - this.lastTapTime < 280;
+          const isDouble = this.lastTapTime > 0 && now - this.lastTapTime < 280;
           this.lastTapTime = isDouble ? 0 : now;
           this.send({ t: "click", btn: "left", count: isDouble ? 2 : 1 });
         } else if (this.maxFingers === 2 && (profile?.two_finger_right_click ?? true)) {

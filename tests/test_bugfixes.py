@@ -72,6 +72,57 @@ def test_native_click_posts_single_pair_with_click_state():
     assert posted == [(1, 2), (2, 2)]
 
 
+def test_native_click_clears_modifier_flags_to_prevent_ctrl_right_click():
+    """Bug: stale Control modifier in CGEventSource turns left-click into right-click."""
+    events_posted: list[dict[str, int]] = []
+
+    class FakeQuartz:
+        kCGMouseButtonLeft = 0
+        kCGMouseButtonRight = 1
+        kCGMouseButtonCenter = 2
+        kCGEventLeftMouseDown = 1
+        kCGEventLeftMouseUp = 2
+        kCGEventRightMouseDown = 3
+        kCGEventRightMouseUp = 4
+        kCGEventOtherMouseDown = 25
+        kCGEventOtherMouseUp = 26
+        kCGMouseEventClickState = 1
+        kCGHIDEventTap = 0
+
+        @staticmethod
+        def CGEventCreate(_):
+            return object()
+
+        @staticmethod
+        def CGEventGetLocation(_):
+            return SimpleNamespace(x=100.0, y=200.0)
+
+        @staticmethod
+        def CGEventCreateMouseEvent(_src, ev_type, _pos, _btn):
+            return {"type": ev_type, "click_state": 0, "flags": 1 << 18}
+
+        @staticmethod
+        def CGEventSetFlags(ev, flags):
+            ev["flags"] = flags
+
+        @staticmethod
+        def CGEventSetIntegerValueField(ev, _field, val):
+            ev["click_state"] = val
+
+        @staticmethod
+        def CGEventPost(_tap, ev):
+            events_posted.append(ev)
+
+    backend = NativeInputBackend.__new__(NativeInputBackend)
+    backend._Quartz = FakeQuartz
+    backend._source = None
+    backend._held_buttons = set()
+
+    backend.click("left", 1)
+    assert len(events_posted) == 2
+    assert all(ev["flags"] == 0 for ev in events_posted)
+
+
 def test_shortcuts_play_pause_uses_media_key_not_key_code_16():
     """Bug: shortcuts.json previously sent System Events key code 16 ('y')."""
     raw = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8"))
@@ -240,6 +291,15 @@ sent.length = 0;
 listeners.touchstart(ev([{ clientX: 50, clientY: 50 }]));
 listeners.touchcancel(ev([]));
 assert.equal(sent.length, 0);
+
+// 4. Dropped touchend after 2-finger touch must NOT stick maxFingers=2 and turn next 1-tap into right-click
+sent.length = 0;
+const evFull = (touches, changedTouches = touches) => ({ touches, changedTouches, preventDefault() {} });
+listeners.touchstart(evFull([{ clientX: 10, clientY: 10 }, { clientX: 40, clientY: 10 }]));
+// Simulate iOS swallowing touchend (no touchend fired) -> fresh 1-finger tap starts
+listeners.touchstart(evFull([{ clientX: 20, clientY: 20 }]));
+listeners.touchend(evFull([], [{ clientX: 20, clientY: 20 }]));
+assert.deepEqual(sent, [{ t: 'click', btn: 'left', count: 1 }]);
 """
     proc = subprocess.run(
         ["node", "--input-type=module", "-e", js_test],
