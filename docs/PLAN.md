@@ -7,9 +7,13 @@ Trạng thái: `[ ]` chưa · `[~]` đang làm · `[x]` đạt gate (có bằng 
 QUYỀN TỰ QUYẾT (thay cho Gate 0 và danh sách "phải hỏi", chỉ với các việc này)
 - Không dừng xin duyệt giữa các phase hay lát cắt.
 - Được: tạo .venv, cài dependency cho dự án, build helper, chạy daemon,
-  cài LaunchAgent của dự án, chạy `tailscale serve --bg 8765`, tạo nhánh, commit local.
+  cài LaunchAgent của dự án, chạy `tailscale serve --bg 8765`, tạo nhánh,
+  commit, `git push` nhánh, đợi CI (`gh run watch`), rebase, `git merge --no-ff`
+  vào `main` & `git push origin main` (sau khi pass đủ gate trong `AGENTS.md`),
+  và xóa nhánh đã merge.
 - Không được: sudo, pmset, tccutil, tailscale funnel, bind 0.0.0.0,
-  git push, tạo release, xóa file ngoài repo.
+  commit/force-push trực tiếp lên `main`, `--no-verify`, tạo tag/release công khai,
+  xóa file ngoài repo.
 
 NẾU SPIKE KHÔNG ĐẠT (tôi duyệt trước)
 - Video H.264 passthrough lỗi: dùng JPEG qua WebSocket làm đường chính.

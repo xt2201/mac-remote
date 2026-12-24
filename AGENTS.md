@@ -16,6 +16,7 @@ Tạo các lệnh này ở lát cắt đầu tiên; nếu đổi thì sửa mụ
 | --- | --- |
 | Cài đặt | `./scripts/setup.sh` |
 | Chạy dev | `./scripts/run.sh` |
+| Kiểm tra toàn diện (gate) | `./scripts/check.sh` |
 | Test (không đụng máy thật) | `MACREMOTE_DRY_RUN=1 .venv/bin/pytest -q` |
 | Lint | `.venv/bin/ruff check . && .venv/bin/ruff format --check .` |
 | Check JS | `for f in web/*.js; do node --check "$f"; done` |
@@ -26,14 +27,27 @@ Tạo các lệnh này ở lát cắt đầu tiên; nếu đổi thì sửa mụ
 - Làm theo lát cắt dọc trong PLAN.md; mỗi lát chạy được từ iPhone tới Mac.
 - Việc lớn: viết kế hoạch ngắn (file sẽ sửa, rủi ro, cách kiểm) rồi mới code.
 - Tra tài liệu chính thức hoặc đọc source đã cài trước khi dùng API của aiortc, pyobjc, ScreenCaptureKit, Tailscale. Không đoán tên hàm, flag, tên package.
-- Sửa bug: viết test tái hiện trước, rồi sửa.
-- Mỗi lát một nhánh `feat/...` hoặc `fix/...`, commit nhỏ theo Conventional Commits.
+- Sửa bug: viết test tái hiện lỗi (TDD/regression test) trước, rồi mới sửa.
+- Mỗi lát/tác vụ một nhánh riêng (`feat/...`, `fix/...`, `chore/...`, `docs/...`) tách từ `main` mới nhất; commit nhỏ, rõ ràng theo Conventional Commits.
+
+## Quy trình Git & Merge Gate (chuẩn Senior Dev)
+1. **Rẽ nhánh:** Luôn `git checkout main && git pull --ff-only origin main` rồi tạo nhánh `feat/...`, `fix/...`, hoặc `chore/...`. **Cấm** commit trực tiếp lên `main` hoặc dùng `--no-verify` để bỏ qua `.githooks/`.
+2. **Kiểm tra trước khi push/merge (Pre-merge Gate):**
+   - Chạy `./scripts/check.sh` (ruff lint + format, pytest dry-run, `node --check`, `bash -n`, JSON validate, `swiftc`, secret scan) — bắt buộc pass 100%.
+   - Self-review toàn bộ diff (`git diff main...HEAD`): kiểm tra rò rỉ secret, edge cases, dead code, phạm vi thay đổi.
+   - Nếu sửa code chạy thật (`daemon/`, `web/`, `scripts/`): chạy `./scripts/deploy.sh` (hoặc smoke test `/health` + `./scripts/doctor.sh`).
+3. **Push & CI:** `git push -u origin <branch>` và đợi GitHub CI xanh (nếu có `gh` CLI: `gh run watch --exit-status`). Nếu CI đỏ, sửa trên nhánh rồi push lại.
+4. **Rebase, Merge & Dọn nhánh:**
+   - Đồng bộ `main` mới nhất và rebase nhánh: `git fetch origin main && git rebase origin/main` (chỉ dùng `--force-with-lease` lên nhánh feature nếu đã push trước khi rebase; **cấm tuyệt đối** force-push lên `main`). Chạy lại `./scripts/check.sh` sau rebase nếu có thay đổi.
+   - Merge vào `main` giữ ranh giới feature rõ ràng: `git checkout main && git merge --no-ff <branch> -m "merge: <branch>"` rồi `git push origin main`.
+   - Dọn nhánh sau khi merge: `git branch -d <branch>` và `git push origin --delete <branch>`.
 
 ## Definition of Done
-- [ ] Test, lint, check JS đều pass; dán kết quả thật vào báo cáo.
+- [ ] `./scripts/check.sh` và self-review diff đều pass; dán kết quả thật vào báo cáo.
+- [ ] GitHub CI xanh trên nhánh trước khi merge vào `main` (nếu có `gh` CLI và repo có remote).
 - [ ] Hành vi phụ thuộc phần cứng đã thử trên máy thật. Chưa thử thì ghi `CHƯA KIỂM CHỨNG`, không ghi "xong".
-- [ ] README, CHANGELOG (mục Unreleased), PLAN.md đã cập nhật.
-- [ ] Không có secret, `.env`, binary build trong git.
+- [ ] README (nếu đổi hành vi/CLI), CHANGELOG (mục Unreleased), PLAN.md đã cập nhật.
+- [ ] Không có secret, `.env`, binary build trong git; nhánh đã merge sạch vào `main` và đã dọn nhánh cũ.
 
 ## Quy tắc bảo mật (không được vi phạm)
 - Daemon chỉ bind `127.0.0.1`. Chỉ expose bằng `tailscale serve`; cấm `tailscale funnel`, cấm `0.0.0.0`.
@@ -44,7 +58,8 @@ Tạo các lệnh này ở lát cắt đầu tiên; nếu đổi thì sửa mụ
 
 ## An toàn khi agent chạy trên Mac thật
 - Test tự động luôn dùng `MACREMOTE_DRY_RUN=1`: không lock, sleep, gõ phím, di chuột, đổi âm lượng/độ sáng.
-- Hỏi người dùng trước khi: chạy `sudo`, đổi `pmset`, cài/gỡ LaunchAgent, bật `tailscale serve`, `tccutil reset`, xóa file ngoài repo, `git push`, tạo tag/release.
+- **Được tự thực hiện** (khi đã đạt Pre-merge Gate): tạo nhánh, commit, `git push` nhánh, `gh run watch`, `git rebase`, `git merge --no-ff` vào `main`, `git push origin main`, và xóa nhánh đã merge.
+- **Hỏi người dùng trước khi:** chạy `sudo`, đổi `pmset`, cài/gỡ LaunchAgent, bật `tailscale serve`, `tccutil reset`, xóa file ngoài repo, force-push (cấm tuyệt đối trên `main`), tạo tag/release công khai.
 - Không đọc, in, hay commit nội dung `daemon/.env`.
 
 ## Quy ước code
