@@ -732,6 +732,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if watch_task is not None:
                 watch_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await watch_task
             state.input_ctrl.release_all()
             state.control_clients = max(0, state.control_clients - 1)
             if state.control_clients == 0 and state.screen_ctrl.streaming_clients == 0:
@@ -769,21 +771,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             {"t": "auth_ok", "protocol": cfg.protocol, "mode": "jpeg", "frame_hdr": use_hdr}
         )
 
-        err_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=4)
-        stats_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=2)
+        meta_queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(maxsize=6)
         client_ip = _client_ip(ws)
 
         def _on_helper_event(ev: dict[str, Any]) -> None:
             etype = ev.get("event")
             if etype in ("error", "stream_stopped"):
-                with contextlib.suppress(asyncio.QueueFull):
-                    err_queue.put_nowait(ev)
-            elif etype == "stats":
-                if stats_queue.full():
+                if meta_queue.full():
                     with contextlib.suppress(asyncio.QueueEmpty):
-                        stats_queue.get_nowait()
+                        meta_queue.get_nowait()
                 with contextlib.suppress(asyncio.QueueFull):
-                    stats_queue.put_nowait(ev)
+                    meta_queue.put_nowait(("error", ev))
+            elif etype == "stats":
+                if meta_queue.full():
+                    with contextlib.suppress(asyncio.QueueEmpty):
+                        meta_queue.get_nowait()
+                with contextlib.suppress(asyncio.QueueFull):
+                    meta_queue.put_nowait(("stats", ev))
 
         state.screen_ctrl.add_event_listener(_on_helper_event)
         frame_ev = await state.screen_ctrl.subscribe_jpeg(
@@ -824,8 +828,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.Event().wait()
                 return
             while True:
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(ack_ev.wait(), timeout=1.0)
+                if use_hdr:
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(ack_ev.wait(), timeout=5.0)
                 while True:
                     latest = state.screen_ctrl.latest_jpeg
                     if latest is not None and latest[0] > last_sent_seq:
@@ -852,16 +857,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         async def _meta_loop() -> None:
             while True:
-                err_task = asyncio.create_task(err_queue.get())
-                stats_task = asyncio.create_task(stats_queue.get())
-                done, pending = await asyncio.wait(
-                    {err_task, stats_task},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                for p in pending:
-                    p.cancel()
-                if err_task in done:
-                    ev = err_task.result()
+                kind, ev = await meta_queue.get()
+                if kind == "error":
                     await ws.send_json(
                         {
                             "t": "error",
@@ -869,13 +866,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             "message": str(ev.get("message") or "Lỗi capture màn hình"),
                         }
                     )
-                if stats_task in done:
-                    st = stats_task.result()
+                else:
                     ts_info = await asyncio.to_thread(state.get_tailscale_path, client_ip)
                     await ws.send_json(
                         {
                             "t": "stats",
-                            "helper": st,
+                            "helper": ev,
                             "jpeg_dropped": state.screen_ctrl.jpeg_dropped,
                             "tailscale_path": ts_info["path"],
                         }
@@ -891,16 +887,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             for p in pending:
                 p.cancel()
-            if cfg.dry_run:
-                await recv_task
+            for t in done:
+                t.result()
         except WebSocketDisconnect:
             pass
         except Exception as exc:
             logger.warning("Screen WS error: %s", type(exc).__name__)
         finally:
-            recv_task.cancel()
-            send_task.cancel()
-            meta_task.cancel()
+            for t in (recv_task, send_task, meta_task):
+                if not t.done():
+                    t.cancel()
             state.screen_ctrl.remove_event_listener(_on_helper_event)
             await state.screen_ctrl.unsubscribe_jpeg(frame_ev)
 

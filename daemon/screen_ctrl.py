@@ -388,8 +388,20 @@ class ScreenController:
                         ev.get("code"),
                         self._last_error,
                     )
+                elif event_name == "audio_unavailable":
+                    logger.warning(
+                        "Capture helper audio unavailable (%s:%s): %s (falling back to video-only)",
+                        ev.get("domain"),
+                        ev.get("code"),
+                        ev.get("message"),
+                    )
                 elif event_name == "stream_stopped":
-                    logger.warning("Capture helper stream stopped: %s", ev.get("message"))
+                    logger.warning(
+                        "Capture helper stream stopped (%s:%s): %s",
+                        ev.get("domain"),
+                        ev.get("code"),
+                        ev.get("message"),
+                    )
                 elif event_name == "stream_recovering":
                     logger.warning(
                         "Capture helper stall detected (idle=%ss), restarting SCStream",
@@ -629,7 +641,12 @@ class ScreenController:
             }
 
         import av
-        from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
+        from aiortc import (
+            MediaStreamTrack,
+            RTCConfiguration,
+            RTCPeerConnection,
+            RTCSessionDescription,
+        )
 
         async with self._lock:
             if self._idle_task and not self._idle_task.done():
@@ -641,7 +658,7 @@ class ScreenController:
                 self._show_cursor = bool(show_cursor)
             self._audio_active = bool(audio and self.enable_audio)
 
-        pc = RTCPeerConnection()
+        pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
         h264_q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=8)
         audio_q: asyncio.Queue[tuple[bytes, int]] = asyncio.Queue(maxsize=12)
 
@@ -747,6 +764,8 @@ class ScreenController:
             elif pc.connectionState in ("failed", "closed"):
                 if disconnect_task and not disconnect_task.done():
                     disconnect_task.cancel()
+                if not reaper.done():
+                    reaper.cancel()
                 await _cleanup_pc()
 
         # Reap stale PCs that never finish ICE negotiation (avoid leaking clients).

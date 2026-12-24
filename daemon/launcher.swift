@@ -680,6 +680,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if env["PATH"] == nil || env["PATH"]?.isEmpty == true {
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         }
+        let bundledHelper = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/macremote-capture").path
+        if (env["MACREMOTE_HELPER_PATH"] ?? "").isEmpty,
+           FileManager.default.isExecutableFile(atPath: bundledHelper) {
+            env["MACREMOTE_HELPER_PATH"] = bundledHelper
+        }
         proc.environment = env
 
         proc.terminationHandler = { [weak self] finished in

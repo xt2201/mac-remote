@@ -155,7 +155,9 @@ mv "$HELPER_TMP" "$HELPER_DST"
 
 APP_VERSION="$(tr -d '[:space:]' < "$RUNTIME_DIR/VERSION")"
 rm -rf "$APP_STAGE"
-mkdir -p "$APP_TMP/Contents/MacOS" "$APP_TMP/Contents/Resources"
+mkdir -p "$APP_TMP/Contents/MacOS" "$APP_TMP/Contents/Helpers" "$APP_TMP/Contents/Resources"
+cp -p "$HELPER_DST" "$APP_TMP/Contents/Helpers/macremote-capture"
+codesign --force --sign "$SIGN_REF" -i com.local.macremote.capture "$APP_TMP/Contents/Helpers/macremote-capture"
 cp -p "$RUNTIME_DIR/build/AppIcon.icns" "$APP_TMP/Contents/Resources/AppIcon.icns"
 cat > "$APP_TMP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

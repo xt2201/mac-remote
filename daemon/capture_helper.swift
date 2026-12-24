@@ -358,6 +358,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var frameGeneration: UInt64 = 0
     private var keepaliveTimer: DispatchSourceTimer?
     private var lastConfig: CaptureConfig?
+    private var receivedAudioFrames: Bool = false
     // Per-second pipeline telemetry
     private var statsStartTime: TimeInterval = CACurrentMediaTime()
     private var statsCapFrames: Int = 0
@@ -620,6 +621,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         let needRestart = configLock.withLock {
             let restart = !running || config.displayID != newConfig.displayID || config.audio != newConfig.audio
             config = newConfig
+            receivedAudioFrames = false
             return restart
         }
 
@@ -734,7 +736,33 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        writer.writeJSON(["event": "stream_stopped", "message": error.localizedDescription])
+        let ns = error as NSError
+        let fallbackCfg: CaptureConfig? = configLock.withLock {
+            if config.audio && !receivedAudioFrames {
+                var next = config
+                next.audio = false
+                config.audio = false
+                running = false
+                return next
+            }
+            return nil
+        }
+        if let fallbackCfg {
+            writer.writeJSON([
+                "event": "audio_unavailable",
+                "domain": ns.domain,
+                "code": ns.code,
+                "message": error.localizedDescription,
+            ])
+            Task { await self.startOrReconfigure(fallbackCfg) }
+            return
+        }
+        writer.writeJSON([
+            "event": "stream_stopped",
+            "domain": ns.domain,
+            "code": ns.code,
+            "message": error.localizedDescription,
+        ])
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
@@ -862,6 +890,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     private func handleAudioSample(_ sampleBuffer: CMSampleBuffer) {
+        configLock.withLock { receivedAudioFrames = true }
         guard let fmtDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
               let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(fmtDesc) else { return }
         let asbd = asbdPtr.pointee

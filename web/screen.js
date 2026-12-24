@@ -176,6 +176,8 @@ export class ScreenClient {
     // Telemetry state
     this.metrics = {
       path: "?",
+      tailscalePath: "",
+      iceType: "",
       iceState: "new",
       dcState: "closed",
       lastReason: "",
@@ -547,7 +549,10 @@ export class ScreenClient {
       clearTimeout(timer);
       if (r.ok) {
         const md = await r.json();
-        if (md.tailscale_path) this.metrics.path = md.tailscale_path;
+        if (md.tailscale_path) {
+          this.metrics.tailscalePath = md.tailscale_path;
+          this.metrics.path = md.tailscale_path;
+        }
       }
     } catch {
       // ignore timeout; fallback to existing metrics
@@ -568,6 +573,8 @@ export class ScreenClient {
     this._lastDecodedForTrace = 0;
     this._connectStartedAt = performance.now();
     this.metrics.baseLagMs = null;
+    this.metrics.tailscalePath = "";
+    this.metrics.iceType = "";
     this.metrics.iceState = "new";
     this.metrics.dcState = "closed";
     this.metrics.lastReason = "";
@@ -827,7 +834,10 @@ export class ScreenClient {
         });
 
         // Freeze / stall detector with adaptive RTT-aware thresholds.
-        const curTimeouts = computeStreamTimeouts(this.metrics.path, this.metrics.moveRttMs);
+        // Never dump an already-working WebRTC stream onto high-bandwidth JPEG
+        // just because a static screen or DERP relay pauses framesDecoded briefly.
+        const effectivePath = this.metrics.tailscalePath || this.metrics.path;
+        const curTimeouts = computeStreamTimeouts(effectivePath, this.metrics.moveRttMs);
         const stalledMs = now - lastDecodeAdvanceAt;
         const recentInput = now - this._lastInteractionAt < 3500;
         const kfThreshold = recentInput ? curTimeouts.stallKfInputMs : curTimeouts.stallKfIdleMs;
@@ -835,7 +845,13 @@ export class ScreenClient {
           stallKfSentAt = now;
           this.requestKeyframe();
         } else if (stallKfSentAt > 0 && now - stallKfSentAt >= curTimeouts.stallFallbackMs) {
-          if (this.transportPref === "webrtc") {
+          if (lastDecodedCount > 0 && pc.connectionState === "connected") {
+            if (now - stallKfSentAt >= Math.max(8000, curTimeouts.stallFallbackMs)) {
+              stallKfSentAt = now;
+              this.requestKeyframe();
+              this._trace("webrtc_stall_idr", `decoded_${lastDecodedCount}`);
+            }
+          } else if (this.transportPref === "webrtc") {
             // Locked WebRTC mode: re-request IDR without falling back to JPEG.
             stallKfSentAt = now;
             this.requestKeyframe();
@@ -843,7 +859,7 @@ export class ScreenClient {
           } else {
             this._startJpegFallback(
               "WebRTC đứng hình → JPEG",
-              lastDecodedCount <= 0 ? "stall_zero_decoded" : "stall_after_idr"
+              "stall_zero_decoded"
             );
             return;
           }
@@ -853,7 +869,10 @@ export class ScreenClient {
           const l = candidates[selectedPair.localCandidateId];
           const r = candidates[selectedPair.remoteCandidateId];
           const ct = r?.candidateType || l?.candidateType || "?";
-          this.metrics.path = ct === "relay" ? "webrtc-relay" : `webrtc-${ct}`;
+          this.metrics.iceType = ct === "relay" ? "webrtc-relay" : `webrtc-${ct}`;
+          if (!this.metrics.tailscalePath) {
+            this.metrics.path = this.metrics.iceType;
+          }
         }
         if (pollTick % 2 === 0) {
           const mr = await fetch("/api/metrics", {
@@ -862,7 +881,10 @@ export class ScreenClient {
           if (mr.ok) {
             const md = await mr.json();
             if (md.helper?.h264_enc_ms != null) this.metrics.encMs = md.helper.h264_enc_ms;
-            if (md.tailscale_path) this.metrics.path = md.tailscale_path;
+            if (md.tailscale_path) {
+              this.metrics.tailscalePath = md.tailscale_path;
+              this.metrics.path = md.tailscale_path;
+            }
           }
         }
         this._renderStats();
@@ -959,7 +981,10 @@ export class ScreenClient {
             lastErrorMsg = msg.message || "Lỗi capture màn hình";
             if (msg.code === "no_screen_recording_permission") fatalError = true;
           } else if (msg.t === "stats") {
-            if (msg.tailscale_path) this.metrics.path = msg.tailscale_path;
+            if (msg.tailscale_path) {
+              this.metrics.tailscalePath = msg.tailscale_path;
+              this.metrics.path = msg.tailscale_path;
+            }
             if (msg.jpeg_dropped != null) this.metrics.dropped = msg.jpeg_dropped;
             if (msg.helper) {
               this.metrics.capFps = msg.helper.cap_fps || 0;

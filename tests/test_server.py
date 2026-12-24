@@ -605,3 +605,39 @@ console.log("ADAPTIVE_TIMEOUTS_OK");
         check=True,
     )
     assert "ADAPTIVE_TIMEOUTS_OK" in proc.stdout
+
+
+def test_ws_screen_clean_shutdown_and_no_spurious_fallback(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+):
+    import gc
+    from pathlib import Path
+
+    # Verify ws_screen disconnect cancels inner tasks cleanly with zero pending-task warnings.
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        with client.websocket_connect(
+            "/ws/screen", headers={"origin": "http://127.0.0.1:8765"}
+        ) as ws:
+            ws.send_json(
+                {"t": "auth", "token": TEST_TOKEN, "protocol": PROTOCOL_VERSION, "frame_hdr": True}
+            )
+            ack = ws.receive_json()
+            assert ack["t"] == "auth_ok"
+            ws.receive_bytes()
+        gc.collect()
+    assert not any("Task was destroyed" in r.getMessage() for r in caplog.records)
+
+    # Verify server raises ACK timeout to 5.0s and uses unified meta_queue cleanly.
+    srv_src = Path("daemon/server.py").read_text(encoding="utf-8")
+    assert "timeout=5.0" in srv_src
+    assert "meta_queue" in srv_src
+
+    # Verify WebRTC keeps connected session (lastDecodedCount > 0) and preserves tailscalePath.
+    screen_src = Path("web/screen.js").read_text(encoding="utf-8")
+    assert "this.metrics.tailscalePath" in screen_src
+    assert 'lastDecodedCount > 0 && pc.connectionState === "connected"' in screen_src
+    assert '"stall_after_idr"' not in screen_src
+
+    # Verify daemon WebRTC skips external STUN (5s ICE gathering timeout on Tailscale).
+    sc_src = Path("daemon/screen_ctrl.py").read_text(encoding="utf-8")
+    assert "RTCConfiguration(iceServers=[])" in sc_src
