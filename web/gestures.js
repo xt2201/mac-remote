@@ -356,8 +356,17 @@ export class TrackpadGestureEngine {
     const elapsed = performance.now() - this.startTime;
     const profile = this.getProfile();
 
+    if (remaining > 0) {
+      // Re-anchor remaining fingers so lifting one finger never causes a cursor jump.
+      const pos = avgPoint(e.touches);
+      this.lastPos = pos;
+      this.startPos = pos;
+      return;
+    }
+
     if (remaining === 0) {
-      this.flushPendingMoves({ reliable: true });
+      const isDragging = this.threeFingerDragging || this.dragLock;
+      this.flushPendingMoves({ reliable: isDragging });
       if (this.threeFingerDragging) {
         // Grace period (~250ms) matching macOS three-finger drag lift/re-touch.
         this.dragGraceTimer = setTimeout(() => {

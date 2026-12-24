@@ -3,6 +3,8 @@ import { ScreenClient } from "./screen.js";
 
 const PROTOCOL_VERSION = 1;
 const TOKEN_KEY = "macremote_token";
+const TOKEN_CACHE_NAME = "macremote-auth-v1";
+const TOKEN_CACHE_URL = "./.auth-token-store";
 const PINNED_KEY = "macremote_pinned_shortcuts";
 const SENSITIVITY_KEY = "macremote_sensitivity";
 
@@ -31,13 +33,55 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+async function persistToken(token) {
+  state.token = token;
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+    if ("caches" in window) {
+      try {
+        const c = await caches.open(TOKEN_CACHE_NAME);
+        await c.put(TOKEN_CACHE_URL, new Response(token, { headers: { "Content-Type": "text/plain" } }));
+      } catch {
+        // ignore cache storage failure
+      }
+    }
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+    if ("caches" in window) {
+      try {
+        await caches.delete(TOKEN_CACHE_NAME);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+async function restoreBackupToken() {
+  if (state.token || !("caches" in window)) return false;
+  try {
+    const c = await caches.open(TOKEN_CACHE_NAME);
+    const hit = await c.match(TOKEN_CACHE_URL);
+    if (hit) {
+      const tok = (await hit.text()).trim();
+      if (tok) {
+        state.token = tok;
+        localStorage.setItem(TOKEN_KEY, tok);
+        return true;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 function consumeFragmentToken() {
   if (!location.hash || !location.hash.includes("token=")) return;
   const params = new URLSearchParams(location.hash.slice(1));
   const tok = params.get("token");
   if (tok) {
-    state.token = tok.trim();
-    localStorage.setItem(TOKEN_KEY, state.token);
+    persistToken(tok.trim());
   }
   history.replaceState(null, "", location.pathname + location.search);
 }
@@ -143,6 +187,7 @@ function connectWS() {
     if (msg.t === "auth_ok") {
       state.wsConnected = true;
       state.reconnectDelay = 1000;
+      screenClient.resetCursorSync();
       if (msg.protocol && msg.protocol !== PROTOCOL_VERSION) {
         $("banner-reload").classList.remove("hidden");
       }
@@ -356,8 +401,12 @@ function renderShortcuts() {
 }
 
 function openPairModal() {
+  $("input-pair-code").value = "";
   $("input-token").value = state.token || "";
+  $("pair-error").classList.add("hidden");
+  $("pair-error").textContent = "";
   $("modal-pair").classList.remove("hidden");
+  setTimeout(() => $("input-pair-code")?.focus(), 50);
 }
 
 function closePairModal() {
@@ -422,19 +471,65 @@ function wireUI() {
 
   $("btn-pair-open").addEventListener("click", openPairModal);
   $("btn-pair-cancel").addEventListener("click", closePairModal);
+
+  const submitPairing = async () => {
+    const codeRaw = $("input-pair-code").value.replace(/\D/g, "");
+    const tokRaw = $("input-token").value.trim();
+    const errEl = $("pair-error");
+    errEl.classList.add("hidden");
+    errEl.textContent = "";
+
+    if (codeRaw.length === 6) {
+      $("btn-pair-submit").disabled = true;
+      try {
+        const resp = await fetch("/api/pair/exchange", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: codeRaw }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.token) {
+          errEl.textContent = data.detail || "Mã ghép nối không đúng hoặc đã hết hạn";
+          errEl.classList.remove("hidden");
+          return;
+        }
+        await persistToken(data.token);
+        closePairModal();
+        connectWS();
+        showHud("Đã ghép nối thành công");
+      } catch {
+        errEl.textContent = "Không kết nối được tới Mac";
+        errEl.classList.remove("hidden");
+      } finally {
+        $("btn-pair-submit").disabled = false;
+      }
+      return;
+    }
+
+    if (tokRaw) {
+      await persistToken(tokRaw);
+      closePairModal();
+      connectWS();
+      return;
+    }
+
+    errEl.textContent = "Nhập đủ 6 số ghép nối trên Mac hoặc dán Token.";
+    errEl.classList.remove("hidden");
+  };
+
+  $("input-pair-code").addEventListener("input", () => {
+    const digits = $("input-pair-code").value.replace(/\D/g, "").slice(0, 6);
+    if (digits.length === 6) {
+      submitPairing();
+    }
+  });
   $("form-pair").addEventListener("submit", (e) => {
     e.preventDefault();
-    const val = $("input-token").value.trim();
-    if (!val) return;
-    state.token = val;
-    localStorage.setItem(TOKEN_KEY, val);
-    closePairModal();
-    connectWS();
+    submitPairing();
   });
 
-  $("btn-logout-token").addEventListener("click", () => {
-    state.token = "";
-    localStorage.removeItem(TOKEN_KEY);
+  $("btn-logout-token").addEventListener("click", async () => {
+    await persistToken("");
     screenClient.stop();
     if (state.ws) state.ws.close();
     openPairModal();
@@ -837,7 +932,9 @@ async function registerSW() {
 consumeFragmentToken();
 wireUI();
 registerSW();
-connectWS();
+restoreBackupToken().finally(() => {
+  connectWS();
+});
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && state.token && !state.wsConnected) {

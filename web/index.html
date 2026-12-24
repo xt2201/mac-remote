@@ -52,7 +52,7 @@
               <img id="screen-jpeg" alt="Màn hình Mac" class="hidden" />
               <div id="local-cursor" class="local-cursor hidden" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="18" height="18">
-                  <path d="M4 2 L4 20 L9 15 L12.5 22 L15 20.8 L11.6 13.9 L18 13.5 Z" fill="#fff" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/>
+                  <path d="M1 1 L1 19 L6 14 L9.5 21 L12 19.8 L8.6 12.9 L15 12.5 Z" fill="#fff" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/>
                 </svg>
               </div>
             </div>
@@ -267,18 +267,27 @@
     </div>
   </div>
 
-  <!-- Hộp thoại ghép nối Token -->
+  <!-- Hộp thoại ghép nối (Mã 6 số hoặc Token) -->
   <div id="modal-pair" class="modal-backdrop hidden">
-    <form id="form-pair" class="modal">
+    <form id="form-pair" class="modal" autocomplete="on">
       <h2>Ghép nối MacRemote</h2>
-      <p>Dán token từ QR/Terminal (lưu riêng trong bộ nhớ PWA này, không gửi qua URL query).</p>
+      <p>Trên Mac, bấm icon <strong>MacRemote</strong> (Dock hoặc Menu bar) → <strong>Ghép nối iPhone</strong> để lấy mã 6 số (chỉ cần nhập 1 lần).</p>
       <div class="form-row">
-        <label for="input-token">Access Token</label>
-        <input id="input-token" type="password" autocomplete="off" placeholder="Dán MAC_REMOTE_TOKEN" required />
+        <label for="input-pair-code">Mã ghép nối 6 số</label>
+        <input id="input-pair-code" class="pair-code-input" type="text" inputmode="numeric" pattern="[0-9\s]*" maxlength="7" autocomplete="one-time-code" placeholder="VD: 482 915" />
       </div>
+      <div id="pair-error" class="pair-error hidden"></div>
+      <details id="pair-token-details" class="pair-details">
+        <summary>Hoặc dán Access Token (Face ID / iCloud Keychain)</summary>
+        <div class="form-row" style="margin-top:8px;">
+          <input type="text" name="username" value="MacRemote" autocomplete="username" class="hidden" aria-hidden="true" tabindex="-1" />
+          <label for="input-token">Access Token</label>
+          <input id="input-token" name="password" type="password" autocomplete="current-password" placeholder="Dán MAC_REMOTE_TOKEN" />
+        </div>
+      </details>
       <div class="modal-actions">
         <button id="btn-pair-cancel" class="btn" type="button">Đóng</button>
-        <button class="btn primary" type="submit">Kết nối</button>
+        <button id="btn-pair-submit" class="btn primary" type="submit">Kết nối</button>
       </div>
     </form>
   </div>

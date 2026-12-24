@@ -18,6 +18,57 @@ export function computeContainedBox(boxW, boxH, natW, natH) {
   return { drawW, drawH, offX: (boxW - drawW) / 2, offY: 0 };
 }
 
+function clamp01(v) {
+  return Math.max(0, Math.min(1, v));
+}
+
+/**
+ * Sequence-numbered client-side cursor reconciliation.
+ * Prevents stale 1-RTT-old server replies from yanking/resetting the local cursor
+ * backward during rapid multi-swipes, while still converging to the exact Mac pixel
+ * once in-flight deltas are acknowledged.
+ */
+export function reconcileCursor(state, msg) {
+  if (typeof msg.nx !== "number" || typeof msg.ny !== "number") {
+    return false;
+  }
+
+  // Authoritative idle update from Mac (initial connect or physical MacBook trackpad)
+  if (msg.src === "mac") {
+    if (state.pendingMoves.length === 0) {
+      state.cursorNx = clamp01(msg.nx);
+      state.cursorNy = clamp01(msg.ny);
+      return true;
+    }
+    return false;
+  }
+
+  if (typeof msg.seq === "number") {
+    if (msg.seq < state.lastAckedSeq) {
+      return false; // Drop stale out-of-order reply
+    }
+    state.lastAckedSeq = msg.seq;
+    state.pendingMoves = state.pendingMoves.filter((p) => p.seq > msg.seq);
+    let nx = msg.nx;
+    let ny = msg.ny;
+    for (let i = 0; i < state.pendingMoves.length; i++) {
+      nx += state.pendingMoves[i].dnx;
+      ny += state.pendingMoves[i].dny;
+    }
+    state.cursorNx = clamp01(nx);
+    state.cursorNy = clamp01(ny);
+    return true;
+  }
+
+  // Legacy reply without seq: only apply when no local moves are in flight
+  if (state.pendingMoves.length === 0) {
+    state.cursorNx = clamp01(msg.nx);
+    state.cursorNy = clamp01(msg.ny);
+    return true;
+  }
+  return false;
+}
+
 export class ScreenClient {
   constructor({
     stage,
@@ -74,9 +125,12 @@ export class ScreenClient {
     this.jpegObjectUrl = null;
     this.framesReceived = 0;
 
-    // Predicted cursor normalized coords [0..1]
+    // Predicted cursor normalized coords [0..1] + sequence reconciliation state
     this.cursorNx = 0.5;
     this.cursorNy = 0.5;
+    this.moveSeq = 0;
+    this.lastAckedSeq = 0;
+    this.pendingMoves = [];
     this.displayWidth = 1512;
     this.displayHeight = 982;
 
@@ -114,6 +168,8 @@ export class ScreenClient {
     this.touchState = null;
 
     this._bindStageTouch();
+    this.videoEl?.addEventListener("loadedmetadata", () => this._renderCursor());
+    this.videoEl?.addEventListener("resize", () => this._renderCursor());
     window.addEventListener("resize", () => {
       this._clampTransform();
       this._applyTransform();
@@ -181,14 +237,28 @@ export class ScreenClient {
     this._applyTransform();
   }
 
+  resetCursorSync() {
+    this.pendingMoves = [];
+    this.lastAckedSeq = this.moveSeq;
+  }
+
   // Send move over unordered WebRTC DataChannel when open and not dragging; else reliable WS.
   sendFastMove(payload, { reliable = false } = {}) {
-    const msg = { ...payload, display_id: this.displayId };
+    const seq = ++this.moveSeq;
+    const msg = { ...payload, seq, display_id: this.displayId };
     delete msg._reliable;
-    if (this.showLocalCursor && msg.t === "move") {
-      this.cursorNx = Math.max(0, Math.min(1, this.cursorNx + msg.dx / Math.max(1, this.displayWidth)));
-      this.cursorNy = Math.max(0, Math.min(1, this.cursorNy + msg.dy / Math.max(1, this.displayHeight)));
-      this._renderCursor();
+    if (msg.t === "move") {
+      const dnx = msg.dx / Math.max(1, this.displayWidth);
+      const dny = msg.dy / Math.max(1, this.displayHeight);
+      this.pendingMoves.push({ seq, dnx, dny });
+      if (this.pendingMoves.length > 120) {
+        this.pendingMoves.shift();
+      }
+      if (this.showLocalCursor) {
+        this.cursorNx = clamp01(this.cursorNx + dnx);
+        this.cursorNy = clamp01(this.cursorNy + dny);
+        this._renderCursor();
+      }
     }
     if (!reliable && !this.dragActive && this.dc && this.dc.readyState === "open") {
       this.dc.send(JSON.stringify(msg));
@@ -198,9 +268,7 @@ export class ScreenClient {
   }
 
   applyCursorSync(msg) {
-    if (typeof msg.nx === "number" && typeof msg.ny === "number") {
-      this.cursorNx = msg.nx;
-      this.cursorNy = msg.ny;
+    if (reconcileCursor(this, msg)) {
       this._renderCursor();
     }
     if (typeof msg.cg_ms === "number") {
@@ -232,7 +300,8 @@ export class ScreenClient {
     if (!box) return;
     const px = box.offX + this.cursorNx * box.drawW;
     const py = box.offY + this.cursorNy * box.drawH;
-    this.cursorEl.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
+    const invScale = (1 / Math.max(1, this.scale)).toFixed(3);
+    this.cursorEl.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) scale(${invScale})`;
   }
 
   _renderStats() {
@@ -272,6 +341,7 @@ export class ScreenClient {
     this._clampTransform();
     this.viewport.style.transform = `translate3d(${this.tx.toFixed(1)}px, ${this.ty.toFixed(1)}px, 0) scale(${this.scale.toFixed(4)})`;
     this.zoomResetBtn.classList.toggle("hidden", this.scale <= 1.02);
+    this._renderCursor();
   }
 
   _updateBadge(text) {
@@ -979,6 +1049,9 @@ export class ScreenClient {
             } else {
               const coord = this._normalizedCoord(st.startX, st.startY);
               if (coord) {
+                const seq = ++this.moveSeq;
+                this.pendingMoves = [];
+                this.lastAckedSeq = seq;
                 this.cursorNx = coord.nx;
                 this.cursorNy = coord.ny;
                 this._renderCursor();
@@ -987,6 +1060,7 @@ export class ScreenClient {
                   nx: Number(coord.nx.toFixed(4)),
                   ny: Number(coord.ny.toFixed(4)),
                   display_id: this.displayId,
+                  seq,
                 });
                 this.sendControl({ t: "click", btn: "left", count: 1 });
               }

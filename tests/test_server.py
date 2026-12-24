@@ -421,3 +421,75 @@ def test_unlock_disabled_returns_404(tmp_path: Path):
     with TestClient(create_app(settings)) as c:
         r = c.post("/api/action/unlock", headers=_auth_header(), json={"password": "pw"})
         assert r.status_code == 404
+
+
+def test_ws_move_and_move_abs_echo_seq(client: TestClient):
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"t": "auth", "token": TEST_TOKEN, "protocol": PROTOCOL_VERSION})
+        assert ws.receive_json()["t"] == "auth_ok"
+
+        ws.send_json({"t": "move_abs", "nx": 0.25, "ny": 0.4, "seq": 10})
+        cur0 = ws.receive_json()
+        assert cur0["t"] == "cursor"
+        assert cur0["seq"] == 10
+        assert abs(cur0["nx"] - 0.25) < 0.001
+        assert abs(cur0["ny"] - 0.4) < 0.001
+
+        ws.send_json({"t": "move", "dx": 151.2, "dy": 0.0, "seq": 11, "c": 100})
+        cur1 = ws.receive_json()
+        assert cur1["t"] == "cursor"
+        assert cur1["seq"] == 11
+        assert cur1["c"] == 100
+        assert abs(cur1["nx"] - 0.35) < 0.002
+
+
+def test_js_reconcile_cursor_prevents_snapback():
+    import subprocess
+
+    script = """
+import assert from "node:assert/strict";
+import { reconcileCursor } from "./web/screen.js";
+
+// Simulate 3 rapid swipes in flight: seq 1 (+0.1), seq 2 (+0.1), seq 3 (+0.1)
+const st = {
+  cursorNx: 0.8,
+  cursorNy: 0.5,
+  lastAckedSeq: 0,
+  pendingMoves: [
+    { seq: 1, dnx: 0.1, dny: 0 },
+    { seq: 2, dnx: 0.1, dny: 0 },
+    { seq: 3, dnx: 0.1, dny: 0 },
+  ],
+};
+
+// Stale reply for seq 1 arrives (Mac at 0.6): local cursor MUST stay at 0.8, NOT snap back to 0.6!
+assert.equal(reconcileCursor(st, { nx: 0.6, ny: 0.5, seq: 1 }), true);
+assert.ok(Math.abs(st.cursorNx - 0.8) < 1e-6, `snapped back to ${st.cursorNx}`);
+assert.equal(st.pendingMoves.length, 2);
+
+// Out-of-order older seq 0 arrives: must be ignored
+assert.equal(reconcileCursor(st, { nx: 0.5, ny: 0.5, seq: 0 }), false);
+assert.ok(Math.abs(st.cursorNx - 0.8) < 1e-6);
+
+// Idle Mac cursor push while moves are still in flight: must be ignored
+assert.equal(reconcileCursor(st, { nx: 0.2, ny: 0.2, src: "mac" }), false);
+assert.ok(Math.abs(st.cursorNx - 0.8) < 1e-6);
+
+// Final ACK for seq 3 arrives (Mac actually clamped/landed at 0.79): converges cleanly!
+assert.equal(reconcileCursor(st, { nx: 0.79, ny: 0.5, seq: 3 }), true);
+assert.equal(st.pendingMoves.length, 0);
+assert.ok(Math.abs(st.cursorNx - 0.79) < 1e-6);
+
+// Now idle: physical MacBook trackpad moves cursor to (0.2, 0.3) -> snaps immediately!
+assert.equal(reconcileCursor(st, { nx: 0.2, ny: 0.3, src: "mac" }), true);
+assert.ok(Math.abs(st.cursorNx - 0.2) < 1e-6);
+assert.ok(Math.abs(st.cursorNy - 0.3) < 1e-6);
+console.log("JS_RECONCILE_OK");
+"""
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "JS_RECONCILE_OK" in proc.stdout

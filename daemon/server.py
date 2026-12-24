@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import logging
+import secrets
 import socket
 import struct
 import subprocess
@@ -83,6 +85,51 @@ class UnlockActionRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=256)
 
 
+class PairExchangeRequest(BaseModel):
+    code: str = Field(..., min_length=4, max_length=16)
+
+
+PAIRING_CODE_TTL_SEC = 300.0
+
+
+class PairingCodeManager:
+    """Short-lived, single-use 6-digit pairing codes for effortless iPhone/PWA setup."""
+
+    def __init__(self, ttl_sec: float = PAIRING_CODE_TTL_SEC) -> None:
+        self.ttl_sec = ttl_sec
+        self._codes: dict[str, float] = {}
+
+    def _prune(self, now: float) -> None:
+        expired = [k for k, exp in self._codes.items() if exp <= now]
+        for k in expired:
+            del self._codes[k]
+
+    def issue(self) -> tuple[str, int]:
+        now = time.monotonic()
+        self._prune(now)
+        if len(self._codes) >= 5:
+            oldest = min(self._codes, key=self._codes.__getitem__)
+            del self._codes[oldest]
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        self._codes[code] = now + self.ttl_sec
+        return code, int(self.ttl_sec)
+
+    def consume(self, candidate: str) -> bool:
+        cleaned = "".join(ch for ch in candidate if ch.isdigit())
+        if len(cleaned) != 6:
+            return False
+        now = time.monotonic()
+        self._prune(now)
+        matched_key: str | None = None
+        for key in list(self._codes.keys()):
+            if hmac.compare_digest(cleaned.encode("utf-8"), key.encode("utf-8")):
+                matched_key = key
+        if matched_key is None:
+            return False
+        del self._codes[matched_key]
+        return True
+
+
 class AppState:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -107,7 +154,9 @@ class AppState:
         self.unlock_limiter = SlidingWindowRateLimiter(
             UNLOCK_RATE_LIMIT_MAX, UNLOCK_RATE_LIMIT_WINDOW_SEC
         )
+        self.pairing = PairingCodeManager()
         self.control_clients: int = 0
+        self.last_remote_move_ts: float = 0.0
         self._ts_cache: tuple[float, dict[str, str]] = (0.0, {"path": "unknown"})
 
     def get_tailscale_path(self, client_ip: str) -> dict[str, str]:
@@ -202,6 +251,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict[str, bool]:
         return {"ok": True}
 
+    @app.post("/api/pair/exchange")
+    async def api_pair_exchange(request: Request, body: PairExchangeRequest) -> dict[str, str]:
+        ip = _client_ip(request)
+        if not state.auth_limiter.is_allowed(ip):
+            raise HTTPException(status_code=429, detail="Quá nhiều lần thử sai, hãy đợi 1 phút")
+        if not state.pairing.consume(body.code):
+            state.auth_limiter.record(ip)
+            logger.warning("Rejected invalid/expired pairing code from %s", ip)
+            raise HTTPException(status_code=401, detail="Mã ghép nối không đúng hoặc đã hết hạn")
+        logger.info("Issued token via 6-digit pairing code to %s", ip)
+        return {"token": cfg.token}
+
+    @app.post("/api/pair/code", dependencies=[Depends(require_auth)])
+    async def api_pair_code() -> dict[str, int | str]:
+        code, expires_in = state.pairing.issue()
+        return {"code": code, "expires_in": expires_in}
+
     # --- Authenticated REST endpoints ---
 
     @app.get("/api/status", dependencies=[Depends(require_auth)])
@@ -279,27 +345,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             state.input_ctrl.move_rel(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
             cg_ms = (time.perf_counter() - t0) * 1000.0
             now = time.monotonic()
-            want_ack = "c" in msg
+            state.last_remote_move_ts = now
+            want_ack = ("c" in msg) or ("seq" in msg)
             should_cursor = last_cursor_sync is None or (now - last_cursor_sync[0] >= 0.05)
             if want_ack or should_cursor:
                 if last_cursor_sync is not None and should_cursor:
                     last_cursor_sync[0] = now
                 did = msg.get("display_id")
                 target_did = int(did) if did is not None else state.screen_ctrl._display_id
-                cur = state.input_ctrl.get_cursor_normalized(target_did)
+                cur = state.input_ctrl.get_cursor_normalized(target_did, prefer_virtual=True)
                 out: dict[str, Any] = {"t": "cursor", **cur, "cg_ms": round(cg_ms, 2)}
-                if want_ack:
+                if "c" in msg:
                     out["c"] = msg["c"]
+                if "seq" in msg:
+                    out["seq"] = msg["seq"]
                 return out
             return None
         if kind == "move_abs":
             did = msg.get("display_id")
+            target_did = int(did) if did is not None else state.screen_ctrl._display_id
             state.input_ctrl.move_abs(
                 float(msg.get("nx", 0)),
                 float(msg.get("ny", 0)),
-                int(did) if did is not None else None,
+                target_did,
             )
-            return None
+            state.last_remote_move_ts = time.monotonic()
+            cur = state.input_ctrl.get_cursor_normalized(target_did, prefer_virtual=True)
+            out = {"t": "cursor", **cur}
+            if "seq" in msg:
+                out["seq"] = msg["seq"]
+            return out
         if kind == "scroll":
             state.input_ctrl.scroll(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
             return None
@@ -452,7 +527,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         state.control_clients += 1
         await ws.send_json({"t": "auth_ok", "protocol": cfg.protocol, "version": cfg.version})
+        # Push initial authoritative Mac cursor position immediately on connect.
+        if not cfg.dry_run:
+            init_cur = state.input_ctrl.get_cursor_normalized(
+                state.screen_ctrl._display_id, prefer_virtual=False
+            )
+            await ws.send_json({"t": "cursor", **init_cur, "src": "mac"})
+
         last_cursor_sync = [0.0]
+
+        async def _cursor_watch_loop() -> None:
+            last_nx = -1.0
+            last_ny = -1.0
+            while True:
+                await asyncio.sleep(0.05)
+                if (time.monotonic() - state.last_remote_move_ts) < 0.2:
+                    continue
+                cur = state.input_ctrl.get_cursor_normalized(
+                    state.screen_ctrl._display_id, prefer_virtual=False
+                )
+                nx, ny = float(cur["nx"]), float(cur["ny"])
+                if abs(nx - last_nx) >= 0.0015 or abs(ny - last_ny) >= 0.0015:
+                    last_nx, last_ny = nx, ny
+                    await ws.send_json({"t": "cursor", **cur, "src": "mac"})
+
+        watch_task = asyncio.create_task(_cursor_watch_loop()) if not cfg.dry_run else None
         try:
             while True:
                 msg = await ws.receive_json()
@@ -520,6 +619,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             logger.warning("Control WS error: %s", type(exc).__name__)
         finally:
+            if watch_task is not None:
+                watch_task.cancel()
             state.input_ctrl.release_all()
             state.control_clients = max(0, state.control_clients - 1)
             if state.control_clients == 0 and state.screen_ctrl.streaming_clients == 0:
