@@ -1,12 +1,12 @@
 # Human TODO (Chỉ giữ lại việc cần bạn kiểm trên thiết bị thật)
 
 Các mục trước đây đã xong và đã xoá:
-- ~~Cấp quyền Accessibility & Screen Recording cho `MacRemote.app`~~ → Đã xác nhận `ax=True screen=True` dưới `launchd` (kể cả sau khi đóng gói lại vào `~/Applications/MacRemote.app` với `AppIcon.icns` và icon menu bar, chữ ký `"MacRemote Dev"` `83E0C4E6...` giữ nguyên quyền)!
-- ~~Tách repo dev / runtime & ký `"MacRemote Dev"`~~ → Đang chạy ổn định tại `~/Library/Application Support/MacRemote` + `~/Applications/MacRemote.app`!
+- ~~Cấp quyền Accessibility & Screen Recording cho `MacRemote.app`~~ → Đã xác nhận `ax=True screen=True` dưới `launchd` (kể cả sau khi đóng gói lại vào `/Applications/MacRemote.app` với `AppIcon.icns`, Dock & menu bar, chữ ký `"MacRemote Dev"` `83E0C4E6...` giữ nguyên quyền)!
+- ~~Tách repo dev / runtime & ký `"MacRemote Dev"`~~ → Đang chạy ổn định tại `~/Library/Application Support/MacRemote` + `/Applications/MacRemote.app`!
 - ~~Bật `tailscale serve`~~ → Đang chạy `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net -> http://127.0.0.1:8766`!
 
 ## 0. Kiểm tra nhanh bộ nhận diện mới trên Mac & iPhone
-- **Trên Mac (menu bar):** Bấm vào icon con trỏ có sóng (đơn sắc) trên thanh menu bar để thử menu **Trạng thái**, **Mở trang điều khiển**, và **Khởi động lại daemon**.
+- **Trên Mac (Applications, Dock & menu bar):** Mở **Applications** (`/Applications`) để thấy `MacRemote.app`, hoặc bấm icon trên **Dock** / **menu bar** để xem trạng thái, mở trang điều khiển, khởi động lại daemon, hoặc **Quit (`⌘Q`)** khi muốn tắt chủ động (khi Quit, app tắt hẳn cho tới khi bạn mở lại).
 - **Trên iPhone (Add to Home Screen):** Mở `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net` trên Safari → tải lại để nhận `sw.js r5` → **Share → Add to Home Screen** để kiểm tra icon nền đặc 180px và tên `"MacRemote"` trên Home Screen.
 
 ## 1. Quan trọng nhất: Đưa Tailscale về kết nối **Direct** (hiện đang đi `DERP(hkg)`)

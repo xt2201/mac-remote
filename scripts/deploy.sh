@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
-APP_DST="${MACREMOTE_APP_PATH:-$HOME/Applications/MacRemote.app}"
+APP_DST="${MACREMOTE_APP_PATH:-/Applications/MacRemote.app}"
 LOG_DIR="$HOME/Library/Logs/MacRemote"
 SIGN_ID="${CODESIGN_IDENTITY:-MacRemote Dev}"
 PY_BIN="${PYTHON_BIN:-/opt/homebrew/bin/python3.13}"
@@ -104,7 +104,7 @@ fi
 # Verify runtime python can import daemon dependencies cleanly
 "$RUNTIME_DIR/.venv/bin/python" -c "import fastapi, uvicorn, aiortc, av, PIL, Quartz, AppKit, ApplicationServices"
 
-# 4. Generate AppIcon.icns from single master web/icon.svg, build & sign helper + ~/Applications/MacRemote.app
+# 4. Generate AppIcon.icns from single master web/icon.svg, build & sign helper + /Applications/MacRemote.app
 echo "==> Generating AppIcon.icns and building/signing helper & MacRemote.app with '$SIGN_ID'"
 "$RUNTIME_DIR/.venv/bin/python" "$RUNTIME_DIR/scripts/generate_icons.py" \
   --svg "$RUNTIME_DIR/web/icon.svg" \
@@ -114,7 +114,8 @@ echo "==> Generating AppIcon.icns and building/signing helper & MacRemote.app wi
 
 HELPER_TMP="$RUNTIME_DIR/build/macremote-capture.new"
 HELPER_DST="$RUNTIME_DIR/build/macremote-capture"
-LEGACY_APP="$RUNTIME_DIR/MacRemote.app"
+LEGACY_USER_APP="$HOME/Applications/MacRemote.app"
+LEGACY_RT_APP="$RUNTIME_DIR/MacRemote.app"
 APP_TMP="${APP_DST}.new"
 
 MATCH_HASHES="$(security find-identity -p codesigning 2>/dev/null | awk -v name="\"${SIGN_ID}\"" 'index($0, name) {print $2}' || true)"
@@ -125,7 +126,7 @@ fi
 
 # Resolve exact SHA-1 hash to avoid ambiguity when multiple certs share the same CN.
 SIGN_REF=""
-for existing in "$APP_DST" "$LEGACY_APP" "$HELPER_DST"; do
+for existing in "$APP_DST" "$LEGACY_USER_APP" "$LEGACY_RT_APP" "$HELPER_DST"; do
   if [[ -e "$existing" ]]; then
     PREV_HASH="$(codesign -d -r - "$existing" 2>&1 | sed -n 's/.*certificate root = H"\([0-9a-fA-F]*\)".*/\1/p' | tr '[:lower:]' '[:upper:]' | head -n 1 || true)"
     if [[ -n "$PREV_HASH" ]] && echo "$MATCH_HASHES" | grep -qx "$PREV_HASH"; then
@@ -179,7 +180,7 @@ cat > "$APP_TMP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>LSUIElement</key>
-  <true/>
+  <false/>
   <key>NSScreenCaptureUsageDescription</key>
   <string>MacRemote needs Screen Recording to stream your Mac display to your iPhone over Tailscale.</string>
 </dict>
@@ -192,12 +193,17 @@ rm -rf "$APP_DST"
 mv "$APP_TMP" "$APP_DST"
 trap - EXIT
 
-# Remove legacy bundle in Application Support so LaunchServices / System Settings resolves strictly to ~/Applications/MacRemote.app
-if [[ "$LEGACY_APP" != "$APP_DST" && -e "$LEGACY_APP" ]]; then
-  rm -rf "$LEGACY_APP"
-fi
-
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+# Remove legacy bundle paths so LaunchServices / Spotlight / System Settings resolve strictly to /Applications/MacRemote.app
+for legacy in "$LEGACY_USER_APP" "$LEGACY_RT_APP"; do
+  if [[ "$legacy" != "$APP_DST" && -e "$legacy" ]]; then
+    if [[ -x "$LSREGISTER" ]]; then
+      "$LSREGISTER" -u "$legacy" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$legacy"
+  fi
+done
+
 if [[ -x "$LSREGISTER" ]]; then
   "$LSREGISTER" -f "$APP_DST" >/dev/null 2>&1 || true
 fi

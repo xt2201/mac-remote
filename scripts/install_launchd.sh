@@ -2,7 +2,7 @@
 set -euo pipefail
 
 RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
-APP_BUNDLE="${MACREMOTE_APP_PATH:-$HOME/Applications/MacRemote.app}"
+APP_BUNDLE="${MACREMOTE_APP_PATH:-/Applications/MacRemote.app}"
 PLIST_LABEL="com.local.macremote"
 PLIST_PATH="$HOME/Library/LaunchAgents/${PLIST_LABEL}.plist"
 LOG_DIR="$HOME/Library/Logs/MacRemote"
@@ -42,7 +42,10 @@ cat > "$PLIST_PATH" <<EOF
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <true/>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
   <key>ThrottleInterval</key>
   <integer>30</integer>
   <key>StandardOutPath</key>

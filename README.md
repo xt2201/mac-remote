@@ -41,7 +41,7 @@ Keep your dev repo separate from the runtime install (avoids macOS TCC blocking 
 ```bash
 ./scripts/deploy.sh
 ```
-This copies code, `web/`, an isolated `.venv`, builds & signs `build/macremote-capture` and `~/Applications/MacRemote.app` (with `AppIcon.icns` and monochrome menu bar icon) using `"MacRemote Dev"`, preserves `daemon/.env` (`mode 600`) at `~/Library/Application Support/MacRemote`, installs `com.local.macremote` pointing strictly to `~/Applications/MacRemote.app`, verifies `/health`, and runs `doctor.sh`. Logs live in `~/Library/Logs/MacRemote/`.
+This copies code, `web/`, an isolated `.venv`, builds & signs `build/macremote-capture` and `/Applications/MacRemote.app` (with `AppIcon.icns`, Dock icon, and monochrome menu bar icon) using `"MacRemote Dev"`, preserves `daemon/.env` (`mode 600`) at `~/Library/Application Support/MacRemote`, installs `com.local.macremote` pointing strictly to `/Applications/MacRemote.app` (`KeepAlive.SuccessfulExit=false` so quitting from Dock/Menu bar keeps it stopped until you reopen it), verifies `/health`, and runs `doctor.sh`. Logs live in `~/Library/Logs/MacRemote/`.
 
 ### 6. Pair iPhone & Add to Home Screen
 1. Scan the QR code printed by `./scripts/setup.sh` in Safari on your iPhone (with Tailscale connected).

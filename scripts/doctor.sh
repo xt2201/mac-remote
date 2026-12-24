@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
-APP_BUNDLE="${MACREMOTE_APP_PATH:-$HOME/Applications/MacRemote.app}"
+APP_BUNDLE="${MACREMOTE_APP_PATH:-/Applications/MacRemote.app}"
 if [[ -d "$RUNTIME_DIR" ]]; then
   TARGET_DIR="$RUNTIME_DIR"
 else

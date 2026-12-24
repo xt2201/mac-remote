@@ -5,7 +5,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
-APP_BUNDLE="${MACREMOTE_APP_PATH:-$HOME/Applications/MacRemote.app}"
+APP_BUNDLE="${MACREMOTE_APP_PATH:-/Applications/MacRemote.app}"
 TARGET_REF="${1:-}"
 
 if ! git rev-parse --git-dir >/dev/null 2>&1; then

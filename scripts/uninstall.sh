@@ -2,7 +2,7 @@
 set -euo pipefail
 
 RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
-APP_BUNDLE="${MACREMOTE_APP_PATH:-$HOME/Applications/MacRemote.app}"
+APP_BUNDLE="${MACREMOTE_APP_PATH:-/Applications/MacRemote.app}"
 PLIST_LABEL="com.local.macremote"
 PLIST_PATH="$HOME/Library/LaunchAgents/${PLIST_LABEL}.plist"
 UID_NUM="$(id -u)"
@@ -12,7 +12,7 @@ launchctl bootout "gui/${UID_NUM}/${PLIST_LABEL}" >/dev/null 2>&1 || true
 rm -f "$PLIST_PATH"
 
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-for app_path in "$APP_BUNDLE" "$RUNTIME_DIR/MacRemote.app"; do
+for app_path in "$APP_BUNDLE" "$HOME/Applications/MacRemote.app" "$RUNTIME_DIR/MacRemote.app"; do
   if [[ -e "$app_path" ]]; then
     if [[ -x "$LSREGISTER" ]]; then
       "$LSREGISTER" -u "$app_path" >/dev/null 2>&1 || true

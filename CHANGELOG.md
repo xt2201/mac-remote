@@ -6,15 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and SemV
 ## [Unreleased]
 ### Added
 - Custom **Pulse Cursor** brand identity across Mac, browser, and iPhone PWA from a single master SVG (`web/icon.svg`) with `scripts/generate_icons.py` + `scripts/svg_render.swift` generating `web/favicon.ico` (16/32/48px), `web/apple-touch-icon.png` (180px solid background, no pre-rounded corners), `web/icon-192.png`, `web/icon-512.png`, `web/icon-192-maskable.png`, `web/icon-512-maskable.png`, and `build/AppIcon.icns`.
-- Installed `MacRemote.app` into `~/Applications/MacRemote.app` (signed with `"MacRemote Dev"`, fixed bundle ID `com.local.macremote`, `AppIcon.icns` registered for Finder and System Settings Privacy & Security).
-- Monochrome menu bar status item (`NSStatusItem` template icon) in `daemon/launcher.swift` showing daemon/permission/Tailscale status, **Mở trang điều khiển**, **Khởi động lại daemon**, macOS permission check, and logs folder shortcut, plus single-instance guard on Finder launch.
+- Installed `MacRemote.app` into `/Applications/MacRemote.app` (signed with `"MacRemote Dev"`, fixed bundle ID `com.local.macremote`, `AppIcon.icns` registered for Finder, Dock, Spotlight, and System Settings Privacy & Security).
+- Monochrome menu bar status item (`NSStatusItem` template icon) and Dock/App menu (`LSUIElement=false`, `KeepAlive.SuccessfulExit=false`) in `daemon/launcher.swift` showing daemon/permission/Tailscale status, **Mở trang điều khiển**, **Khởi động lại daemon**, macOS permission check, logs folder shortcut, Dock click reopen, and clean Quit so users can start/stop MacRemote from `/Applications` or the Dock.
 - Automated branding & asset tests in `tests/test_branding.py`.
 - Separated dev repo from runtime install (`~/Library/Application Support/MacRemote`) via `scripts/deploy.sh` with zero symlinks into `~/Documents`, isolated `.venv`, deterministic `"MacRemote Dev"` SHA-1 code signing, and LaunchAgent targeting runtime only.
 - Fail-closed lock-screen guard (`parse_screen_locked` / `is_screen_locked` via `CGSessionCopyCurrentDictionary()["CGSSessionScreenIsLocked"]`) refusing `POST /api/action/unlock` with `409` when screen is not verified locked; added unit/integration tests and set default `ENABLE_UNLOCK=0`.
 
 ### Changed
 - Updated `web/index.html` (`<title>MacRemote</title>`, `apple-mobile-web-app-title`, favicon SVG + ICO, `apple-touch-icon`), `web/manifest.json` (`192`/`512` `any` + `maskable` icons, name `"MacRemote"`), `web/style.css`, and bumped `web/sw.js` cache to `macremote-shell-0.9.0-r5`. Removed legacy `web/icon.png`.
-- Updated `scripts/deploy.sh`, `scripts/install_launchd.sh`, `scripts/doctor.sh`, `scripts/setup.sh`, `scripts/update.sh`, and `scripts/uninstall.sh` to build, register, verify, update, and clean up `~/Applications/MacRemote.app`.
+- Updated `scripts/deploy.sh`, `scripts/install_launchd.sh`, `scripts/doctor.sh`, `scripts/setup.sh`, `scripts/update.sh`, and `scripts/uninstall.sh` to build, register, verify, update, and clean up `/Applications/MacRemote.app`.
 
 ## [0.9.0] - 2026-12-24
 ### Added

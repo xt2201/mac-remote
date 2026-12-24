@@ -149,7 +149,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(.regular)
+        setupMainMenu()
         setupMenuBar()
         installSignalHandlers()
         startDaemon()
@@ -158,6 +159,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         healthTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             self?.probeHealth()
         }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openLocalControlPage()
+        return false
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        refreshMenuUI()
+        let dockMenu = NSMenu()
+        let dockState = NSMenuItem(title: stateItem.title, action: nil, keyEquivalent: "")
+        dockState.isEnabled = false
+        let dockPerms = NSMenuItem(title: permItem.title, action: nil, keyEquivalent: "")
+        dockPerms.isEnabled = false
+        dockMenu.addItem(dockState)
+        dockMenu.addItem(dockPerms)
+        dockMenu.addItem(.separator())
+
+        let openItem = NSMenuItem(title: "Mở trang điều khiển", action: #selector(openLocalControlPage), keyEquivalent: "")
+        openItem.target = self
+        dockMenu.addItem(openItem)
+
+        if let tsURL = tailscaleURL {
+            let tsItem = NSMenuItem(title: "Mở qua Tailscale (\(tsURL.host ?? "HTTPS"))", action: #selector(openTailscaleControlPage), keyEquivalent: "")
+            tsItem.target = self
+            dockMenu.addItem(tsItem)
+        }
+
+        let restartDockItem = NSMenuItem(title: "Khởi động lại daemon", action: #selector(restartDaemon), keyEquivalent: "")
+        restartDockItem.target = self
+        dockMenu.addItem(restartDockItem)
+        return dockMenu
+    }
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu(title: "MacRemote")
+        appMenuItem.submenu = appMenu
+
+        let openItem = NSMenuItem(title: "Mở trang điều khiển", action: #selector(openLocalControlPage), keyEquivalent: "o")
+        openItem.target = self
+        let restartAppItem = NSMenuItem(title: "Khởi động lại daemon", action: #selector(restartDaemon), keyEquivalent: "r")
+        restartAppItem.target = self
+        let quitAppItem = NSMenuItem(title: "Thoát MacRemote", action: #selector(quitApp), keyEquivalent: "q")
+        quitAppItem.target = self
+
+        appMenu.addItem(openItem)
+        appMenu.addItem(restartAppItem)
+        appMenu.addItem(.separator())
+        appMenu.addItem(quitAppItem)
+        NSApp.mainMenu = mainMenu
     }
 
     func applicationWillTerminate(_ notification: Notification) {
