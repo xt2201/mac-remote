@@ -6,6 +6,9 @@ import asyncio
 import contextlib
 import logging
 import socket
+import struct
+import subprocess
+import time
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -57,6 +60,7 @@ class WebRTCOfferRequest(BaseModel):
     display_id: int = 1
     quality: str = "auto"
     audio: bool = False
+    show_cursor: bool | None = None
 
 
 class StreamOptionsRequest(BaseModel):
@@ -64,6 +68,7 @@ class StreamOptionsRequest(BaseModel):
     quality: str | None = None
     privacy_dim: bool | None = None
     mute_mac: bool | None = None
+    show_cursor: bool | None = None
 
 
 class ShortcutActionRequest(BaseModel):
@@ -102,6 +107,47 @@ class AppState:
         self.unlock_limiter = SlidingWindowRateLimiter(
             UNLOCK_RATE_LIMIT_MAX, UNLOCK_RATE_LIMIT_WINDOW_SEC
         )
+        self._ts_cache: tuple[float, dict[str, str]] = (0.0, {"path": "unknown"})
+
+    def get_tailscale_path(self, client_ip: str) -> dict[str, str]:
+        now = time.monotonic()
+        ts_at, cached = self._ts_cache
+        if now - ts_at < 5.0:
+            return cached
+        info = {"path": "local" if client_ip in ("127.0.0.1", "::1", "testclient") else "unknown"}
+        if info["path"] == "unknown":
+            try:
+                proc = subprocess.run(
+                    ["/opt/homebrew/bin/tailscale", "status", "--json"],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout:
+                    import json as _json
+
+                    data = _json.loads(proc.stdout)
+                    peers = data.get("Peer", {}) or {}
+                    for peer in peers.values():
+                        ips = peer.get("TailscaleIPs") or []
+                        if client_ip in ips:
+                            cur_addr = peer.get("CurAddr") or ""
+                            relay = peer.get("Relay") or ""
+                            if cur_addr:
+                                info = {"path": f"direct ({cur_addr})"}
+                            elif relay:
+                                info = {"path": f"relay ({relay})"}
+                            else:
+                                info = {"path": "tailscale"}
+                            break
+            except (OSError, subprocess.SubprocessError, ValueError):
+                pass
+        self._ts_cache = (now, info)
+        return info
+
+
+JPEG_FRAME_HDR = struct.Struct(">IIHH")  # seq, server_ts_ms, enc_ms_x10, reserved
 
 
 def _client_ip(request_or_ws: Request | WebSocket) -> str:
@@ -202,6 +248,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         state.trackpad_profile = read_trackpad_profile(dry_run=cfg.dry_run)
         return state.trackpad_profile.to_dict()
 
+    @app.get("/api/metrics", dependencies=[Depends(require_auth)])
+    async def api_metrics(request: Request) -> dict[str, Any]:
+        ts_info = await asyncio.to_thread(state.get_tailscale_path, _client_ip(request))
+        return {
+            "ok": True,
+            "mode": state.screen_ctrl.active_mode,
+            "streaming_clients": state.screen_ctrl.streaming_clients,
+            "tailscale_path": ts_info["path"],
+            "jpeg_dropped": state.screen_ctrl.jpeg_dropped,
+            "helper": state.screen_ctrl.helper_stats,
+        }
+
+    def _handle_fast_control(
+        msg: dict[str, Any], *, last_cursor_sync: list[float] | None = None
+    ) -> dict[str, Any] | None:
+        kind = msg.get("t")
+        if kind == "ping":
+            reply: dict[str, Any] = {"t": "pong", "s": int(time.time() * 1000)}
+            if "c" in msg:
+                reply["c"] = msg["c"]
+            return reply
+        if kind == "move":
+            t0 = time.perf_counter()
+            state.input_ctrl.move_rel(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
+            cg_ms = (time.perf_counter() - t0) * 1000.0
+            now = time.monotonic()
+            want_ack = "c" in msg
+            should_cursor = last_cursor_sync is None or (now - last_cursor_sync[0] >= 0.05)
+            if want_ack or should_cursor:
+                if last_cursor_sync is not None and should_cursor:
+                    last_cursor_sync[0] = now
+                cur = state.input_ctrl.get_cursor_normalized()
+                out: dict[str, Any] = {"t": "cursor", **cur, "cg_ms": round(cg_ms, 2)}
+                if want_ack:
+                    out["c"] = msg["c"]
+                return out
+            return None
+        if kind == "move_abs":
+            did = msg.get("display_id")
+            state.input_ctrl.move_abs(
+                float(msg.get("nx", 0)),
+                float(msg.get("ny", 0)),
+                int(did) if did is not None else None,
+            )
+            return None
+        if kind == "scroll":
+            state.input_ctrl.scroll(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
+            return None
+        return None
+
     @app.post("/api/webrtc/offer", dependencies=[Depends(require_auth)])
     async def api_webrtc_offer(body: WebRTCOfferRequest) -> dict[str, str]:
         # Never log body.sdp!
@@ -227,6 +323,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 display_id=body.display_id,
                 quality=body.quality,
                 audio=body.audio,
+                show_cursor=body.show_cursor,
+                on_control_msg=_handle_fast_control,
             )
         except Exception as exc:
             logger.warning("WebRTC negotiation error: %s", type(exc).__name__)
@@ -239,6 +337,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             quality=body.quality,
             privacy_dim=body.privacy_dim,
             mute_mac=body.mute_mac,
+            show_cursor=body.show_cursor,
         )
 
     @app.get("/api/shortcuts", dependencies=[Depends(require_auth)])
@@ -275,7 +374,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         pw = body.password
         try:
-            state.input_ctrl.type_unlock_secret(pw)
+            await asyncio.to_thread(state.input_ctrl.type_unlock_secret, pw)
             logger.info("Unlock sequence dispatched from %s", ip)
             return {"ok": True}
         finally:
@@ -341,23 +440,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if auth_msg is None:
             return
         await ws.send_json({"t": "auth_ok", "protocol": cfg.protocol, "version": cfg.version})
+        last_cursor_sync = [0.0]
         try:
             while True:
                 msg = await ws.receive_json()
                 if not isinstance(msg, dict):
                     continue
                 kind = msg.get("t")
-                if kind == "ping":
-                    await ws.send_json({"t": "pong"})
-                elif kind == "move":
-                    state.input_ctrl.move_rel(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
-                elif kind == "move_abs":
-                    did = msg.get("display_id")
-                    state.input_ctrl.move_abs(
-                        float(msg.get("nx", 0)),
-                        float(msg.get("ny", 0)),
-                        int(did) if did is not None else None,
-                    )
+                if kind in ("ping", "move", "move_abs", "scroll"):
+                    reply = _handle_fast_control(msg, last_cursor_sync=last_cursor_sync)
+                    if reply is not None:
+                        await ws.send_json(reply)
                 elif kind == "click":
                     btn = str(msg.get("btn", "left"))
                     if btn not in VALID_BUTTONS:
@@ -376,8 +469,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         await ws.send_json({"t": "error", "code": "invalid_button"})
                         continue
                     state.input_ctrl.mouse_up(btn)
-                elif kind == "scroll":
-                    state.input_ctrl.scroll(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
                 elif kind == "gesture":
                     name = str(msg.get("name", ""))
                     if name not in VALID_GESTURES:
@@ -401,14 +492,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     except ValueError:
                         await ws.send_json({"t": "error", "code": "invalid_key"})
                 elif kind == "text":
-                    # Never log `value`!
+                    # Never log `value`! Run off event loop so clipboard sleep doesn't stall mouse.
                     value = str(msg.get("value", ""))
                     if len(value) > 10_000:
                         await ws.send_json({"t": "error", "code": "text_too_long"})
                         del value
                         continue
                     enter = bool(msg.get("enter", False))
-                    state.input_ctrl.type_text(value, enter=enter)
+                    await asyncio.to_thread(state.input_ctrl.type_text, value, enter=enter)
                     del value
                 else:
                     await ws.send_json({"t": "error", "code": "unknown_message"})
@@ -428,6 +519,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         display_id = auth_msg.get("display_id")
         quality = auth_msg.get("quality")
+        show_cursor = auth_msg.get("show_cursor")
+        use_hdr = bool(auth_msg.get("frame_hdr", False))
         helper_perms = state.screen_ctrl.probe_helper_permissions()
         if not cfg.dry_run and not (
             check_screen_recording_permission(dry_run=False) or helper_perms["screen_recording"]
@@ -442,69 +535,143 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await ws.close(code=1008)
             return
 
-        await ws.send_json({"t": "auth_ok", "protocol": cfg.protocol, "mode": "jpeg"})
+        await ws.send_json(
+            {"t": "auth_ok", "protocol": cfg.protocol, "mode": "jpeg", "frame_hdr": use_hdr}
+        )
 
         err_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=4)
+        stats_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=2)
+        client_ip = _client_ip(ws)
 
         def _on_helper_event(ev: dict[str, Any]) -> None:
-            if ev.get("event") in ("error", "stream_stopped"):
+            etype = ev.get("event")
+            if etype in ("error", "stream_stopped"):
                 with contextlib.suppress(asyncio.QueueFull):
                     err_queue.put_nowait(ev)
+            elif etype == "stats":
+                if stats_queue.full():
+                    with contextlib.suppress(asyncio.QueueEmpty):
+                        stats_queue.get_nowait()
+                with contextlib.suppress(asyncio.QueueFull):
+                    stats_queue.put_nowait(ev)
 
         state.screen_ctrl.add_event_listener(_on_helper_event)
-        queue = await state.screen_ctrl.subscribe_jpeg(
+        frame_ev = await state.screen_ctrl.subscribe_jpeg(
             display_id=int(display_id) if display_id is not None else None,
             quality=str(quality) if quality is not None else None,
+            show_cursor=bool(show_cursor) if show_cursor is not None else None,
         )
+
+        # Pull-based flow control: max 1 JPEG frame in flight when client sends `ack`.
+        ack_ev = asyncio.Event()
+        ack_ev.set()
+        last_sent_seq = 0
 
         async def _recv_loop() -> None:
             while True:
                 msg = await ws.receive_json()
-                if isinstance(msg, dict) and msg.get("t") == "options":
+                if not isinstance(msg, dict):
+                    continue
+                kind = msg.get("t")
+                if kind == "ack":
+                    ack_ev.set()
+                elif kind == "options":
                     await state.screen_ctrl.update_options(
                         display_id=msg.get("display_id"),
                         quality=msg.get("quality"),
+                        show_cursor=msg.get("show_cursor"),
+                    )
+
+        async def _send_loop() -> None:
+            nonlocal last_sent_seq
+            if cfg.dry_run:
+                sample = make_test_jpeg_bytes()
+                if use_hdr:
+                    hdr = JPEG_FRAME_HDR.pack(1, int(time.time() * 1000) & 0xFFFFFFFF, 0, 0)
+                    await ws.send_bytes(hdr + sample)
+                else:
+                    await ws.send_bytes(sample)
+                await asyncio.Event().wait()
+                return
+            while True:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(ack_ev.wait(), timeout=1.0)
+                while True:
+                    latest = state.screen_ctrl.latest_jpeg
+                    if latest is not None and latest[0] > last_sent_seq:
+                        seq, jpeg, _pts_us, _rx_mono = latest
+                        last_sent_seq = seq
+                        if use_hdr:
+                            ack_ev.clear()
+                            enc_x10 = min(
+                                65535, int(round(state.screen_ctrl.last_jpeg_enc_ms * 10))
+                            )
+                            hdr = JPEG_FRAME_HDR.pack(
+                                seq & 0xFFFFFFFF,
+                                int(time.time() * 1000) & 0xFFFFFFFF,
+                                enc_x10,
+                                0,
+                            )
+                            await ws.send_bytes(hdr + jpeg)
+                        else:
+                            await ws.send_bytes(jpeg)
+                        break
+                    frame_ev.clear()
+                    await frame_ev.wait()
+
+        async def _meta_loop() -> None:
+            while True:
+                err_task = asyncio.create_task(err_queue.get())
+                stats_task = asyncio.create_task(stats_queue.get())
+                done, pending = await asyncio.wait(
+                    {err_task, stats_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for p in pending:
+                    p.cancel()
+                if err_task in done:
+                    ev = err_task.result()
+                    await ws.send_json(
+                        {
+                            "t": "error",
+                            "code": str(ev.get("code") or "capture_error"),
+                            "message": str(ev.get("message") or "Lỗi capture màn hình"),
+                        }
+                    )
+                if stats_task in done:
+                    st = stats_task.result()
+                    ts_info = await asyncio.to_thread(state.get_tailscale_path, client_ip)
+                    await ws.send_json(
+                        {
+                            "t": "stats",
+                            "helper": st,
+                            "jpeg_dropped": state.screen_ctrl.jpeg_dropped,
+                            "tailscale_path": ts_info["path"],
+                        }
                     )
 
         recv_task = asyncio.create_task(_recv_loop())
+        send_task = asyncio.create_task(_send_loop())
+        meta_task = asyncio.create_task(_meta_loop())
         try:
+            done, pending = await asyncio.wait(
+                {recv_task, send_task, meta_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for p in pending:
+                p.cancel()
             if cfg.dry_run:
-                sample = make_test_jpeg_bytes()
-                await ws.send_bytes(sample)
                 await recv_task
-            else:
-                while True:
-                    frame_task = asyncio.create_task(queue.get())
-                    err_task = asyncio.create_task(err_queue.get())
-                    done, pending = await asyncio.wait(
-                        {frame_task, err_task, recv_task},
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    for p in pending:
-                        if p is not recv_task:
-                            p.cancel()
-                    if recv_task in done:
-                        break
-                    if err_task in done:
-                        ev = err_task.result()
-                        await ws.send_json(
-                            {
-                                "t": "error",
-                                "code": str(ev.get("code") or "capture_error"),
-                                "message": str(ev.get("message") or "Lỗi capture màn hình"),
-                            }
-                        )
-                    if frame_task in done:
-                        jpeg = frame_task.result()
-                        await ws.send_bytes(jpeg)
         except WebSocketDisconnect:
             pass
         except Exception as exc:
             logger.warning("Screen WS error: %s", type(exc).__name__)
         finally:
             recv_task.cancel()
+            send_task.cancel()
+            meta_task.cancel()
             state.screen_ctrl.remove_event_listener(_on_helper_event)
-            await state.screen_ctrl.unsubscribe_jpeg(queue)
+            await state.screen_ctrl.unsubscribe_jpeg(frame_ev)
 
     # --- Static PWA files ---
 

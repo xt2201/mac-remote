@@ -238,7 +238,11 @@ def test_ws_auth_origin_ping_gesture_and_release(client: TestClient):
         assert ack["protocol"] == PROTOCOL_VERSION
 
         ws.send_json({"t": "ping"})
-        assert ws.receive_json() == {"t": "pong"}
+        assert ws.receive_json()["t"] == "pong"
+
+        ws.send_json({"t": "ping", "c": 1234})
+        pong = ws.receive_json()
+        assert pong["t"] == "pong" and pong["c"] == 1234
 
         ws.send_json({"t": "gesture", "name": "invalid_gesture_xyz"})
         err = ws.receive_json()
@@ -247,12 +251,15 @@ def test_ws_auth_origin_ping_gesture_and_release(client: TestClient):
 
         ws.send_json({"t": "gesture", "name": "mission_control"})
         ws.send_json({"t": "down", "btn": "left"})
-        ws.send_json({"t": "move", "dx": 5.0, "dy": -2.0})
+        ws.send_json({"t": "move", "dx": 5.0, "dy": -2.0, "c": 5678})
+        cur = ws.receive_json()
+        assert cur["t"] == "cursor" and cur["c"] == 5678
+        assert 0.0 <= cur["nx"] <= 1.0 and 0.0 <= cur["ny"] <= 1.0
         ws.send_json({"t": "scroll", "dx": 0, "dy": -12})
         ws.send_json({"t": "key", "key": "c", "mods": ["cmd"]})
         ws.send_json({"t": "text", "value": SECRET_TEXT, "enter": False})
         ws.send_json({"t": "ping"})
-        assert ws.receive_json() == {"t": "pong"}
+        assert ws.receive_json()["t"] == "pong"
 
     # Ensure held left mouse button was released on WS disconnect
     events = client.app.state.macremote.input_ctrl.backend.events
@@ -274,6 +281,26 @@ def test_ws_screen_fallback_and_auth(client: TestClient):
         assert ack["mode"] == "jpeg"
         jpeg = ws.receive_bytes()
         assert jpeg[:2] == b"\xff\xd8"
+
+    # v2 framed header + ACK flow control
+    with client.websocket_connect("/ws/screen", headers={"origin": "http://127.0.0.1:8765"}) as ws:
+        ws.send_json(
+            {"t": "auth", "token": TEST_TOKEN, "protocol": PROTOCOL_VERSION, "frame_hdr": True}
+        )
+        ack = ws.receive_json()
+        assert ack["t"] == "auth_ok" and ack["frame_hdr"] is True
+        framed = ws.receive_bytes()
+        assert len(framed) > 12 and framed[12:14] == b"\xff\xd8"
+        ws.send_json({"t": "ack", "seq": 1})
+
+
+def test_metrics_endpoint(client: TestClient):
+    assert client.get("/api/metrics").status_code == 401
+    r = client.get("/api/metrics", headers=_auth_header())
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert "mode" in body and "tailscale_path" in body and "jpeg_dropped" in body
 
 
 def test_sensitive_data_never_logged(

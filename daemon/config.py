@@ -33,12 +33,40 @@ AUTH_RATE_LIMIT_WINDOW_SEC = 60.0
 UNLOCK_RATE_LIMIT_MAX = 5
 UNLOCK_RATE_LIMIT_WINDOW_SEC = 60.0
 
-# Stream quality presets
+# Stream quality presets (H.264 scale & separate JPEG fallback scale for low latency)
 QUALITY_PRESETS: dict[str, dict[str, int | float]] = {
-    "auto": {"fps": 30, "bitrate": 4_000_000, "jpeg_quality": 65, "scale": 0.75, "jpeg_fps": 12},
-    "sharp": {"fps": 24, "bitrate": 6_000_000, "jpeg_quality": 85, "scale": 1.0, "jpeg_fps": 8},
-    "smooth": {"fps": 30, "bitrate": 5_000_000, "jpeg_quality": 55, "scale": 0.65, "jpeg_fps": 15},
-    "low": {"fps": 15, "bitrate": 1_200_000, "jpeg_quality": 40, "scale": 0.5, "jpeg_fps": 6},
+    "auto": {
+        "fps": 30,
+        "bitrate": 3_000_000,
+        "scale": 0.75,
+        "jpeg_scale": 0.55,
+        "jpeg_quality": 48,
+        "jpeg_fps": 12,
+    },
+    "sharp": {
+        "fps": 24,
+        "bitrate": 5_000_000,
+        "scale": 1.0,
+        "jpeg_scale": 0.8,
+        "jpeg_quality": 70,
+        "jpeg_fps": 6,
+    },
+    "smooth": {
+        "fps": 30,
+        "bitrate": 3_500_000,
+        "scale": 0.65,
+        "jpeg_scale": 0.5,
+        "jpeg_quality": 42,
+        "jpeg_fps": 15,
+    },
+    "low": {
+        "fps": 15,
+        "bitrate": 1_000_000,
+        "scale": 0.5,
+        "jpeg_scale": 0.42,
+        "jpeg_quality": 38,
+        "jpeg_fps": 8,
+    },
 }
 
 DEFAULT_HOST = "127.0.0.1"

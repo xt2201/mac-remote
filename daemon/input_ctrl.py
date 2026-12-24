@@ -139,6 +139,7 @@ class InputBackend(Protocol):
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None: ...
     def type_text(self, value: str, enter: bool = False) -> None: ...
     def type_unlock_secret(self, password: str) -> None: ...
+    def get_cursor_normalized(self, display_id: int | None = None) -> dict[str, Any]: ...
     def release_all(self) -> None: ...
 
 
@@ -150,11 +151,17 @@ class DryRunInputBackend:
         self._held_buttons: set[str] = set()
         self.clipboard_snapshot: str | None = "preserved-item"
         self.clipboard_restored: bool = False
+        self._cursor_nx: float = 0.5
+        self._cursor_ny: float = 0.5
 
     def move_rel(self, dx: float, dy: float) -> None:
+        self._cursor_nx = max(0.0, min(1.0, self._cursor_nx + dx / 1512.0))
+        self._cursor_ny = max(0.0, min(1.0, self._cursor_ny + dy / 982.0))
         self.events.append({"t": "move", "dx": dx, "dy": dy})
 
     def move_abs(self, nx: float, ny: float, display_id: int | None = None) -> None:
+        self._cursor_nx = max(0.0, min(1.0, nx))
+        self._cursor_ny = max(0.0, min(1.0, ny))
         self.events.append({"t": "move_abs", "nx": nx, "ny": ny, "display_id": display_id})
 
     def click(self, btn: str, count: int = 1) -> None:
@@ -187,6 +194,13 @@ class DryRunInputBackend:
         length = len(password)
         del password
         self.events.append({"t": "unlock", "length": length})
+
+    def get_cursor_normalized(self, display_id: int | None = None) -> dict[str, Any]:
+        return {
+            "nx": round(self._cursor_nx, 4),
+            "ny": round(self._cursor_ny, 4),
+            "display_id": display_id or 1,
+        }
 
     def release_all(self) -> None:
         for btn in list(self._held_buttons):
@@ -485,6 +499,17 @@ class NativeInputBackend:
         finally:
             del password
 
+    def get_cursor_normalized(self, display_id: int | None = None) -> dict[str, Any]:
+        Q = self._Quartz
+        cx, cy = self._mouse_pos()
+        target_id = int(display_id) if display_id is not None else int(Q.CGMainDisplayID())
+        bounds = Q.CGDisplayBounds(target_id)
+        w = max(1.0, float(bounds.size.width))
+        h = max(1.0, float(bounds.size.height))
+        nx = max(0.0, min(1.0, (cx - float(bounds.origin.x)) / w))
+        ny = max(0.0, min(1.0, (cy - float(bounds.origin.y)) / h))
+        return {"nx": round(nx, 4), "ny": round(ny, 4), "display_id": target_id}
+
     def release_all(self) -> None:
         for btn in list(self._held_buttons):
             try:
@@ -537,6 +562,9 @@ class InputController:
 
     def type_unlock_secret(self, password: str) -> None:
         self.backend.type_unlock_secret(password)
+
+    def get_cursor_normalized(self, display_id: int | None = None) -> dict[str, Any]:
+        return self.backend.get_cursor_normalized(display_id)
 
     def release_all(self) -> None:
         self.backend.release_all()

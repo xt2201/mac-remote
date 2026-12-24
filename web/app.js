@@ -131,6 +131,10 @@ function connectWS() {
       }
       setConnStatus("online", "Connected");
       refreshAll();
+    } else if (msg.t === "cursor") {
+      screenClient.applyCursorSync(msg);
+    } else if (msg.t === "pong" && typeof msg.c === "number") {
+      screenClient.metrics.moveRttMs = Math.max(0, Math.round(performance.now() - msg.c));
     } else if (msg.t === "error") {
       if (msg.code === "protocol_mismatch") {
         $("banner-reload").classList.remove("hidden");
@@ -255,7 +259,8 @@ function renderDisplays() {
     sel.value = current;
   }
   if (sel.value) {
-    screenClient.setDisplay(sel.value);
+    const chosen = state.displays.find((d) => String(d.id) === sel.value);
+    screenClient.setDisplay(sel.value, chosen?.width, chosen?.height);
   }
 }
 
@@ -324,6 +329,8 @@ const screenClient = new ScreenClient({
   viewport: $("screen-viewport"),
   videoEl: $("screen-video"),
   jpegEl: $("screen-jpeg"),
+  cursorEl: $("local-cursor"),
+  statsEl: $("stats-overlay"),
   placeholderEl: $("screen-placeholder"),
   placeholderTextEl: $("screen-placeholder-text"),
   badgeEl: $("stream-badge"),
@@ -338,9 +345,14 @@ const screenClient = new ScreenClient({
   },
 });
 
-// Initialize TrackpadGestureEngine
+// Initialize TrackpadGestureEngine (route `move` via DataChannel / predicted cursor!)
 const trackpad = new TrackpadGestureEngine($("trackpad"), {
-  send: sendWS,
+  send: (payload) => {
+    if (payload && payload.t === "move") {
+      return screenClient.sendFastMove({ ...payload, c: Math.round(performance.now()) });
+    }
+    return sendWS(payload);
+  },
   onHud: showHud,
   getProfile: () => state.profile,
   getSettings: () => ({
@@ -393,8 +405,19 @@ function wireUI() {
   $("btn-stream-toggle").addEventListener("click", toggleStream);
   $("btn-stream-cta").addEventListener("click", toggleStream);
   $("btn-zoom-reset").addEventListener("click", () => screenClient.resetZoom());
+  $("btn-stats-toggle").addEventListener("click", () => {
+    const next = !screenClient.showStats;
+    $("btn-stats-toggle").classList.toggle("active", next);
+    screenClient.setStatsVisible(next);
+  });
+  $("btn-cursor-toggle").addEventListener("click", () => {
+    const next = !screenClient.showLocalCursor;
+    $("btn-cursor-toggle").classList.toggle("active", next);
+    screenClient.setLocalCursorEnabled(next);
+  });
   $("select-display").addEventListener("change", (e) => {
-    screenClient.setDisplay(e.target.value);
+    const chosen = state.displays.find((d) => String(d.id) === e.target.value);
+    screenClient.setDisplay(e.target.value, chosen?.width, chosen?.height);
     renderStatus();
   });
   $("select-quality").addEventListener("change", (e) => screenClient.setQuality(e.target.value));

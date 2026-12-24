@@ -8,6 +8,7 @@ import json
 import logging
 import struct
 import subprocess
+import time
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -110,8 +111,14 @@ class ScreenController:
         self._display_id = 1
         self._quality = "auto"
         self._audio_active = False
+        self._show_cursor = True
 
-        self._jpeg_queues: set[asyncio.Queue[bytes]] = set()
+        # Single-slot latest-frame JPEG buffer (zero backlog growth!)
+        self._jpeg_seq = 0
+        self._jpeg_dropped = 0
+        self._latest_jpeg: tuple[int, bytes, int, float] | None = None
+        self._jpeg_subscribers: set[asyncio.Event] = set()
+
         self._h264_queues: set[asyncio.Queue[tuple[bytes, int, bool]]] = set()
         self._audio_queues: set[asyncio.Queue[tuple[bytes, int]]] = set()
         self._peer_connections: set[Any] = set()
@@ -123,11 +130,39 @@ class ScreenController:
         self._mute_active = False
         self._saved_muted: bool | None = None
         self._last_error: str | None = None
-        self._h264_passthrough_available = False
+        self._helper_stats: dict[str, Any] = {}
+        self._last_jpeg_enc_ms: float = 0.0
+        self._h264_passthrough_available = True
 
     @property
     def streaming_clients(self) -> int:
-        return len(self._jpeg_queues) + len(self._peer_connections)
+        return len(self._jpeg_subscribers) + len(self._peer_connections)
+
+    @property
+    def latest_jpeg(self) -> tuple[int, bytes, int, float] | None:
+        return self._latest_jpeg
+
+    @property
+    def helper_stats(self) -> dict[str, Any]:
+        return dict(self._helper_stats)
+
+    @property
+    def jpeg_dropped(self) -> int:
+        return self._jpeg_dropped
+
+    @property
+    def last_jpeg_enc_ms(self) -> float:
+        return self._last_jpeg_enc_ms
+
+    @property
+    def active_mode(self) -> str:
+        if self._peer_connections and self._jpeg_subscribers:
+            return "both"
+        if self._peer_connections:
+            return "webrtc"
+        if self._jpeg_subscribers:
+            return "jpeg"
+        return "idle"
 
     @property
     def privacy_dim_active(self) -> bool:
@@ -260,21 +295,25 @@ class ScreenController:
 
     def _dispatch_packet(self, pkt_type: int, pts_us: int, payload: bytes) -> None:
         if pkt_type == PKT_JPEG:
-            for q in list(self._jpeg_queues):
-                if q.full():
-                    with contextlib.suppress(asyncio.QueueEmpty):
-                        q.get_nowait()
-                with contextlib.suppress(asyncio.QueueFull):
-                    q.put_nowait(payload)
+            self._jpeg_seq += 1
+            if self._latest_jpeg is not None:
+                self._jpeg_dropped += 1
+            self._latest_jpeg = (self._jpeg_seq, payload, pts_us, time.monotonic())
+            for ev in list(self._jpeg_subscribers):
+                ev.set()
         elif pkt_type in (PKT_H264_DELTA, PKT_H264_KEYFRAME):
             is_kf = pkt_type == PKT_H264_KEYFRAME
             for q in list(self._h264_queues):
-                if q.full() and is_kf:
-                    while not q.empty():
-                        try:
+                if q.full():
+                    if is_kf:
+                        while not q.empty():
+                            try:
+                                q.get_nowait()
+                            except asyncio.QueueEmpty:
+                                break
+                    else:
+                        with contextlib.suppress(asyncio.QueueEmpty):
                             q.get_nowait()
-                        except asyncio.QueueEmpty:
-                            break
                 with contextlib.suppress(asyncio.QueueFull):
                     q.put_nowait((payload, pts_us, is_kf))
         elif pkt_type == PKT_AUDIO_PCM:
@@ -288,7 +327,11 @@ class ScreenController:
             try:
                 ev = json.loads(payload.decode("utf-8"))
                 event_name = str(ev.get("event", ""))
-                if event_name == "error":
+                if event_name == "stats":
+                    self._helper_stats = ev
+                    if "last_jpeg_enc_ms" in ev:
+                        self._last_jpeg_enc_ms = float(ev["last_jpeg_enc_ms"])
+                elif event_name == "error":
                     self._last_error = str(ev.get("message") or ev.get("code") or "capture error")
                     logger.warning(
                         "Capture helper error code=%s message=%s",
@@ -307,7 +350,7 @@ class ScreenController:
     async def _configure_capture(self) -> None:
         preset = QUALITY_PRESETS.get(self._quality, QUALITY_PRESETS["auto"])
         has_webrtc = len(self._peer_connections) > 0
-        has_jpeg = len(self._jpeg_queues) > 0
+        has_jpeg = len(self._jpeg_subscribers) > 0
         if has_webrtc and has_jpeg:
             mode = "both"
         elif has_webrtc:
@@ -322,10 +365,12 @@ class ScreenController:
                 "fps": int(preset["fps"]),
                 "bitrate": int(preset["bitrate"]),
                 "scale": float(preset["scale"]),
+                "jpeg_scale": float(preset.get("jpeg_scale", preset["scale"])),
                 "jpeg_quality": float(preset["jpeg_quality"]) / 100.0,
                 "jpeg_fps": int(preset["jpeg_fps"]),
                 "video_mode": mode,
                 "audio": bool(self.enable_audio and self._audio_active and has_webrtc),
+                "show_cursor": self._show_cursor,
             }
         )
 
@@ -367,7 +412,8 @@ class ScreenController:
         *,
         display_id: int | None = None,
         quality: str | None = None,
-    ) -> asyncio.Queue[bytes]:
+        show_cursor: bool | None = None,
+    ) -> asyncio.Event:
         async with self._lock:
             if self._idle_task and not self._idle_task.done():
                 self._idle_task.cancel()
@@ -375,17 +421,20 @@ class ScreenController:
                 self._display_id = int(display_id)
             if quality in QUALITY_PRESETS:
                 self._quality = quality
-            q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=2)
-            self._jpeg_queues.add(q)
+            if show_cursor is not None:
+                self._show_cursor = bool(show_cursor)
+            ev = asyncio.Event()
+            self._jpeg_subscribers.add(ev)
+            self._latest_jpeg = None
             if not self.dry_run:
                 ok = await self._ensure_helper_running()
                 if ok:
                     await self._configure_capture()
-            return q
+            return ev
 
-    async def unsubscribe_jpeg(self, q: asyncio.Queue[bytes]) -> None:
+    async def unsubscribe_jpeg(self, ev: asyncio.Event) -> None:
         async with self._lock:
-            self._jpeg_queues.discard(q)
+            self._jpeg_subscribers.discard(ev)
             if self.streaming_clients > 0:
                 await self._configure_capture()
             else:
@@ -398,12 +447,15 @@ class ScreenController:
         quality: str | None = None,
         privacy_dim: bool | None = None,
         mute_mac: bool | None = None,
+        show_cursor: bool | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
             if display_id is not None:
                 self._display_id = int(display_id)
             if quality in QUALITY_PRESETS:
                 self._quality = quality
+            if show_cursor is not None:
+                self._show_cursor = bool(show_cursor)
 
             if privacy_dim is not None and self.enable_privacy_dim:
                 await self._apply_privacy_dim(bool(privacy_dim), self._display_id)
@@ -420,6 +472,7 @@ class ScreenController:
                 "quality": self._quality,
                 "privacy_dim": self._privacy_dim_active,
                 "mute_mac": self._mute_active,
+                "show_cursor": self._show_cursor,
             }
 
     async def _apply_privacy_dim(self, enable: bool, display_id: int) -> None:
@@ -500,6 +553,8 @@ class ScreenController:
         display_id: int = 1,
         quality: str = "auto",
         audio: bool = False,
+        show_cursor: bool | None = None,
+        on_control_msg: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
     ) -> dict[str, str]:
         """Handle WebRTC SDP offer -> answer (dry-run returns synthetic valid answer)."""
         if self.dry_run:
@@ -517,11 +572,13 @@ class ScreenController:
             self._display_id = int(display_id)
             if quality in QUALITY_PRESETS:
                 self._quality = quality
+            if show_cursor is not None:
+                self._show_cursor = bool(show_cursor)
             self._audio_active = bool(audio and self.enable_audio)
 
         pc = RTCPeerConnection()
-        h264_q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=16)
-        audio_q: asyncio.Queue[tuple[bytes, int]] = asyncio.Queue(maxsize=24)
+        h264_q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=4)
+        audio_q: asyncio.Queue[tuple[bytes, int]] = asyncio.Queue(maxsize=12)
 
         self._peer_connections.add(pc)
         self._h264_queues.add(h264_q)
@@ -550,9 +607,10 @@ class ScreenController:
                     if self._base_pts_us is None:
                         self._base_pts_us = pts_us
                     rel_us = max(0, pts_us - self._base_pts_us)
-                    pts_90k = int(rel_us * 90 // 1000)
+                    # Exact 90kHz clock without drifting +3000 jumps.
+                    pts_90k = int(round(rel_us * 0.09))
                     if pts_90k <= self._last_pts:
-                        pts_90k = self._last_pts + 3000
+                        pts_90k = self._last_pts + 1
                     self._last_pts = pts_90k
                     pkt = av.Packet(data)
                     pkt.pts = pts_90k
@@ -609,6 +667,23 @@ class ScreenController:
 
         pc.on("connectionstatechange")(_cancel_reaper_on_connect)
 
+        # Support unordered low-latency WebRTC DataChannel for pointer moves.
+        @pc.on("datachannel")
+        def _on_datachannel(channel: Any) -> None:
+            if getattr(channel, "label", "") != "control":
+                return
+
+            @channel.on("message")
+            def _on_msg(message: Any) -> None:
+                if not on_control_msg or not isinstance(message, str):
+                    return
+                with contextlib.suppress(Exception):
+                    msg = json.loads(message)
+                    if isinstance(msg, dict):
+                        reply = on_control_msg(msg)
+                        if reply is not None and channel.readyState == "open":
+                            channel.send(json.dumps(reply))
+
         video_sender = pc.addTrack(H264PassthroughTrack(h264_q))
         # Prefer H.264 codec for hardware passthrough.
         with contextlib.suppress(Exception):
@@ -651,7 +726,8 @@ class ScreenController:
             with contextlib.suppress(Exception):
                 await pc.close()
         self._peer_connections.clear()
-        self._jpeg_queues.clear()
+        self._jpeg_subscribers.clear()
+        self._latest_jpeg = None
         self._h264_queues.clear()
         self._audio_queues.clear()
         await self.restore_environment()

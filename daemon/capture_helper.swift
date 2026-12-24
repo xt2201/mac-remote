@@ -112,6 +112,8 @@ final class H264Encoder: @unchecked Sendable {
     private var forceKeyframe: Bool = true
     private let writer: FrameWriter
     private let lock = NSLock()
+    private var encodeStartTimes: [Int64: TimeInterval] = [:]
+    private var lastEncodeMs: Double = 0.0
     private static let startCode = Data([0x00, 0x00, 0x00, 0x01])
 
     init(writer: FrameWriter) {
@@ -140,6 +142,8 @@ final class H264Encoder: @unchecked Sendable {
             if let s = session {
                 VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrate))
                 VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
+                let bytesPerSec = Int(Double(bitrate) * 1.5 / 8.0)
+                VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: [bytesPerSec, 1] as CFArray)
             }
             return
         }
@@ -171,9 +175,13 @@ final class H264Encoder: @unchecked Sendable {
 
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: NSNumber(value: 0))
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Baseline_AutoLevel)
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrate))
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
+        let bytesPerSec = Int(Double(bitrate) * 1.5 / 8.0)
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: [bytesPerSec, 1] as CFArray)
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: max(fps * 2, 30)))
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 2.0))
         VTCompressionSessionPrepareToEncodeFrames(s)
@@ -188,6 +196,11 @@ final class H264Encoder: @unchecked Sendable {
         }
         let kf = forceKeyframe
         forceKeyframe = false
+        let ptsKey = Int64((CMTimeGetSeconds(pts) * 1_000_000.0).rounded())
+        encodeStartTimes[ptsKey] = CACurrentMediaTime()
+        if encodeStartTimes.count > 120 {
+            encodeStartTimes.removeAll(keepingCapacity: true)
+        }
         lock.unlock()
 
         var frameProps: CFDictionary?
@@ -203,6 +216,12 @@ final class H264Encoder: @unchecked Sendable {
             sourceFrameRefcon: nil,
             infoFlagsOut: nil
         )
+    }
+
+    func consumeLastEncodeMs() -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastEncodeMs
     }
 
     func handleEncodedSample(status: OSStatus, sampleBuffer: CMSampleBuffer?) {
@@ -263,6 +282,11 @@ final class H264Encoder: @unchecked Sendable {
         if annexB.isEmpty { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let ptsUs: UInt64 = pts.isValid && !pts.isIndefinite ? UInt64(max(0.0, CMTimeGetSeconds(pts) * 1_000_000.0)) : 0
+        lock.lock()
+        if let tStart = encodeStartTimes.removeValue(forKey: Int64(ptsUs)) {
+            lastEncodeMs = (CACurrentMediaTime() - tStart) * 1000.0
+        }
+        lock.unlock()
         writer.write(type: isKeyframe ? .h264Keyframe : .h264Delta, ptsUs: ptsUs, payload: annexB)
     }
 
@@ -298,12 +322,14 @@ private func h264OutputCallback(
 struct CaptureConfig {
     var displayID: CGDirectDisplayID = CGMainDisplayID()
     var fps: Int = 30
-    var bitrate: Int = 4_000_000
+    var bitrate: Int = 3_500_000
     var scale: Double = 0.75
-    var jpegQuality: Double = 0.65
-    var jpegFps: Int = 12
+    var jpegScale: Double = 0.55
+    var jpegQuality: Double = 0.48
+    var jpegFps: Int = 10
     var videoMode: String = "both" // "h264", "jpeg", "both"
     var audio: Bool = false
+    var showCursor: Bool = true
 }
 
 final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -319,6 +345,18 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var running = false
     private let configLock = NSLock()
     private var colorSpace = CGColorSpaceCreateDeviceRGB()
+    // Per-second pipeline telemetry
+    private var statsStartTime: TimeInterval = CACurrentMediaTime()
+    private var statsCapFrames: Int = 0
+    private var statsH264Bytes: Int = 0
+    private var statsJpegFrames: Int = 0
+    private var statsJpegBytes: Int = 0
+    private var statsJpegEncMsSum: Double = 0
+    private var lastJpegEncMs: Double = 0
+    private var lastWidth: Int = 0
+    private var lastHeight: Int = 0
+    private var lastJpegWidth: Int = 0
+    private var lastJpegHeight: Int = 0
 
     init(writer: FrameWriter) {
         self.writer = writer
@@ -389,8 +427,8 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             scCfg.width = w
             scCfg.height = h
             scCfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, newConfig.fps)))
-            scCfg.queueDepth = 3
-            scCfg.showsCursor = true
+            scCfg.queueDepth = 2
+            scCfg.showsCursor = newConfig.showCursor
             scCfg.pixelFormat = kCVPixelFormatType_32BGRA
             scCfg.capturesAudio = newConfig.audio
             scCfg.excludesCurrentProcessAudio = true
@@ -428,8 +466,8 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             scCfg.width = w
             scCfg.height = h
             scCfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, newConfig.fps)))
-            scCfg.queueDepth = 3
-            scCfg.showsCursor = true
+            scCfg.queueDepth = 2
+            scCfg.showsCursor = newConfig.showCursor
             scCfg.pixelFormat = kCVPixelFormatType_32BGRA
             scCfg.capturesAudio = newConfig.audio
             scCfg.excludesCurrentProcessAudio = true
@@ -497,12 +535,15 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
 
     private func handleVideoSample(_ sampleBuffer: CMSampleBuffer) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        configLock.lock()
-        let mode = config.videoMode
-        let jpegQuality = config.jpegQuality
-        let jpegFps = max(1, config.jpegFps)
-        let fps = max(1, config.fps)
-        configLock.unlock()
+        let snap = configLock.withLock {
+            (config.videoMode, config.jpegQuality, config.jpegScale, max(1, config.jpegFps), max(1, config.fps))
+        }
+        let (mode, jpegQuality, jpegScale, jpegFps, fps) = snap
+        let rawW = CVPixelBufferGetWidth(pixelBuffer)
+        let rawH = CVPixelBufferGetHeight(pixelBuffer)
+        lastWidth = rawW
+        lastHeight = rawH
+        statsCapFrames += 1
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let ptsUs: UInt64 = pts.isValid && !pts.isIndefinite ? UInt64(max(0.0, CMTimeGetSeconds(pts) * 1_000_000.0)) : 0
@@ -516,14 +557,60 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             let now = CACurrentMediaTime()
             if now - lastJpegTime >= (1.0 / Double(jpegFps)) {
                 lastJpegTime = now
-                let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+                let t0 = CACurrentMediaTime()
+                var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+                let curScale = configLock.withLock { config.scale }
+                let relScale = jpegScale / max(0.1, curScale)
+                if relScale < 0.96 {
+                    ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: relScale, y: relScale))
+                    lastJpegWidth = Int((Double(rawW) * relScale).rounded())
+                    lastJpegHeight = Int((Double(rawH) * relScale).rounded())
+                } else {
+                    lastJpegWidth = rawW
+                    lastJpegHeight = rawH
+                }
                 let opts: [CIImageRepresentationOption: Any] = [
                     kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: jpegQuality
                 ]
                 if let jpeg = ciContext.jpegRepresentation(of: ciImage, colorSpace: colorSpace, options: opts) {
+                    let encMs = (CACurrentMediaTime() - t0) * 1000.0
+                    lastJpegEncMs = encMs
+                    statsJpegFrames += 1
+                    statsJpegBytes += jpeg.count
+                    statsJpegEncMsSum += encMs
+                    // Pack 2-byte big-endian enc_ms_x10 in ptsUs? Keep header clean: emit enc_ms via stats event.
                     writer.write(type: .jpegFrame, ptsUs: ptsUs, payload: jpeg)
                 }
             }
+        }
+
+        let nowStats = CACurrentMediaTime()
+        let elapsed = nowStats - statsStartTime
+        if elapsed >= 1.0 {
+            let capFps = Double(statsCapFrames) / elapsed
+            let jpegFpsOut = Double(statsJpegFrames) / elapsed
+            let jpegKbps = Double(statsJpegBytes * 8) / elapsed / 1000.0
+            let avgJpegEnc = statsJpegFrames > 0 ? (statsJpegEncMsSum / Double(statsJpegFrames)) : 0.0
+            let h264Enc = encoder.consumeLastEncodeMs()
+            writer.writeJSON([
+                "event": "stats",
+                "cap_fps": (capFps * 10).rounded() / 10,
+                "jpeg_fps": (jpegFpsOut * 10).rounded() / 10,
+                "jpeg_kbps": jpegKbps.rounded(),
+                "jpeg_enc_ms": (avgJpegEnc * 100).rounded() / 100,
+                "h264_enc_ms": (h264Enc * 100).rounded() / 100,
+                "width": lastWidth,
+                "height": lastHeight,
+                "jpeg_width": lastJpegWidth,
+                "jpeg_height": lastJpegHeight,
+                "last_jpeg_enc_ms": (lastJpegEncMs * 100).rounded() / 100,
+            ])
+            statsStartTime = nowStats
+            statsCapFrames = 0
+            statsH264Bytes = 0
+            statsJpegFrames = 0
+            statsJpegBytes = 0
+            statsJpegEncMsSum = 0
         }
     }
 
@@ -661,10 +748,12 @@ DispatchQueue.global(qos: .userInitiated).async {
             if let v = json["fps"] as? Int { cfg.fps = max(1, min(60, v)) }
             if let v = json["bitrate"] as? Int { cfg.bitrate = max(250_000, min(20_000_000, v)) }
             if let v = json["scale"] as? Double { cfg.scale = max(0.25, min(1.0, v)) }
+            if let v = json["jpeg_scale"] as? Double { cfg.jpegScale = max(0.25, min(1.0, v)) }
             if let v = json["jpeg_quality"] as? Double { cfg.jpegQuality = max(0.1, min(0.95, v)) }
             if let v = json["jpeg_fps"] as? Int { cfg.jpegFps = max(1, min(30, v)) }
             if let v = json["video_mode"] as? String { cfg.videoMode = v }
             if let v = json["audio"] as? Bool { cfg.audio = v }
+            if let v = json["show_cursor"] as? Bool { cfg.showCursor = v }
             Task { await engine.startOrReconfigure(cfg) }
 
         case "stop":
