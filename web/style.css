@@ -293,6 +293,12 @@ select {
   pointer-events: auto;
 }
 
+.retry-rtc {
+  border-color: rgba(90, 200, 250, 0.6);
+  background: rgba(10, 132, 255, 0.35);
+  color: #a6ddff;
+}
+
 .local-cursor {
   position: absolute;
   top: 0;

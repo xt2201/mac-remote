@@ -713,9 +713,22 @@ class ScreenController:
 
         disconnect_task: asyncio.Task[None] | None = None
 
+        @pc.on("iceconnectionstatechange")
+        async def _on_ice_change() -> None:
+            logger.info(
+                "WebRTC ICE state=%s (conn=%s)",
+                pc.iceConnectionState,
+                pc.connectionState,
+            )
+
         @pc.on("connectionstatechange")
         async def _on_state_change() -> None:
             nonlocal disconnect_task
+            logger.info(
+                "WebRTC peer state=%s ice=%s",
+                pc.connectionState,
+                pc.iceConnectionState,
+            )
             if pc.connectionState == "connected":
                 if disconnect_task and not disconnect_task.done():
                     disconnect_task.cancel()
@@ -724,7 +737,7 @@ class ScreenController:
                 if disconnect_task is None or disconnect_task.done():
 
                     async def _grace_cleanup() -> None:
-                        await asyncio.sleep(3.0)
+                        await asyncio.sleep(6.5)
                         if pc.connectionState in ("disconnected", "failed", "closed"):
                             with contextlib.suppress(Exception):
                                 await pc.close()
@@ -738,9 +751,13 @@ class ScreenController:
 
         # Reap stale PCs that never finish ICE negotiation (avoid leaking clients).
         async def _reap_unconnected() -> None:
-            await asyncio.sleep(15.0)
+            await asyncio.sleep(20.0)
             if pc.connectionState not in ("connected", "completed"):
-                logger.warning("Closing stale WebRTC peer (state=%s)", pc.connectionState)
+                logger.warning(
+                    "Closing stale WebRTC peer (state=%s ice=%s)",
+                    pc.connectionState,
+                    pc.iceConnectionState,
+                )
                 with contextlib.suppress(Exception):
                     await pc.close()
                 await _cleanup_pc()

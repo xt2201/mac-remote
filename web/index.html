@@ -62,7 +62,10 @@
               <button id="btn-stream-cta" class="btn primary" type="button">Bắt đầu</button>
             </div>
             <div class="screen-overlay-top">
-              <span id="stream-badge" class="badge">Đang chờ</span>
+              <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+                <span id="stream-badge" class="badge">Đang chờ</span>
+                <button id="btn-retry-webrtc" class="pill-btn overlay-pill retry-rtc hidden" type="button">Thử WebRTC</button>
+              </div>
               <div class="overlay-btn-group">
                 <button id="btn-stats-toggle" class="pill-btn overlay-pill" type="button">Thông số</button>
                 <button id="btn-cursor-toggle" class="pill-btn overlay-pill active" type="button">Con trỏ</button>
@@ -81,6 +84,11 @@
               <option value="sharp">Chữ nét</option>
               <option value="smooth">Mượt</option>
               <option value="low">Tiết kiệm</option>
+            </select>
+            <select id="select-transport" aria-label="Giao thức truyền">
+              <option value="auto">Tự động (RTC→JPEG)</option>
+              <option value="webrtc">Chỉ WebRTC H.264</option>
+              <option value="jpeg">Chỉ JPEG (WS)</option>
             </select>
             <button id="btn-audio-toggle" class="pill-btn" type="button">Âm thanh</button>
             <button id="btn-keep-quiet" class="pill-btn hidden" type="button">Tắt tiếng Mac</button>

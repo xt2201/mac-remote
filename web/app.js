@@ -7,6 +7,7 @@ const TOKEN_CACHE_NAME = "macremote-auth-v1";
 const TOKEN_CACHE_URL = "./.auth-token-store";
 const PINNED_KEY = "macremote_pinned_shortcuts";
 const SENSITIVITY_KEY = "macremote_sensitivity";
+const TRANSPORT_KEY = "macremote_transport_mode";
 
 const state = {
   token: localStorage.getItem(TOKEN_KEY) || "",
@@ -430,9 +431,12 @@ const screenClient = new ScreenClient({
   getProtocol: () => PROTOCOL_VERSION,
   sendControl: sendWS,
   onProtocolMismatch: () => $("banner-reload").classList.remove("hidden"),
-  onStateChange: (active) => {
+  onStateChange: (active, mode = "idle") => {
     $("btn-stream-toggle").classList.toggle("active", active);
     $("btn-stream-toggle").textContent = active ? "Dừng" : "Bắt đầu";
+    const showRetry =
+      active && ((mode === "jpeg" && screenClient.transportPref !== "jpeg") || mode === "webrtc_error");
+    $("btn-retry-webrtc")?.classList.toggle("hidden", !showRetry);
     if (!active) {
       $("ft-drag")?.classList.remove("active");
       if (state.privacyDim || state.muteMac) {
@@ -568,6 +572,22 @@ function wireUI() {
     renderStatus();
   });
   $("select-quality").addEventListener("change", (e) => screenClient.setQuality(e.target.value));
+
+  const savedTransport = localStorage.getItem(TRANSPORT_KEY) || "auto";
+  $("select-transport").value = savedTransport;
+  screenClient.setTransportPref(savedTransport);
+  $("select-transport").addEventListener("change", (e) => {
+    const val = e.target.value;
+    localStorage.setItem(TRANSPORT_KEY, val);
+    screenClient.setTransportPref(val);
+  });
+  $("btn-retry-webrtc").addEventListener("click", () => {
+    if ($("select-transport").value === "jpeg") {
+      $("select-transport").value = "auto";
+      localStorage.setItem(TRANSPORT_KEY, "auto");
+    }
+    screenClient.retryWebRTC();
+  });
 
   $("btn-audio-toggle").addEventListener("click", () => {
     state.audioEnabled = !state.audioEnabled;

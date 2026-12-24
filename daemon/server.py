@@ -78,6 +78,20 @@ class StreamOptionsRequest(BaseModel):
     show_cursor: bool | None = None
 
 
+class StreamTraceRequest(BaseModel):
+    event: str = Field(..., min_length=1, max_length=64)
+    reason: str = Field(default="", max_length=128)
+    mode: str = Field(default="", max_length=32)
+    transport_pref: str = Field(default="auto", max_length=16)
+    ice_state: str = Field(default="", max_length=32)
+    conn_state: str = Field(default="", max_length=32)
+    dc_state: str = Field(default="", max_length=32)
+    path: str = Field(default="", max_length=64)
+    rtt_ms: int = 0
+    frames_decoded: int = 0
+    elapsed_ms: int = 0
+
+
 class ShortcutActionRequest(BaseModel):
     id: str = Field(..., min_length=1, max_length=128)
 
@@ -168,6 +182,7 @@ class AppState:
         self.pairing = PairingCodeManager()
         self.control_clients: int = 0
         self.last_remote_move_ts: float = 0.0
+        self.last_trace: dict[str, Any] | None = None
         self._ts_cache: tuple[float, dict[str, str]] = (0.0, {"path": "unknown"})
 
     def get_tailscale_path(self, client_ip: str) -> dict[str, str]:
@@ -364,8 +379,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "jpeg_dropped": state.screen_ctrl.jpeg_dropped,
             "keyframe_requests": state.screen_ctrl.keyframe_requests,
             "stream_recoveries": state.screen_ctrl.stream_recoveries,
+            "last_trace": state.last_trace,
             "helper": state.screen_ctrl.helper_stats,
         }
+
+    @app.post("/api/stream/trace", dependencies=[Depends(require_auth)])
+    async def api_stream_trace(request: Request, body: StreamTraceRequest) -> dict[str, bool]:
+        ts_info = await asyncio.to_thread(state.get_tailscale_path, _client_ip(request))
+        record = {
+            "ts": int(time.time()),
+            "event": body.event,
+            "reason": body.reason,
+            "mode": body.mode,
+            "transport_pref": body.transport_pref,
+            "ice_state": body.ice_state,
+            "conn_state": body.conn_state,
+            "dc_state": body.dc_state,
+            "path": body.path or ts_info["path"],
+            "rtt_ms": body.rtt_ms,
+            "frames_decoded": body.frames_decoded,
+            "elapsed_ms": body.elapsed_ms,
+        }
+        state.last_trace = record
+        log_fn = logger.warning if "fallback" in body.event or "fail" in body.event else logger.info
+        log_fn(
+            "Stream trace event=%s reason=%s pref=%s mode=%s ice=%s conn=%s dc=%s path=%s rtt=%dms decoded=%d elapsed=%dms",
+            body.event,
+            body.reason,
+            body.transport_pref,
+            body.mode,
+            body.ice_state,
+            body.conn_state,
+            body.dc_state,
+            record["path"],
+            body.rtt_ms,
+            body.frames_decoded,
+            body.elapsed_ms,
+        )
+        return {"ok": True}
 
     def _handle_fast_control(
         msg: dict[str, Any], *, last_cursor_sync: list[float] | None = None

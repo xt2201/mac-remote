@@ -23,6 +23,33 @@ function clamp01(v) {
 }
 
 /**
+ * Adaptive WebRTC timeout thresholds based on Tailscale path & control RTT.
+ * Avoids falsely abandoning WebRTC H.264 over high-latency DERP relays.
+ */
+export function computeStreamTimeouts(path = "", moveRttMs = 0) {
+  const isRelay = typeof path === "string" && path.toLowerCase().includes("relay");
+  const isHighLatency = isRelay || Number(moveRttMs) >= 120;
+  if (isHighLatency) {
+    return {
+      isHighLatency: true,
+      connectTimeoutMs: 15000,
+      disconnectGraceMs: 6000,
+      stallKfInputMs: 3500,
+      stallKfIdleMs: 5000,
+      stallFallbackMs: 6000,
+    };
+  }
+  return {
+    isHighLatency: false,
+    connectTimeoutMs: 8000,
+    disconnectGraceMs: 2500,
+    stallKfInputMs: 1500,
+    stallKfIdleMs: 3000,
+    stallFallbackMs: 3000,
+  };
+}
+
+/**
  * Sequence-numbered client-side cursor reconciliation.
  * Prevents stale 1-RTT-old server replies from yanking/resetting the local cursor
  * backward during rapid multi-swipes, while still converging to the exact Mac pixel
@@ -107,12 +134,15 @@ export class ScreenClient {
 
     this.active = false;
     this.mode = "idle"; // "idle" | "webrtc" | "jpeg"
+    this.transportPref = "auto"; // "auto" | "webrtc" | "jpeg"
     this.displayId = 1;
     this.quality = "auto";
     this.audio = false;
     this.showLocalCursor = true;
     this.showStats = false; // Default OFF per UX audit
     this.dragActive = false;
+    this._connectStartedAt = 0;
+    this._lastDecodedForTrace = 0;
 
     this.pc = null;
     this.dc = null;
@@ -148,6 +178,7 @@ export class ScreenClient {
       path: "?",
       iceState: "new",
       dcState: "closed",
+      lastReason: "",
       fps: 0,
       kbps: 0,
       res: "?",
@@ -196,6 +227,22 @@ export class ScreenClient {
   setQuality(quality) {
     this.quality = quality || "auto";
     if (this.active) this._pushOptions();
+  }
+
+  setTransportPref(pref) {
+    const next = pref === "webrtc" || pref === "jpeg" ? pref : "auto";
+    if (this.transportPref === next) return;
+    this.transportPref = next;
+    if (this.active) {
+      this.start();
+    }
+  }
+
+  retryWebRTC() {
+    if (this.transportPref === "jpeg") {
+      this.transportPref = "auto";
+    }
+    this.start();
   }
 
   setAudio(enabled) {
@@ -372,12 +419,14 @@ export class ScreenClient {
           ? "JPEG WS (ack)"
           : `đang nối (ice:${m.iceState})`;
     const drift = m.baseLagMs != null ? `${m.driftMs >= 0 ? "+" : ""}${m.driftMs}ms` : "—";
-    this.statsEl.textContent = [
+    const lines = [
       `${transport} | ${m.path}`,
       `${m.res} ${m.fps}fps ${m.kbps}kbps rớt:${m.dropped}`,
       `enc:${m.encMs}ms jit:${m.jitterMs}ms lag:${m.frameLagMs}ms drift:${drift}`,
       `RTT:${m.moveRttMs}ms CG:${m.cgMs}ms`,
-    ].join("\n");
+    ];
+    if (m.lastReason) lines.push(`trace:${m.lastReason}`);
+    this.statsEl.textContent = lines.join("\n");
   }
 
   _clampTransform() {
@@ -459,6 +508,52 @@ export class ScreenClient {
     this._setPlaceholder(true, placeholderText, true);
   }
 
+  _trace(event, reason = "") {
+    this.metrics.lastReason = reason || event;
+    this._renderStats();
+    const token = this.getToken();
+    if (!token) return;
+    const elapsed = this._connectStartedAt > 0 ? Math.round(performance.now() - this._connectStartedAt) : 0;
+    fetch("/api/stream/trace", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        event,
+        reason,
+        mode: this.mode,
+        transport_pref: this.transportPref,
+        ice_state: this.pc ? this.pc.iceConnectionState : this.metrics.iceState,
+        conn_state: this.pc ? this.pc.connectionState : "",
+        dc_state: this.metrics.dcState,
+        path: this.metrics.path,
+        rtt_ms: Math.round(this.metrics.moveRttMs || 0),
+        frames_decoded: this._lastDecodedForTrace || 0,
+        elapsed_ms: elapsed,
+      }),
+    }).catch(() => undefined);
+  }
+
+  async _refreshPathHint(token) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 600);
+      const r = await fetch("/api/metrics", {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (r.ok) {
+        const md = await r.json();
+        if (md.tailscale_path) this.metrics.path = md.tailscale_path;
+      }
+    } catch {
+      // ignore timeout; fallback to existing metrics
+    }
+  }
+
   async start() {
     this.stop();
     const token = this.getToken();
@@ -470,39 +565,64 @@ export class ScreenClient {
     this.active = true;
     this.framesReceived = 0;
     this.jpegRetryCount = 0;
+    this._lastDecodedForTrace = 0;
+    this._connectStartedAt = performance.now();
     this.metrics.baseLagMs = null;
     this.metrics.iceState = "new";
     this.metrics.dcState = "closed";
+    this.metrics.lastReason = "";
     this._jpegBytesWindow = 0;
     this._jpegFramesWindow = 0;
     this._jpegWindowStart = performance.now();
-    this._updateBadge("Đang kết nối…");
-    this._setPlaceholder(true, "Đang mở luồng WebRTC H.264…", false);
     this.statsEl?.classList.toggle("hidden", !this.showStats);
     this.cursorEl?.classList.toggle("hidden", !this.showLocalCursor);
+
+    if (this.transportPref === "jpeg") {
+      this._trace("jpeg_selected", "manual_jpeg");
+      this._startJpegFallback("Chế độ JPEG", "manual_jpeg");
+      return;
+    }
+
+    this._updateBadge("Đang kết nối…");
+    this._setPlaceholder(true, "Đang mở luồng WebRTC H.264…", false);
     this._renderStats();
     this.onStateChange?.(true, "connecting");
 
+    await this._refreshPathHint(token);
+    if (!this.active) return;
+
+    const timeouts = computeStreamTimeouts(this.metrics.path, this.metrics.moveRttMs);
     this.webrtcTimer = setTimeout(() => {
-      if (this.active && this.mode !== "webrtc") {
-        this._startJpegFallback("WebRTC quá hạn → JPEG");
+      if (!this.active || this.mode === "webrtc") return;
+      if (this.transportPref === "webrtc") {
+        this._trace("webrtc_connect_slow", "locked_webrtc_waiting");
+        this._updateBadge("Đang chờ WebRTC (chậm)…");
+        this.onStateChange?.(true, "webrtc_error");
+      } else {
+        this._startJpegFallback("WebRTC quá hạn → JPEG", "webrtc_connect_timeout");
       }
-    }, 8000);
+    }, timeouts.connectTimeoutMs);
 
     try {
-      await this._startWebRTC(token);
+      await this._startWebRTC(token, timeouts);
     } catch (err) {
       if (err && err.fatal) {
         this._markStopped("Cần cấp quyền", err.message);
         return;
       }
-      if (this.active && this.mode !== "webrtc") {
-        this._startJpegFallback("Chuyển sang JPEG");
+      if (!this.active || this.mode === "webrtc") return;
+      if (this.transportPref === "webrtc") {
+        this._trace("webrtc_offer_error", err?.message || "offer_failed");
+        this._updateBadge("WebRTC lỗi");
+        this._setPlaceholder(true, err?.message || "Không mở được WebRTC H.264.", true);
+        this.onStateChange?.(true, "webrtc_error");
+      } else {
+        this._startJpegFallback("Chuyển sang JPEG", "webrtc_offer_error");
       }
     }
   }
 
-  async _startWebRTC(token) {
+  async _startWebRTC(token, timeouts) {
     const pc = new RTCPeerConnection({ iceServers: [] });
     this.pc = pc;
 
@@ -575,25 +695,38 @@ export class ScreenClient {
         this.videoEl.classList.remove("hidden");
         this._setPlaceholder(false);
         this._updateBadge(this.audio ? "WebRTC + Âm thanh" : "WebRTC H.264");
-        this._startStatsPoller(pc, token);
+        this._trace("webrtc_connected", "ok");
+        this._startStatsPoller(pc, token, timeouts);
         this.onStateChange?.(true, "webrtc");
       } else if (pc.connectionState === "disconnected") {
-        // Allow brief network hiccups to recover before falling back to JPEG.
         if (!this.disconnectTimer) {
           this._updateBadge("Đang phục hồi WebRTC…");
           this.disconnectTimer = setTimeout(() => {
             this.disconnectTimer = null;
-            if (this.active && this.pc === pc && pc.connectionState !== "connected") {
-              this._startJpegFallback("Mất WebRTC → JPEG");
+            if (!this.active || this.pc !== pc || pc.connectionState === "connected") return;
+            if (this.transportPref === "webrtc") {
+              this._trace("webrtc_disconnected", "locked_webrtc_retry");
+              this._updateBadge("WebRTC mất kết nối");
+              this.onStateChange?.(true, "webrtc_error");
+            } else {
+              this._startJpegFallback("Mất WebRTC → JPEG", "webrtc_disconnected_timeout");
             }
-          }, 2500);
+          }, timeouts.disconnectGraceMs);
         }
       } else if (pc.connectionState === "failed") {
         if (this.disconnectTimer) {
           clearTimeout(this.disconnectTimer);
           this.disconnectTimer = null;
         }
-        if (this.active) this._startJpegFallback("WebRTC lỗi → JPEG");
+        if (!this.active) return;
+        if (this.transportPref === "webrtc") {
+          this._trace("webrtc_failed", "ice_failed");
+          this._updateBadge("WebRTC thất bại");
+          this._setPlaceholder(true, "Kết nối WebRTC H.264 thất bại.", true);
+          this.onStateChange?.(true, "webrtc_error");
+        } else {
+          this._startJpegFallback("WebRTC lỗi → JPEG", "webrtc_connection_failed");
+        }
       }
     };
 
@@ -634,7 +767,7 @@ export class ScreenClient {
     await pc.setRemoteDescription(new RTCSessionDescription({ type: answer.type, sdp: answer.sdp }));
   }
 
-  _startStatsPoller(pc, token) {
+  _startStatsPoller(pc, token, timeouts) {
     if (this.statsTimer) clearInterval(this.statsTimer);
     this._prevBytes = 0;
     this._prevFrames = 0;
@@ -661,6 +794,7 @@ export class ScreenClient {
           }
           if (s.type === "inbound-rtp" && s.kind === "video") {
             const decoded = s.framesDecoded || 0;
+            this._lastDecodedForTrace = decoded;
             if (decoded > lastDecodedCount) {
               lastDecodedCount = decoded;
               lastDecodeAdvanceAt = now;
@@ -692,17 +826,27 @@ export class ScreenClient {
           }
         });
 
-        // Freeze / stall detector: request immediate IDR if framesDecoded stops advancing.
+        // Freeze / stall detector with adaptive RTT-aware thresholds.
+        const curTimeouts = computeStreamTimeouts(this.metrics.path, this.metrics.moveRttMs);
         const stalledMs = now - lastDecodeAdvanceAt;
-        const recentInput = now - this._lastInteractionAt < 3000;
-        const kfThreshold = recentInput ? 1500 : 3000;
+        const recentInput = now - this._lastInteractionAt < 3500;
+        const kfThreshold = recentInput ? curTimeouts.stallKfInputMs : curTimeouts.stallKfIdleMs;
         if (stallKfSentAt === 0 && stalledMs >= kfThreshold) {
           stallKfSentAt = now;
           this.requestKeyframe();
-        } else if (stallKfSentAt > 0 && now - stallKfSentAt >= 3000) {
-          // Decoder remained frozen 3s even after immediate IDR -> fall back cleanly to JPEG.
-          this._startJpegFallback("WebRTC đứng hình → JPEG");
-          return;
+        } else if (stallKfSentAt > 0 && now - stallKfSentAt >= curTimeouts.stallFallbackMs) {
+          if (this.transportPref === "webrtc") {
+            // Locked WebRTC mode: re-request IDR without falling back to JPEG.
+            stallKfSentAt = now;
+            this.requestKeyframe();
+            this._trace("webrtc_stalled_locked", `decoded_${lastDecodedCount}`);
+          } else {
+            this._startJpegFallback(
+              "WebRTC đứng hình → JPEG",
+              lastDecodedCount <= 0 ? "stall_zero_decoded" : "stall_after_idr"
+            );
+            return;
+          }
         }
 
         if (selectedPair) {
@@ -726,10 +870,14 @@ export class ScreenClient {
         // ignore transient stats error
       }
     }, 500);
+    void timeouts;
   }
 
-  _startJpegFallback(reasonLabel) {
+  _startJpegFallback(reasonLabel, reasonCode = "fallback") {
     if (!this.active) return;
+    if (reasonCode !== "manual_jpeg") {
+      this._trace("webrtc_fallback", reasonCode);
+    }
     this._clearTimers();
     if (this.dc) {
       try {
