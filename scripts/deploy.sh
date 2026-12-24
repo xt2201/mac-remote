@@ -100,10 +100,12 @@ fi
 # Verify runtime python can import daemon dependencies cleanly
 "$RUNTIME_DIR/.venv/bin/python" -c "import fastapi, uvicorn, aiortc, av, PIL, Quartz, AppKit, ApplicationServices"
 
-# 4. Build & sign capture helper inside runtime dir
-echo "==> Building and signing capture helper with '$SIGN_ID'"
+# 4. Build & sign capture helper and MacRemote.app launcher inside runtime dir
+echo "==> Building and signing helper & MacRemote.app with '$SIGN_ID'"
 HELPER_TMP="$RUNTIME_DIR/build/macremote-capture.new"
 HELPER_DST="$RUNTIME_DIR/build/macremote-capture"
+APP_TMP="$RUNTIME_DIR/MacRemote.app.new"
+APP_DST="$RUNTIME_DIR/MacRemote.app"
 
 MATCH_HASHES="$(security find-identity -p codesigning 2>/dev/null | awk -v name="\"${SIGN_ID}\"" 'index($0, name) {print $2}' || true)"
 if [[ -z "$MATCH_HASHES" ]]; then
@@ -113,22 +115,67 @@ fi
 
 # Resolve exact SHA-1 hash to avoid ambiguity when multiple certs share the same CN.
 SIGN_REF=""
-if [[ -x "$HELPER_DST" ]]; then
-  PREV_HASH="$(codesign -d -r - "$HELPER_DST" 2>&1 | sed -n 's/.*certificate root = H"\([0-9a-fA-F]*\)".*/\1/p' | tr '[:lower:]' '[:upper:]' | head -n 1 || true)"
-  if [[ -n "$PREV_HASH" ]] && echo "$MATCH_HASHES" | grep -qx "$PREV_HASH"; then
-    SIGN_REF="$PREV_HASH"
+for existing in "$APP_DST" "$HELPER_DST"; do
+  if [[ -e "$existing" ]]; then
+    PREV_HASH="$(codesign -d -r - "$existing" 2>&1 | sed -n 's/.*certificate root = H"\([0-9a-fA-F]*\)".*/\1/p' | tr '[:lower:]' '[:upper:]' | head -n 1 || true)"
+    if [[ -n "$PREV_HASH" ]] && echo "$MATCH_HASHES" | grep -qx "$PREV_HASH"; then
+      SIGN_REF="$PREV_HASH"
+      break
+    fi
   fi
-fi
+done
 if [[ -z "$SIGN_REF" ]]; then
   SIGN_REF="$(echo "$MATCH_HASHES" | head -n 1)"
 fi
 echo "    Using identity hash: $SIGN_REF"
 
-swiftc -O "$RUNTIME_DIR/daemon/capture_helper.swift" -o "$HELPER_TMP"
-trap 'rm -f "$HELPER_TMP"' EXIT
+cleanup_build_tmp() {
+  rm -rf "$HELPER_TMP" "$APP_TMP"
+}
+trap cleanup_build_tmp EXIT
+
+SWIFT_TARGET="${SWIFT_TARGET:-$(uname -m)-apple-macosx14.0}"
+
+swiftc -O -target "$SWIFT_TARGET" "$RUNTIME_DIR/daemon/capture_helper.swift" -o "$HELPER_TMP"
 codesign --force --sign "$SIGN_REF" "$HELPER_TMP"
 codesign -v "$HELPER_TMP"
 mv "$HELPER_TMP" "$HELPER_DST"
+
+rm -rf "$APP_TMP"
+mkdir -p "$APP_TMP/Contents/MacOS"
+cat > "$APP_TMP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.local.macremote</string>
+  <key>CFBundleName</key>
+  <string>MacRemote</string>
+  <key>CFBundleDisplayName</key>
+  <string>MacRemote</string>
+  <key>CFBundleExecutable</key>
+  <string>MacRemote</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.9.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>MacRemote needs Screen Recording to stream your Mac display to your iPhone over Tailscale.</string>
+</dict>
+</plist>
+PLIST
+swiftc -O -target "$SWIFT_TARGET" "$RUNTIME_DIR/daemon/launcher.swift" -o "$APP_TMP/Contents/MacOS/MacRemote"
+codesign --force --sign "$SIGN_REF" "$APP_TMP"
+codesign -v "$APP_TMP"
+rm -rf "$APP_DST"
+mv "$APP_TMP" "$APP_DST"
 trap - EXIT
 
 # Record deploy metadata (no secrets)

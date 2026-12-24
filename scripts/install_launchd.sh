@@ -13,8 +13,8 @@ if [[ "${ALLOW_DEV_LAUNCHD:-0}" != "1" && "$RUNTIME_DIR" == *"/Documents/"* ]]; 
   exit 1
 fi
 
-if [[ ! -x "$RUNTIME_DIR/.venv/bin/python" || ! -x "$RUNTIME_DIR/scripts/run.sh" ]]; then
-  echo "ERROR: Runtime install missing at $RUNTIME_DIR. Run ./scripts/deploy.sh first." >&2
+if [[ ! -x "$RUNTIME_DIR/MacRemote.app/Contents/MacOS/MacRemote" ]]; then
+  echo "ERROR: MacRemote.app missing at $RUNTIME_DIR. Run ./scripts/deploy.sh first." >&2
   exit 1
 fi
 
@@ -29,9 +29,7 @@ cat > "$PLIST_PATH" <<EOF
   <string>${RUNTIME_DIR}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${RUNTIME_DIR}/.venv/bin/python</string>
-    <string>-m</string>
-    <string>daemon</string>
+    <string>${RUNTIME_DIR}/MacRemote.app/Contents/MacOS/MacRemote</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

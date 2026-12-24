@@ -40,7 +40,21 @@ if [[ "$TARGET_DIR" == "$RUNTIME_DIR" ]]; then
   fi
 fi
 
-# 1. Helper binary & signature
+# 1. MacRemote.app launcher & helper binary signatures
+APP_BUNDLE="$TARGET_DIR/MacRemote.app"
+if [[ -x "$APP_BUNDLE/Contents/MacOS/MacRemote" ]]; then
+  if codesign -v "$APP_BUNDLE" >/dev/null 2>&1; then
+    APP_SIGN="$(codesign -dv --verbose=2 "$APP_BUNDLE" 2>&1 | grep -E '^(Identifier|Authority)=' | tr '\n' ' ' || true)"
+    echo "[OK]   MacRemote.app valid (${APP_SIGN})"
+  else
+    echo "[ERR]  MacRemote.app signature invalid"
+    ERRORS=$((ERRORS + 1))
+  fi
+else
+  echo "[ERR]  MacRemote.app missing (run ./scripts/deploy.sh)"
+  ERRORS=$((ERRORS + 1))
+fi
+
 HELPER="$TARGET_DIR/build/macremote-capture"
 if [[ -x "$HELPER" ]]; then
   echo "[OK]   Helper binary exists: $HELPER"
@@ -134,7 +148,8 @@ PY
   if [[ -n "$STATUS_OUT" ]]; then
     echo "[OK]   Daemon /api/status (launchd context): ${STATUS_OUT}"
     if echo "$STATUS_OUT" | grep -qE "ax=False|screen=False"; then
-      echo "[WARN] Missing macOS TCC permissions under launchd! See docs/HUMAN_TODO.md section 3."
+      echo "[WARN] Missing macOS TCC permissions under launchd! Run:"
+      echo "       open -a \"$TARGET_DIR/MacRemote.app\" --args --request-permissions"
     fi
   else
     echo "[ERR]  Could not query /api/status"

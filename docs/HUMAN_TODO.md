@@ -12,23 +12,21 @@ Các mục dưới đây bị chặn vì cần quyền hệ thống, xác nhận
   `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net (tailnet only) -> http://127.0.0.1:8766`
 - **Cần kiểm tra:** Mở URL trên từ Safari iPhone (khi bật Tailscale) để xác nhận chứng chỉ HTTPS hoạt động bình thường. Nếu có cảnh báo chứng chỉ, bật **HTTPS Certificates** tại https://login.tailscale.com/admin/dns.
 
-## 3. Cấp quyền Accessibility & Screen Recording cho tiến trình chạy qua `launchd` (Spike S1)
-- **Đã xử lý lỗi `~/Documents`:** Đã tách bản chạy sang `~/Library/Application Support/MacRemote` (không symlink về `~/Documents`). LaunchAgent chạy ổn định, `GET /health` trả `200 {"ok":true}`.
-- **Hiện trạng quyền trong ngữ cảnh `launchd` (từ `./scripts/doctor.sh`):**
-  - `CLI context`: `accessibility=true`, `screen_recording=true` (kế thừa từ Terminal/IDE).
-  - **`launchd context`**: **`ax=False`, `screen=False`** (cần cấp riêng cho tiến trình chạy nền).
-- **Cách cấp quyền:**
-  1. Mở **System Settings → Privacy & Security → Accessibility**:
-     - Thêm `/opt/homebrew/Cellar/python@3.13/3.13.12_1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app`
-     - Thêm `/Users/xuanthanhnguyen/Library/Application Support/MacRemote/build/macremote-capture`
-  2. Mở **System Settings → Privacy & Security → Screen & System Audio Recording**:
-     - Thêm `/Users/xuanthanhnguyen/Library/Application Support/MacRemote/build/macremote-capture`
+## 3. Cấp quyền Accessibility & Screen Recording cho `MacRemote.app` (Spike S1)
+- **Đã xử lý kiến trúc TCC:** Đã bọc daemon bằng launcher **`MacRemote.app`** (`CFBundleIdentifier=com.local.macremote`, ký cố định `"MacRemote Dev"` hash `83E0C4E638E6AE9175ECF9E42C2C7EB7D23AAE7C`) nằm tại `~/Library/Application Support/MacRemote/MacRemote.app`. LaunchAgent gọi thẳng `MacRemote.app`, làm **Responsible Process duy nhất** cho cả `Python` lẫn `macremote-capture` (không còn phụ thuộc `/bin/bash` hay `Python.app` Homebrew).
+- **Việc duy nhất bạn cần bấm (OS không cho phép agent tự bật TCC):**
+  1. Đã chạy sẵn lệnh mở hộp thoại xin quyền chính thức của macOS:
+     ```bash
+     open -n -a "$HOME/Library/Application Support/MacRemote/MacRemote.app" --args --request-permissions
+     ```
+  2. Trong **System Settings → Privacy & Security**, bật **MacRemote** (không cần tìm `Python.app` nữa!) ở **cả 2 mục**:
+     - **Accessibility**
+     - **Screen & System Audio Recording**
   3. Khởi động lại daemon và kiểm tra:
      ```bash
-     launchctl kickstart -k gui/$(id -u)/com.local.macremote && ./scripts/doctor.sh
+     launchctl kickstart -k gui/$(id -u)/com.local.macremote && sleep 2 && ./scripts/doctor.sh
      ```
-  4. **Kết quả mong đợi:** Dòng `Daemon /api/status (launchd context)` hiển thị `ax=True screen=True`. Sau khi re-deploy bằng `./scripts/deploy.sh`, quyền phải **còn nguyên** vì helper được ký cố định bằng hash `83E0C4E638E6AE9175ECF9E42C2C7EB7D23AAE7C` (`"MacRemote Dev"`).
-- **Ghi chú chứng chỉ Keychain:** Trong `login.keychain-db` đang có 2 identity trùng tên `"MacRemote Dev"` (`83E0C4E6...` đang được `deploy.sh` ghim tự động, và `CF5DF2F1...`) cùng 1 identity `"MacRemote Local"`. `deploy.sh` tự đọc `certificate root` của binary hiện tại để không bị lỗi `ambiguous` và giữ nguyên designated requirement khi re-deploy. (Cả 2 đều có `CSSMERR_TP_NOT_TRUSTED` nên bạn có thể chọn **Always Trust** cho `MacRemote Dev` `83E0C4E6...` trong Keychain Access nếu muốn.)
+  4. **Kết quả mong đợi:** Dòng `Daemon /api/status (launchd context)` hiển thị `ax=True screen=True`. Sau đó chạy `./scripts/deploy.sh` một lần để xác nhận quyền còn nguyên.
 
 ## 4. Nghiệm thu trên iPhone thật (S2, S3, S4, S6, ACCEPTANCE.md)
 > Hiện tại `iphone16prm` đang offline trên Tailscale (`last seen 2d ago`).
