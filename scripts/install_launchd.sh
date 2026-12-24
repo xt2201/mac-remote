@@ -29,8 +29,9 @@ cat > "$PLIST_PATH" <<EOF
   <string>${RUNTIME_DIR}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/bash</string>
-    <string>${RUNTIME_DIR}/scripts/run.sh</string>
+    <string>${RUNTIME_DIR}/.venv/bin/python</string>
+    <string>-m</string>
+    <string>daemon</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
