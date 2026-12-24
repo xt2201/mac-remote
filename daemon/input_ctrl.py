@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import logging
 import subprocess
 import threading
@@ -153,6 +155,7 @@ class InputBackend(Protocol):
     def get_cursor_normalized(
         self, display_id: int | None = None, *, prefer_virtual: bool = True
     ) -> dict[str, Any]: ...
+    def get_cursor_shape(self) -> dict[str, Any] | None: ...
     def release_all(self) -> None: ...
 
 
@@ -220,7 +223,19 @@ class DryRunInputBackend:
         return {
             "nx": round(self._cursor_nx, 4),
             "ny": round(self._cursor_ny, 4),
+            "w": 1512,
+            "h": 982,
             "display_id": display_id or 1,
+        }
+
+    def get_cursor_shape(self) -> dict[str, Any] | None:
+        return {
+            "id": "dry_arrow",
+            "w": 18,
+            "h": 18,
+            "hot_x": 1,
+            "hot_y": 1,
+            "png_b64": "",
         }
 
     def release_all(self) -> None:
@@ -248,6 +263,9 @@ class NativeInputBackend:
         self._held_buttons: set[str] = set()
         self._paste_lock = threading.Lock()
         self._cursor_lock = threading.Lock()
+        self._shape_cache: dict[str, dict[str, Any]] = {}
+        self._last_shape_sig: bytes | None = None
+        self._last_shape_id: str | None = None
         self._virt_x = 0.0
         self._virt_y = 0.0
         self._virt_ts = 0.0
@@ -587,7 +605,67 @@ class NativeInputBackend:
         h = max(1.0, float(bounds.size.height))
         nx = max(0.0, min(1.0, (cx - float(bounds.origin.x)) / w))
         ny = max(0.0, min(1.0, (cy - float(bounds.origin.y)) / h))
-        return {"nx": round(nx, 4), "ny": round(ny, 4), "display_id": target_id}
+        return {
+            "nx": round(nx, 4),
+            "ny": round(ny, 4),
+            "w": int(round(w)),
+            "h": int(round(h)),
+            "display_id": target_id,
+        }
+
+    def get_cursor_shape(self) -> dict[str, Any] | None:
+        """Read current macOS cursor image & hotspot (cached by TIFF hash)."""
+        try:
+            AppKit = self._AppKit
+            cur = AppKit.NSCursor.currentSystemCursor()
+            if cur is None:
+                return None
+            img = cur.image()
+            if img is None:
+                return None
+            tiff = img.TIFFRepresentation()
+            if tiff is None:
+                return None
+            tiff_bytes = bytes(tiff)
+            if not tiff_bytes:
+                return None
+            shape_id = hashlib.sha1(tiff_bytes).hexdigest()[:12]
+            hot = cur.hotSpot()
+            size = img.size()
+            pt_w = max(1, int(round(float(size.width))))
+            pt_h = max(1, int(round(float(size.height))))
+            hot_x = round(float(hot.x), 1)
+            hot_y = round(float(hot.y), 1)
+            cache_key = f"{shape_id}:{pt_w}x{pt_h}:{hot_x},{hot_y}"
+            cached = self._shape_cache.get(cache_key)
+            if cached is not None:
+                return cached
+            rep = AppKit.NSBitmapImageRep.imageRepWithData_(tiff)
+            if rep is None:
+                return None
+            png_data = rep.representationUsingType_properties_(
+                AppKit.NSBitmapImageFileTypePNG, None
+            )
+            if png_data is None:
+                return None
+            png_b64 = base64.b64encode(bytes(png_data)).decode("ascii")
+            # Guard against abnormally huge custom cursors
+            if len(png_b64) > 128_000:
+                return None
+            entry: dict[str, Any] = {
+                "id": cache_key,
+                "w": pt_w,
+                "h": pt_h,
+                "hot_x": hot_x,
+                "hot_y": hot_y,
+                "png_b64": png_b64,
+            }
+            if len(self._shape_cache) > 64:
+                self._shape_cache.clear()
+            self._shape_cache[cache_key] = entry
+            return entry
+        except Exception:
+            return None
 
     def release_all(self) -> None:
         for btn in list(self._held_buttons):
@@ -649,6 +727,9 @@ class InputController:
         self, display_id: int | None = None, *, prefer_virtual: bool = True
     ) -> dict[str, Any]:
         return self.backend.get_cursor_normalized(display_id, prefer_virtual=prefer_virtual)
+
+    def get_cursor_shape(self) -> dict[str, Any] | None:
+        return self.backend.get_cursor_shape()
 
     def release_all(self) -> None:
         self.backend.release_all()

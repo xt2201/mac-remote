@@ -123,6 +123,8 @@ class ScreenController:
         self._h264_queues: set[asyncio.Queue[tuple[bytes, int, bool]]] = set()
         self._h264_wait_kf: set[asyncio.Queue[tuple[bytes, int, bool]]] = set()
         self._last_kf_req_at: float = 0.0
+        self._keyframe_requests: int = 0
+        self._stream_recoveries: int = 0
         self._audio_queues: set[asyncio.Queue[tuple[bytes, int]]] = set()
         self._peer_connections: set[Any] = set()
         self._event_listeners: list[Callable[[dict[str, Any]], None]] = []
@@ -160,6 +162,29 @@ class ScreenController:
     @property
     def last_jpeg_enc_ms(self) -> float:
         return self._last_jpeg_enc_ms
+
+    @property
+    def keyframe_requests(self) -> int:
+        return self._keyframe_requests
+
+    @property
+    def stream_recoveries(self) -> int:
+        return self._stream_recoveries
+
+    def request_keyframe_now(self, *, min_interval_sec: float = 0.15) -> bool:
+        """Debounced public keyframe request (also triggers immediate IDR from helper cache)."""
+        now = time.monotonic()
+        if now - self._last_kf_req_at < min_interval_sec:
+            return False
+        self._last_kf_req_at = now
+        self._keyframe_requests += 1
+        if self.dry_run:
+            return True
+        with contextlib.suppress(RuntimeError):
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._send_cmd({"cmd": "request_keyframe"}))
+            return True
+        return False
 
     @property
     def active_mode(self) -> str:
@@ -301,13 +326,7 @@ class ScreenController:
             logger.warning("Capture helper reader exited: %s", exc)
 
     def _request_keyframe_soon(self) -> None:
-        now = time.monotonic()
-        if now - self._last_kf_req_at < 0.5:
-            return
-        self._last_kf_req_at = now
-        with contextlib.suppress(RuntimeError):
-            loop = asyncio.get_running_loop()
-            loop.create_task(self._send_cmd({"cmd": "request_keyframe"}))
+        self.request_keyframe_now(min_interval_sec=0.25)
 
     def _dispatch_packet(self, pkt_type: int, pts_us: int, payload: bytes) -> None:
         if pkt_type == PKT_JPEG:
@@ -371,6 +390,17 @@ class ScreenController:
                     )
                 elif event_name == "stream_stopped":
                     logger.warning("Capture helper stream stopped: %s", ev.get("message"))
+                elif event_name == "stream_recovering":
+                    logger.warning(
+                        "Capture helper stall detected (idle=%ss), restarting SCStream",
+                        ev.get("idle_sec"),
+                    )
+                elif event_name == "stream_recovered":
+                    self._stream_recoveries += 1
+                    logger.info("Capture helper SCStream recovered (#%d)", self._stream_recoveries)
+                    for q in list(self._h264_queues):
+                        self._h264_wait_kf.add(q)
+                    self.request_keyframe_now(min_interval_sec=0.0)
                 elif event_name in ("ready", "started", "reconfigured"):
                     logger.info("Capture helper event=%s", event_name)
                 for listener in list(self._event_listeners):
@@ -612,7 +642,7 @@ class ScreenController:
             self._audio_active = bool(audio and self.enable_audio)
 
         pc = RTCPeerConnection()
-        h264_q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=4)
+        h264_q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=8)
         audio_q: asyncio.Queue[tuple[bytes, int]] = asyncio.Queue(maxsize=12)
 
         self._peer_connections.add(pc)

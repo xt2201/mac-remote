@@ -362,6 +362,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "streaming_clients": state.screen_ctrl.streaming_clients,
             "tailscale_path": ts_info["path"],
             "jpeg_dropped": state.screen_ctrl.jpeg_dropped,
+            "keyframe_requests": state.screen_ctrl.keyframe_requests,
+            "stream_recoveries": state.screen_ctrl.stream_recoveries,
             "helper": state.screen_ctrl.helper_stats,
         }
 
@@ -374,6 +376,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if "c" in msg:
                 reply["c"] = msg["c"]
             return reply
+        if kind == "keyframe":
+            state.screen_ctrl.request_keyframe_now(min_interval_sec=0.15)
+            return None
         if kind == "move":
             t0 = time.perf_counter()
             state.input_ctrl.move_rel(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
@@ -561,20 +566,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         state.control_clients += 1
         await ws.send_json({"t": "auth_ok", "protocol": cfg.protocol, "version": cfg.version})
-        # Push initial authoritative Mac cursor position immediately on connect.
+        # Push initial authoritative Mac cursor position & shape immediately on connect.
+        last_shape_id: list[str] = [""]
         if not cfg.dry_run:
             init_cur = state.input_ctrl.get_cursor_normalized(
                 state.screen_ctrl._display_id, prefer_virtual=False
             )
             await ws.send_json({"t": "cursor", **init_cur, "src": "mac"})
+            init_shape = state.input_ctrl.get_cursor_shape()
+            if init_shape is not None:
+                last_shape_id[0] = init_shape["id"]
+                await ws.send_json({"t": "cursor_shape", **init_shape})
 
         last_cursor_sync = [0.0]
 
         async def _cursor_watch_loop() -> None:
             last_nx = -1.0
             last_ny = -1.0
+            tick = 0
             while True:
                 await asyncio.sleep(0.05)
+                tick += 1
+                # Sync cursor shape (~10 Hz) whenever it changes (even during remote moves).
+                if tick % 2 == 0:
+                    shape = await asyncio.to_thread(state.input_ctrl.get_cursor_shape)
+                    if shape is not None and shape["id"] != last_shape_id[0]:
+                        last_shape_id[0] = shape["id"]
+                        await ws.send_json({"t": "cursor_shape", **shape})
                 if (time.monotonic() - state.last_remote_move_ts) < 0.2:
                     continue
                 cur = state.input_ctrl.get_cursor_normalized(
@@ -592,16 +610,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if not isinstance(msg, dict):
                     continue
                 kind = msg.get("t")
-                if kind in ("ping", "move", "move_abs", "scroll"):
+                if kind in ("ping", "move", "move_abs", "scroll", "keyframe"):
                     reply = _handle_fast_control(msg, last_cursor_sync=last_cursor_sync)
                     if reply is not None:
                         await ws.send_json(reply)
+                elif kind == "cursor_shape_get":
+                    shape = await asyncio.to_thread(state.input_ctrl.get_cursor_shape)
+                    if shape is not None:
+                        await ws.send_json({"t": "cursor_shape", **shape})
                 elif kind == "click":
                     btn = str(msg.get("btn", "left"))
                     if btn not in VALID_BUTTONS:
                         await ws.send_json({"t": "error", "code": "invalid_button"})
                         continue
                     state.input_ctrl.click(btn, int(msg.get("count", 1)))
+                    if state.screen_ctrl.active_mode in ("webrtc", "both"):
+                        state.screen_ctrl.request_keyframe_now(min_interval_sec=0.45)
                 elif kind == "down":
                     btn = str(msg.get("btn", "left"))
                     if btn not in VALID_BUTTONS:
@@ -626,6 +650,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         )
                         continue
                     state.input_ctrl.gesture(name, state.trackpad_profile)
+                    if state.screen_ctrl.active_mode in ("webrtc", "both"):
+                        state.screen_ctrl.request_keyframe_now(min_interval_sec=0.35)
                 elif kind == "key":
                     key = str(msg.get("key", ""))
                     mods = msg.get("mods")

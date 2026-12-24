@@ -125,7 +125,7 @@ export class ScreenClient {
     this.jpegObjectUrl = null;
     this.framesReceived = 0;
 
-    // Predicted cursor normalized coords [0..1] + sequence reconciliation state
+    // Predicted cursor normalized coords [0..1] + sequence reconciliation + OS shape cache
     this.cursorNx = 0.5;
     this.cursorNy = 0.5;
     this.moveSeq = 0;
@@ -133,6 +133,15 @@ export class ScreenClient {
     this.pendingMoves = [];
     this.displayWidth = 1512;
     this.displayHeight = 982;
+    this.cursorImgEl = this.cursorEl?.querySelector("#local-cursor-img") || null;
+    this.cursorSvgEl = this.cursorEl?.querySelector("#local-cursor-svg") || null;
+    this.cursorShapes = new Map();
+    this.cursorShapeId = "";
+    this.cursorHotX = 1;
+    this.cursorHotY = 1;
+    this.cursorPtW = 18;
+    this.cursorPtH = 18;
+    this._lastInteractionAt = 0;
 
     // Telemetry state
     this.metrics = {
@@ -242,8 +251,51 @@ export class ScreenClient {
     this.lastAckedSeq = this.moveSeq;
   }
 
+  noteInteraction() {
+    this._lastInteractionAt = performance.now();
+  }
+
+  requestKeyframe() {
+    if (this.dc && this.dc.readyState === "open") {
+      this.dc.send(JSON.stringify({ t: "keyframe" }));
+      return true;
+    }
+    return this.sendControl({ t: "keyframe" });
+  }
+
+  applyCursorShape(msg) {
+    if (!msg || typeof msg.id !== "string" || !this.cursorImgEl) return;
+    let shape = this.cursorShapes.get(msg.id);
+    if (!shape && typeof msg.png_b64 === "string" && msg.png_b64.length > 0) {
+      if (this.cursorShapes.size > 48) {
+        this.cursorShapes.clear();
+      }
+      shape = {
+        url: `data:image/png;base64,${msg.png_b64}`,
+        w: Number(msg.w) || 18,
+        h: Number(msg.h) || 18,
+        hotX: Number(msg.hot_x) || 0,
+        hotY: Number(msg.hot_y) || 0,
+      };
+      this.cursorShapes.set(msg.id, shape);
+    }
+    if (!shape) return;
+    this.cursorShapeId = msg.id;
+    this.cursorPtW = shape.w;
+    this.cursorPtH = shape.h;
+    this.cursorHotX = shape.hotX;
+    this.cursorHotY = shape.hotY;
+    this.cursorImgEl.src = shape.url;
+    this.cursorImgEl.style.width = `${shape.w}px`;
+    this.cursorImgEl.style.height = `${shape.h}px`;
+    this.cursorImgEl.classList.remove("hidden");
+    this.cursorSvgEl?.classList.add("hidden");
+    this._renderCursor();
+  }
+
   // Send move over unordered WebRTC DataChannel when open and not dragging; else reliable WS.
   sendFastMove(payload, { reliable = false } = {}) {
+    this._lastInteractionAt = performance.now();
     const seq = ++this.moveSeq;
     const msg = { ...payload, seq, display_id: this.displayId };
     delete msg._reliable;
@@ -268,6 +320,8 @@ export class ScreenClient {
   }
 
   applyCursorSync(msg) {
+    if (typeof msg.w === "number" && msg.w > 0) this.displayWidth = msg.w;
+    if (typeof msg.h === "number" && msg.h > 0) this.displayHeight = msg.h;
     if (reconcileCursor(this, msg)) {
       this._renderCursor();
     }
@@ -300,8 +354,12 @@ export class ScreenClient {
     if (!box) return;
     const px = box.offX + this.cursorNx * box.drawW;
     const py = box.offY + this.cursorNy * box.drawH;
-    const invScale = (1 / Math.max(1, this.scale)).toFixed(3);
-    this.cursorEl.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) scale(${invScale})`;
+    // Scale cursor hotspot cleanly relative to displayed video size vs Mac logical size.
+    const cursorRatio = Math.max(0.55, Math.min(1.0, box.drawW / Math.max(1, this.displayWidth)));
+    const invScale = cursorRatio / Math.max(1, this.scale);
+    const hotX = this.cursorHotX * invScale;
+    const hotY = this.cursorHotY * invScale;
+    this.cursorEl.style.transform = `translate3d(${(px - hotX).toFixed(1)}px, ${(py - hotY).toFixed(1)}px, 0) scale(${invScale.toFixed(3)})`;
   }
 
   _renderStats() {
@@ -581,13 +639,19 @@ export class ScreenClient {
     this._prevBytes = 0;
     this._prevFrames = 0;
     this._prevStatsAt = performance.now();
+    let lastDecodedCount = -1;
+    let lastDecodeAdvanceAt = performance.now();
+    let stallKfSentAt = 0;
+    let pollTick = 0;
 
     this.statsTimer = setInterval(async () => {
       if (!this.active || this.pc !== pc) return;
+      pollTick += 1;
       try {
         const report = await pc.getStats();
         let selectedPair = null;
         const candidates = {};
+        const now = performance.now();
         report.forEach((s) => {
           if (s.type === "local-candidate" || s.type === "remote-candidate") {
             candidates[s.id] = s;
@@ -596,17 +660,24 @@ export class ScreenClient {
             selectedPair = s;
           }
           if (s.type === "inbound-rtp" && s.kind === "video") {
-            const now = performance.now();
-            const dt = Math.max(0.1, (now - this._prevStatsAt) / 1000);
-            if (this._prevBytes > 0) {
-              this.metrics.kbps = Math.round(((s.bytesReceived - this._prevBytes) * 8) / dt / 1000);
+            const decoded = s.framesDecoded || 0;
+            if (decoded > lastDecodedCount) {
+              lastDecodedCount = decoded;
+              lastDecodeAdvanceAt = now;
+              stallKfSentAt = 0;
             }
-            if (this._prevFrames > 0) {
-              this.metrics.fps = Math.round((s.framesDecoded - this._prevFrames) / dt);
+            if (pollTick % 2 === 0 || this._prevBytes === 0) {
+              const dt = Math.max(0.1, (now - this._prevStatsAt) / 1000);
+              if (this._prevBytes > 0) {
+                this.metrics.kbps = Math.round(((s.bytesReceived - this._prevBytes) * 8) / dt / 1000);
+              }
+              if (this._prevFrames > 0) {
+                this.metrics.fps = Math.round((decoded - this._prevFrames) / dt);
+              }
+              this._prevBytes = s.bytesReceived || 0;
+              this._prevFrames = decoded;
+              this._prevStatsAt = now;
             }
-            this._prevBytes = s.bytesReceived || 0;
-            this._prevFrames = s.framesDecoded || 0;
-            this._prevStatsAt = now;
             if (s.frameWidth && s.frameHeight) {
               this.metrics.res = `${s.frameWidth}x${s.frameHeight}`;
             }
@@ -620,25 +691,41 @@ export class ScreenClient {
             this.metrics.dropped = s.framesDropped || 0;
           }
         });
+
+        // Freeze / stall detector: request immediate IDR if framesDecoded stops advancing.
+        const stalledMs = now - lastDecodeAdvanceAt;
+        const recentInput = now - this._lastInteractionAt < 3000;
+        const kfThreshold = recentInput ? 1500 : 3000;
+        if (stallKfSentAt === 0 && stalledMs >= kfThreshold) {
+          stallKfSentAt = now;
+          this.requestKeyframe();
+        } else if (stallKfSentAt > 0 && now - stallKfSentAt >= 3000) {
+          // Decoder remained frozen 3s even after immediate IDR -> fall back cleanly to JPEG.
+          this._startJpegFallback("WebRTC đứng hình → JPEG");
+          return;
+        }
+
         if (selectedPair) {
           const l = candidates[selectedPair.localCandidateId];
           const r = candidates[selectedPair.remoteCandidateId];
           const ct = r?.candidateType || l?.candidateType || "?";
           this.metrics.path = ct === "relay" ? "webrtc-relay" : `webrtc-${ct}`;
         }
-        const mr = await fetch("/api/metrics", {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (mr.ok) {
-          const md = await mr.json();
-          if (md.helper?.h264_enc_ms != null) this.metrics.encMs = md.helper.h264_enc_ms;
-          if (md.tailscale_path) this.metrics.path = md.tailscale_path;
+        if (pollTick % 2 === 0) {
+          const mr = await fetch("/api/metrics", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (mr.ok) {
+            const md = await mr.json();
+            if (md.helper?.h264_enc_ms != null) this.metrics.encMs = md.helper.h264_enc_ms;
+            if (md.tailscale_path) this.metrics.path = md.tailscale_path;
+          }
         }
         this._renderStats();
       } catch {
         // ignore transient stats error
       }
-    }, 1000);
+    }, 500);
   }
 
   _startJpegFallback(reasonLabel) {

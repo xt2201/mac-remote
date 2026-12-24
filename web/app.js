@@ -195,6 +195,8 @@ function connectWS() {
       refreshAll();
     } else if (msg.t === "cursor") {
       screenClient.applyCursorSync(msg);
+    } else if (msg.t === "cursor_shape") {
+      screenClient.applyCursorShape(msg);
     } else if (msg.t === "pong" && typeof msg.c === "number") {
       screenClient.metrics.moveRttMs = Math.max(0, Math.round(performance.now() - msg.c));
     } else if (msg.t === "error") {
@@ -449,6 +451,9 @@ const trackpad = new TrackpadGestureEngine($("trackpad"), {
         { ...payload, c: Math.round(performance.now()) },
         { reliable: Boolean(payload._reliable) }
       );
+    }
+    if (payload && (payload.t === "click" || payload.t === "gesture" || payload.t === "key")) {
+      screenClient.noteInteraction();
     }
     return sendWS(payload);
   },

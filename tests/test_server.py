@@ -493,3 +493,57 @@ console.log("JS_RECONCILE_OK");
         check=True,
     )
     assert "JS_RECONCILE_OK" in proc.stdout
+
+
+def test_ws_keyframe_cursor_dims_and_shape(client: TestClient):
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"t": "auth", "token": TEST_TOKEN, "protocol": PROTOCOL_VERSION})
+        assert ws.receive_json()["t"] == "auth_ok"
+
+        ws.send_json({"t": "move_abs", "nx": 0.5, "ny": 0.5, "seq": 1})
+        cur = ws.receive_json()
+        assert cur["t"] == "cursor"
+        assert cur["w"] > 0 and cur["h"] > 0
+
+        ws.send_json({"t": "cursor_shape_get"})
+        shape = ws.receive_json()
+        assert shape["t"] == "cursor_shape"
+        for field in ("id", "w", "h", "hot_x", "hot_y"):
+            assert field in shape
+
+        ws.send_json({"t": "keyframe"})
+        ws.send_json({"t": "ping", "c": 42})
+        pong = ws.receive_json()
+        assert pong["t"] == "pong" and pong["c"] == 42
+
+    m = client.get("/api/metrics", headers=_auth_header())
+    assert m.status_code == 200
+    assert m.json()["keyframe_requests"] >= 1
+    assert "stream_recoveries" in m.json()
+
+
+def test_screen_ctrl_h264_recovers_after_flush():
+    import asyncio
+
+    from daemon.screen_ctrl import PKT_H264_DELTA, PKT_H264_KEYFRAME, ScreenController
+
+    ctrl = ScreenController(Path("/nonexistent"), dry_run=True)
+    q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=2)
+    ctrl._h264_queues.add(q)
+
+    # Fill queue with deltas -> overflow triggers _h264_wait_kf
+    ctrl._dispatch_packet(PKT_H264_DELTA, 1000, b"d1")
+    ctrl._dispatch_packet(PKT_H264_DELTA, 2000, b"d2")
+    ctrl._dispatch_packet(PKT_H264_DELTA, 3000, b"d3")
+    assert q in ctrl._h264_wait_kf
+    assert ctrl.keyframe_requests >= 1
+
+    # Deltas are skipped while waiting for IDR
+    ctrl._dispatch_packet(PKT_H264_DELTA, 4000, b"d4")
+    assert q.empty()
+
+    # Arriving IDR clears _h264_wait_kf and flows straight through
+    ctrl._dispatch_packet(PKT_H264_KEYFRAME, 5000, b"idr")
+    assert q not in ctrl._h264_wait_kf
+    data, pts, is_kf = q.get_nowait()
+    assert data == b"idr" and pts == 5000 and is_kf is True
