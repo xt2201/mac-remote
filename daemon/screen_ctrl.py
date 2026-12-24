@@ -431,6 +431,8 @@ class ScreenController:
         else:
             mode = "jpeg"
 
+        self._audio_active = bool(self.enable_audio and has_webrtc and len(self._audio_queues) > 0)
+
         await self._send_cmd(
             {
                 "cmd": "configure",
@@ -442,7 +444,7 @@ class ScreenController:
                 "jpeg_quality": float(preset["jpeg_quality"]) / 100.0,
                 "jpeg_fps": int(preset["jpeg_fps"]),
                 "video_mode": mode,
-                "audio": bool(self.enable_audio and self._audio_active and has_webrtc),
+                "audio": self._audio_active,
                 "show_cursor": self._show_cursor,
             }
         )
@@ -648,6 +650,7 @@ class ScreenController:
             RTCSessionDescription,
         )
 
+        want_audio = bool(audio and self.enable_audio)
         async with self._lock:
             if self._idle_task and not self._idle_task.done():
                 self._idle_task.cancel()
@@ -656,7 +659,6 @@ class ScreenController:
                 self._quality = quality
             if show_cursor is not None:
                 self._show_cursor = bool(show_cursor)
-            self._audio_active = bool(audio and self.enable_audio)
 
         pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
         h264_q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=8)
@@ -664,7 +666,7 @@ class ScreenController:
 
         self._peer_connections.add(pc)
         self._h264_queues.add(h264_q)
-        if self._audio_active:
+        if want_audio:
             self._audio_queues.add(audio_q)
 
         # True hardware H.264 passthrough: return av.Packet so aiortc calls H264Encoder.pack()
@@ -725,7 +727,9 @@ class ScreenController:
                 self._h264_queues.discard(h264_q)
                 self._h264_wait_kf.discard(h264_q)
                 self._audio_queues.discard(audio_q)
-                if self.streaming_clients == 0:
+                if self.streaming_clients > 0:
+                    await self._configure_capture()
+                else:
                     await self._schedule_idle_stop_if_empty()
 
         disconnect_task: asyncio.Task[None] | None = None
@@ -830,7 +834,7 @@ class ScreenController:
 
             video_sender._send_keyframe = _wrapped_send_kf
 
-        if self._audio_active:
+        if want_audio:
             pc.addTrack(SystemAudioTrack(audio_q))
 
         await self._ensure_helper_running()

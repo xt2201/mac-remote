@@ -328,6 +328,10 @@ def test_frontend_ui_and_logic_contracts():
     assert "min-width: 0;" in style_css
     assert "flex-wrap: wrap;" in style_css
     assert "grid-template-columns: 52% 48%;" in style_css
+    assert "function syncDragUI(" in app_js
+    assert "_lastStageTapAt" in screen_js
+    sc_py = (repo_root / "daemon" / "screen_ctrl.py").read_text(encoding="utf-8")
+    assert "len(self._audio_queues) > 0" in sc_py
     import re
 
     m = re.search(r"macremote-shell-0\.9\.0-r(\d+)", sw_js)

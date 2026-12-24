@@ -188,6 +188,7 @@ function connectWS() {
     if (msg.t === "auth_ok") {
       state.wsConnected = true;
       state.reconnectDelay = 1000;
+      syncDragUI(false);
       screenClient.resetCursorSync();
       if (msg.protocol && msg.protocol !== PROTOCOL_VERSION) {
         $("banner-reload").classList.remove("hidden");
@@ -214,6 +215,7 @@ function connectWS() {
     if (state.ws !== ws) return;
     state.ws = null;
     state.wsConnected = false;
+    syncDragUI(false);
 
     const reason = ev.reason || lastErrorCode || "";
     if (ev.code === 1008) {
@@ -244,6 +246,15 @@ function connectWS() {
 function syncHardwareButtons() {
   $("btn-privacy-dim").classList.toggle("active", state.privacyDim);
   $("btn-keep-quiet").classList.toggle("active", state.muteMac);
+}
+
+function syncDragUI(active) {
+  const on = Boolean(active);
+  state.dragLock = on;
+  trackpad.dragLock = on;
+  screenClient.dragActive = on;
+  $("btn-drag-lock")?.classList.toggle("active", on);
+  $("ft-drag")?.classList.toggle("active", on);
 }
 
 async function refreshAll() {
@@ -438,7 +449,7 @@ const screenClient = new ScreenClient({
       active && ((mode === "jpeg" && screenClient.transportPref !== "jpeg") || mode === "webrtc_error");
     $("btn-retry-webrtc")?.classList.toggle("hidden", !showRetry);
     if (!active) {
-      $("ft-drag")?.classList.remove("active");
+      syncDragUI(false);
       if (state.privacyDim || state.muteMac) {
         state.privacyDim = false;
         state.muteMac = false;
@@ -654,11 +665,11 @@ function wireUI() {
   $("ft-drag").addEventListener("click", () => {
     const next = !screenClient.dragActive;
     if (!screenClient.setDragActive(next)) {
-      screenClient.dragActive = !next;
+      syncDragUI(!next);
       showHud("Chưa kết nối tới Mac", { isError: true });
       return;
     }
-    $("ft-drag").classList.toggle("active", next);
+    syncDragUI(next);
     showHud(next ? "Đang giữ kéo thả" : "Đã thả chuột");
   });
   $("ft-click-mode").addEventListener("click", () => {
@@ -691,12 +702,11 @@ function wireUI() {
   $("btn-drag-lock").addEventListener("click", () => {
     const next = !state.dragLock;
     if (!trackpad.setDragLock(next)) {
-      trackpad.dragLock = state.dragLock;
+      syncDragUI(state.dragLock);
       showHud("Chưa kết nối tới Mac", { isError: true });
       return;
     }
-    state.dragLock = next;
-    $("btn-drag-lock").classList.toggle("active", state.dragLock);
+    syncDragUI(next);
     showHud(state.dragLock ? "Đang giữ kéo thả" : "Đã thả chuột");
   });
 

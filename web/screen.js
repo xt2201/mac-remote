@@ -172,6 +172,7 @@ export class ScreenClient {
     this.cursorPtW = 18;
     this.cursorPtH = 18;
     this._lastInteractionAt = 0;
+    this._lastStageTapAt = 0;
 
     // Telemetry state
     this.metrics = {
@@ -250,7 +251,7 @@ export class ScreenClient {
   setAudio(enabled) {
     this.audio = Boolean(enabled);
     this.videoEl.muted = !this.audio;
-    if (this.active && this.mode === "webrtc") {
+    if (this.active && (this.mode === "webrtc" || this.mode === "idle")) {
       this.start();
     }
   }
@@ -1094,6 +1095,7 @@ export class ScreenClient {
   stop() {
     this.active = false;
     this.mode = "idle";
+    this._lastStageTapAt = 0;
     this._clearTimers();
     if (this.dragActive) {
       this.dragActive = false;
@@ -1157,10 +1159,12 @@ export class ScreenClient {
   _bindStageTouch() {
     window.addEventListener("blur", () => {
       this.touchState = null;
+      this._lastStageTapAt = 0;
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState !== "visible") {
         this.touchState = null;
+        this._lastStageTapAt = 0;
       }
     });
     this.stage.addEventListener(
@@ -1312,8 +1316,12 @@ export class ScreenClient {
             return;
           }
           if (st.kind === "single" && st.moved < 10 && elapsed < 280) {
+            this.noteInteraction();
             if (this.fullscreen && this.screenAsTrackpad) {
-              this.sendControl({ t: "click", btn: "left", count: 1 });
+              const now = performance.now();
+              const isDouble = this._lastStageTapAt > 0 && now - this._lastStageTapAt < 300;
+              this._lastStageTapAt = isDouble ? 0 : now;
+              this.sendControl({ t: "click", btn: "left", count: isDouble ? 2 : 1 });
             } else {
               const coord = this._normalizedCoord(st.startX, st.startY);
               if (coord) {
