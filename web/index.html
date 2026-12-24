@@ -267,14 +267,14 @@
     </div>
   </div>
 
-  <!-- Hộp thoại ghép nối (Mã 6 số hoặc Token) -->
+  <!-- Hộp thoại ghép nối (Mã PIN 6 số cài sẵn hoặc Token) -->
   <div id="modal-pair" class="modal-backdrop hidden">
     <form id="form-pair" class="modal" autocomplete="on">
-      <h2>Ghép nối MacRemote</h2>
-      <p>Trên Mac, bấm icon <strong>MacRemote</strong> (Dock hoặc Menu bar) → <strong>Ghép nối iPhone</strong> để lấy mã 6 số (chỉ cần nhập 1 lần).</p>
+      <h2>Mở khóa MacRemote</h2>
+      <p>Nhập <strong>mã PIN 6 số</strong> bạn đã cài sẵn trên app MacRemote ở Mac (bấm icon MacRemote → <em>Cài mã PIN 6 số</em>).</p>
       <div class="form-row">
-        <label for="input-pair-code">Mã ghép nối 6 số</label>
-        <input id="input-pair-code" class="pair-code-input" type="text" inputmode="numeric" pattern="[0-9\s]*" maxlength="7" autocomplete="one-time-code" placeholder="VD: 482 915" />
+        <label for="input-pair-code">Mã PIN 6 số</label>
+        <input id="input-pair-code" class="pair-code-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="••••••" />
       </div>
       <div id="pair-error" class="pair-error hidden"></div>
       <details id="pair-token-details" class="pair-details">

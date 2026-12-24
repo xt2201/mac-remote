@@ -2,10 +2,35 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
+import os
 import time
 from collections import defaultdict, deque
 from urllib.parse import urlparse
+
+
+def hash_pin(pin: str) -> str:
+    """Hash a 6-digit PIN using salted scrypt."""
+    salt = os.urandom(16)
+    digest = hashlib.scrypt(pin.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
+    return f"scrypt${salt.hex()}${digest.hex()}"
+
+
+def verify_pin(pin: str | None, stored_hash: str) -> bool:
+    """Constant-time verification of a PIN against a stored `scrypt$...` hash."""
+    if not pin or not stored_hash or not stored_hash.startswith("scrypt$"):
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 3:
+        return False
+    try:
+        salt = bytes.fromhex(parts[1])
+        expected = bytes.fromhex(parts[2])
+    except ValueError:
+        return False
+    digest = hashlib.scrypt(pin.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=len(expected))
+    return hmac.compare_digest(digest, expected)
 
 
 def verify_token(provided: str | None, expected: str) -> bool:

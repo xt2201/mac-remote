@@ -22,18 +22,23 @@ from pydantic import BaseModel, Field
 from daemon.auth import (
     SlidingWindowRateLimiter,
     extract_bearer_token,
+    hash_pin,
     is_origin_allowed,
+    verify_pin,
     verify_token,
 )
 from daemon.config import (
     AUTH_RATE_LIMIT_MAX,
     AUTH_RATE_LIMIT_WINDOW_SEC,
+    PIN_RATE_LIMIT_MAX,
+    PIN_RATE_LIMIT_WINDOW_SEC,
     UNLOCK_RATE_LIMIT_MAX,
     UNLOCK_RATE_LIMIT_WINDOW_SEC,
     WEB_DIR,
     WS_AUTH_TIMEOUT_SEC,
     Settings,
     load_settings,
+    save_pin_hash_to_env,
 )
 from daemon.input_ctrl import VALID_BUTTONS, VALID_GESTURES, InputController
 from daemon.logging_utils import configure_logging
@@ -87,6 +92,10 @@ class UnlockActionRequest(BaseModel):
 
 class PairExchangeRequest(BaseModel):
     code: str = Field(..., min_length=4, max_length=16)
+
+
+class PairPinRequest(BaseModel):
+    pin: str = Field(default="", max_length=16)
 
 
 PAIRING_CODE_TTL_SEC = 300.0
@@ -151,9 +160,11 @@ class AppState:
         self.auth_limiter = SlidingWindowRateLimiter(
             AUTH_RATE_LIMIT_MAX, AUTH_RATE_LIMIT_WINDOW_SEC
         )
+        self.pin_limiter = SlidingWindowRateLimiter(PIN_RATE_LIMIT_MAX, PIN_RATE_LIMIT_WINDOW_SEC)
         self.unlock_limiter = SlidingWindowRateLimiter(
             UNLOCK_RATE_LIMIT_MAX, UNLOCK_RATE_LIMIT_WINDOW_SEC
         )
+        self.pin_hash: str = settings.pin_hash
         self.pairing = PairingCodeManager()
         self.control_clients: int = 0
         self.last_remote_move_ts: float = 0.0
@@ -254,14 +265,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/pair/exchange")
     async def api_pair_exchange(request: Request, body: PairExchangeRequest) -> dict[str, str]:
         ip = _client_ip(request)
-        if not state.auth_limiter.is_allowed(ip):
-            raise HTTPException(status_code=429, detail="Quá nhiều lần thử sai, hãy đợi 1 phút")
-        if not state.pairing.consume(body.code):
-            state.auth_limiter.record(ip)
-            logger.warning("Rejected invalid/expired pairing code from %s", ip)
-            raise HTTPException(status_code=401, detail="Mã ghép nối không đúng hoặc đã hết hạn")
-        logger.info("Issued token via 6-digit pairing code to %s", ip)
+        if not state.pin_limiter.is_allowed(ip):
+            raise HTTPException(status_code=429, detail="Thử sai quá 5 lần, hãy đợi 5 phút")
+        cleaned = "".join(ch for ch in body.code if ch.isdigit())
+        pin_ok = bool(state.pin_hash and len(cleaned) == 6 and verify_pin(cleaned, state.pin_hash))
+        if not pin_ok and not state.pairing.consume(cleaned):
+            state.pin_limiter.record(ip)
+            logger.warning("Rejected invalid PIN/pairing code from %s", ip)
+            raise HTTPException(
+                status_code=401, detail="Mã PIN 6 số không đúng hoặc chưa cài trên Mac"
+            )
+        state.pin_limiter.reset(ip)
+        logger.info("Issued token via 6-digit PIN/pairing to %s", ip)
         return {"token": cfg.token}
+
+    @app.post("/api/pair/pin", dependencies=[Depends(require_auth)])
+    async def api_pair_pin(body: PairPinRequest) -> dict[str, bool]:
+        cleaned = "".join(ch for ch in body.pin if ch.isdigit())
+        if body.pin.strip() == "":
+            state.pin_hash = ""
+            await asyncio.to_thread(save_pin_hash_to_env, cfg.env_path, "")
+            logger.info("Cleared persistent 6-digit PIN")
+            return {"ok": True, "pin_configured": False}
+        if len(cleaned) != 6 or cleaned != body.pin.strip():
+            raise HTTPException(status_code=400, detail="Mã PIN phải gồm đúng 6 chữ số")
+        new_hash = await asyncio.to_thread(hash_pin, cleaned)
+        state.pin_hash = new_hash
+        state.pin_limiter.reset()
+        await asyncio.to_thread(save_pin_hash_to_env, cfg.env_path, new_hash)
+        logger.info("Updated persistent 6-digit PIN")
+        return {"ok": True, "pin_configured": True}
 
     @app.post("/api/pair/code", dependencies=[Depends(require_auth)])
     async def api_pair_code() -> dict[str, int | str]:
@@ -296,6 +329,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "streaming_clients": state.screen_ctrl.streaming_clients,
             "privacy_dim_active": state.screen_ctrl.privacy_dim_active,
             "mute_mac_active": state.screen_ctrl.mute_mac_active,
+            "pin_configured": bool(state.pin_hash),
             "features": {
                 "unlock": cfg.enable_unlock,
                 "privacy_dim": cfg.enable_privacy_dim,

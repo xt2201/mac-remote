@@ -489,14 +489,14 @@ function wireUI() {
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok || !data.token) {
-          errEl.textContent = data.detail || "Mã ghép nối không đúng hoặc đã hết hạn";
+          errEl.textContent = data.detail || "Mã PIN 6 số không đúng hoặc chưa cài trên Mac";
           errEl.classList.remove("hidden");
           return;
         }
         await persistToken(data.token);
         closePairModal();
         connectWS();
-        showHud("Đã ghép nối thành công");
+        showHud("Đã mở khóa kết nối");
       } catch {
         errEl.textContent = "Không kết nối được tới Mac";
         errEl.classList.remove("hidden");
@@ -513,7 +513,7 @@ function wireUI() {
       return;
     }
 
-    errEl.textContent = "Nhập đủ 6 số ghép nối trên Mac hoặc dán Token.";
+    errEl.textContent = "Nhập đủ 6 số PIN đã cài trên Mac hoặc dán Token.";
     errEl.classList.remove("hidden");
   };
 

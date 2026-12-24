@@ -5,7 +5,8 @@ Các mục trước đây đã xong và đã xoá:
 - ~~Tách repo dev / runtime & ký `"MacRemote Dev"`~~ → Đang chạy ổn định tại `~/Library/Application Support/MacRemote` + `/Applications/MacRemote.app`!
 - ~~Bật `tailscale serve`~~ → Đang chạy `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net -> http://127.0.0.1:8766`!
 
-## 0. Kiểm tra nhanh bộ nhận diện mới trên Mac & iPhone
+## 0. Cài mã PIN 6 số trên Mac & kiểm tra trên iPhone
+- **Trên Mac (1 lần duy nhất):** Bấm icon **MacRemote** trên Dock hoặc Menu bar → **Cài mã PIN 6 số / Ghép nối… (`⌘P`)** → nhập mã PIN 6 số bạn muốn dùng và bấm **Lưu mã PIN 6 số**. Từ đó về sau trên iPhone (kể cả Home Screen PWA hay tab mới), chỉ cần nhập đúng 6 số đó là vào ngay.
 - **Trên Mac (Applications, Dock & menu bar):** Mở **Applications** (`/Applications`) để thấy `MacRemote.app`, hoặc bấm icon trên **Dock** / **menu bar** để xem trạng thái, mở trang điều khiển, khởi động lại daemon, hoặc **Quit (`⌘Q`)** khi muốn tắt chủ động (khi Quit, app tắt hẳn cho tới khi bạn mở lại).
 - **Trên iPhone (Add to Home Screen):** Mở `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net` trên Safari → tải lại để nhận `sw.js r5` → **Share → Add to Home Screen** để kiểm tra icon nền đặc 180px và tên `"MacRemote"` trên Home Screen.
 

@@ -90,7 +90,7 @@ Một lát chỉ xong khi đạt Definition of Done trong AGENTS.md.
 
 ## Ghi chú bàn giao giữa các phiên
 - **Trạng thái:**
-  - Repo dev: `/Users/xuanthanhnguyen/Documents/spark3_temp/mac-remote` (không di chuyển, `VERSION=0.9.0`, pass `pytest` 30/30, `ruff`, `node --check`, `bash -n`).
+  - Repo dev: `/Users/xuanthanhnguyen/Documents/spark3_temp/mac-remote` (không di chuyển, `VERSION=0.9.0`, pass `pytest` 34/34, `ruff`, `node --check`, `bash -n`).
   - App bundle: `/Applications/MacRemote.app` (`com.local.macremote`, `AppIcon.icns` Pulse Cursor, hiển thị trên Dock & menu bar đơn sắc, ký `"MacRemote Dev"` hash `83E0C4E638E6AE9175ECF9E42C2C7EB7D23AAE7C`, hiển thị đầy đủ tên & icon trong `/Applications`, Dock và System Settings).
   - Bản chạy (runtime): `/Users/xuanthanhnguyen/Library/Application Support/MacRemote` (code, `web/`, `.venv` riêng, helper ký `"MacRemote Dev"` hash `83E0C4E638E6AE9175ECF9E42C2C7EB7D23AAE7C`, `daemon/.env` mode `600`, `PORT=8766`, `ENABLE_UNLOCK=0`, giữ nguyên byte-for-byte qua re-deploy). Không có symlink về `~/Documents`.
   - Log: `~/Library/Logs/MacRemote`.

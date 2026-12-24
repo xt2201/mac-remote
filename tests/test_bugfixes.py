@@ -268,4 +268,7 @@ def test_frontend_ui_and_logic_contracts():
     assert "min-width: 0;" in style_css
     assert "flex-wrap: wrap;" in style_css
     assert "grid-template-columns: 52% 48%;" in style_css
-    assert "macremote-shell-0.9.0-r6" in sw_js
+    import re
+
+    m = re.search(r"macremote-shell-0\.9\.0-r(\d+)", sw_js)
+    assert m is not None and int(m.group(1)) >= 7

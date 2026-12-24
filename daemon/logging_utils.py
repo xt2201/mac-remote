@@ -11,10 +11,11 @@ from daemon.config import LOG_DIR
 
 # Patterns that must never appear unredacted in logs.
 _KEY_VALUE_RE = re.compile(
-    r"""(?i)\b(token|password|passwd|secret|authorization|bearer|sdp|text)\b(\s*[:=]\s*)(["']?)([^"',\s}]+)\3"""
+    r"""(?i)\b(token|password|passwd|secret|authorization|bearer|sdp|text|pin|code)\b(\s*[:=]\s*)(["']?)([^"',\s}]+)\3"""
 )
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]+")
 _HEX_TOKEN_RE = re.compile(r"\b[0-9a-f]{40,}\b")
+_SCRYPT_RE = re.compile(r"\bscrypt\$[0-9a-f]+\$[0-9a-f]+\b")
 
 
 class SensitiveDataFilter(logging.Filter):
@@ -30,6 +31,7 @@ class SensitiveDataFilter(logging.Filter):
             if secret in text:
                 text = text.replace(secret, "[REDACTED]")
         text = _BEARER_RE.sub("Bearer [REDACTED]", text)
+        text = _SCRYPT_RE.sub("[REDACTED]", text)
         text = _KEY_VALUE_RE.sub(r"\1\2[REDACTED]", text)
         text = _HEX_TOKEN_RE.sub("[REDACTED]", text)
         return text
