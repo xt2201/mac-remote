@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import socket
 from contextlib import asynccontextmanager
@@ -158,14 +159,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/status", dependencies=[Depends(require_auth)])
     async def api_status() -> dict[str, Any]:
+        helper_perms = state.screen_ctrl.probe_helper_permissions()
+        ax_ok = check_accessibility_permission(dry_run=cfg.dry_run)
+        sr_ok = (
+            check_screen_recording_permission(dry_run=cfg.dry_run)
+            or helper_perms["screen_recording"]
+        )
         return {
             "ok": True,
             "version": cfg.version,
             "protocol": cfg.protocol,
             "hostname": socket.gethostname(),
             "keep_awake": state.power_ctrl.keep_awake,
-            "accessibility_granted": check_accessibility_permission(dry_run=cfg.dry_run),
-            "screen_recording_granted": check_screen_recording_permission(dry_run=cfg.dry_run),
+            "accessibility_granted": ax_ok,
+            "screen_recording_granted": sr_ok,
+            "helper_permissions": helper_perms,
             "screen_locked": is_screen_locked(dry_run=cfg.dry_run),
             "battery": read_battery_info(dry_run=cfg.dry_run),
             "mac_address": read_primary_mac_address(dry_run=cfg.dry_run),
@@ -203,6 +211,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             body.quality,
             body.audio,
         )
+        helper_perms = state.screen_ctrl.probe_helper_permissions()
+        if not cfg.dry_run and not (
+            check_screen_recording_permission(dry_run=False) or helper_perms["screen_recording"]
+        ):
+            logger.warning("Refused WebRTC offer: Screen Recording permission missing")
+            raise HTTPException(
+                status_code=403,
+                detail="Mac chưa cấp quyền Screen Recording cho MacRemote (launchd). Mở System Settings → Privacy & Security → Screen & System Audio Recording.",
+            )
         try:
             return await state.screen_ctrl.create_webrtc_answer(
                 sdp=body.sdp,
@@ -411,8 +428,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         display_id = auth_msg.get("display_id")
         quality = auth_msg.get("quality")
+        helper_perms = state.screen_ctrl.probe_helper_permissions()
+        if not cfg.dry_run and not (
+            check_screen_recording_permission(dry_run=False) or helper_perms["screen_recording"]
+        ):
+            await ws.send_json(
+                {
+                    "t": "error",
+                    "code": "no_screen_recording_permission",
+                    "message": "Mac chưa cấp quyền Screen Recording cho MacRemote (launchd).",
+                }
+            )
+            await ws.close(code=1008)
+            return
+
         await ws.send_json({"t": "auth_ok", "protocol": cfg.protocol, "mode": "jpeg"})
 
+        err_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=4)
+
+        def _on_helper_event(ev: dict[str, Any]) -> None:
+            if ev.get("event") in ("error", "stream_stopped"):
+                with contextlib.suppress(asyncio.QueueFull):
+                    err_queue.put_nowait(ev)
+
+        state.screen_ctrl.add_event_listener(_on_helper_event)
         queue = await state.screen_ctrl.subscribe_jpeg(
             display_id=int(display_id) if display_id is not None else None,
             quality=str(quality) if quality is not None else None,
@@ -436,21 +475,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else:
                 while True:
                     frame_task = asyncio.create_task(queue.get())
-                    done, _pending = await asyncio.wait(
-                        {frame_task, recv_task},
+                    err_task = asyncio.create_task(err_queue.get())
+                    done, pending = await asyncio.wait(
+                        {frame_task, err_task, recv_task},
                         return_when=asyncio.FIRST_COMPLETED,
                     )
+                    for p in pending:
+                        if p is not recv_task:
+                            p.cancel()
                     if recv_task in done:
-                        frame_task.cancel()
                         break
-                    jpeg = frame_task.result()
-                    await ws.send_bytes(jpeg)
+                    if err_task in done:
+                        ev = err_task.result()
+                        await ws.send_json(
+                            {
+                                "t": "error",
+                                "code": str(ev.get("code") or "capture_error"),
+                                "message": str(ev.get("message") or "Lỗi capture màn hình"),
+                            }
+                        )
+                    if frame_task in done:
+                        jpeg = frame_task.result()
+                        await ws.send_bytes(jpeg)
         except WebSocketDisconnect:
             pass
         except Exception as exc:
             logger.warning("Screen WS error: %s", type(exc).__name__)
         finally:
             recv_task.cancel()
+            state.screen_ctrl.remove_event_listener(_on_helper_event)
             await state.screen_ctrl.unsubscribe_jpeg(queue)
 
     # --- Static PWA files ---

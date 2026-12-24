@@ -106,9 +106,11 @@ export class ScreenClient {
     this.badgeEl.textContent = text;
   }
 
-  _setPlaceholder(visible, text = "") {
+  _setPlaceholder(visible, text = "", showCta = false) {
     this.placeholderEl.classList.toggle("hidden", !visible);
     if (text) this.placeholderTextEl.textContent = text;
+    const cta = document.getElementById("btn-stream-cta");
+    if (cta) cta.classList.toggle("hidden", !showCta);
   }
 
   async _pushOptions() {
@@ -135,14 +137,14 @@ export class ScreenClient {
     this.stop();
     const token = this.getToken();
     if (!token) {
-      this._setPlaceholder(true, "Chưa có token ghép nối.");
+      this._setPlaceholder(true, "Chưa có token ghép nối.", true);
       return;
     }
 
     this.active = true;
     this.framesReceived = 0;
     this._updateBadge("Connecting…");
-    this._setPlaceholder(true, "Đang mở luồng WebRTC…");
+    this._setPlaceholder(true, "Đang mở luồng WebRTC…", false);
     this.onStateChange?.(true, "connecting");
 
     // 4-second adaptive fallback timer to JPEG WS.
@@ -154,7 +156,13 @@ export class ScreenClient {
 
     try {
       await this._startWebRTC(token);
-    } catch {
+    } catch (err) {
+      if (err && err.fatal) {
+        this.stop();
+        this._updateBadge("Permission required");
+        this._setPlaceholder(true, err.message, true);
+        return;
+      }
       if (this.active && this.mode !== "webrtc") {
         this._startJpegFallback("Fallback JPEG");
       }
@@ -222,7 +230,18 @@ export class ScreenClient {
     });
 
     if (!resp.ok) {
-      throw new Error(`webrtc offer failed: ${resp.status}`);
+      let detail = "";
+      try {
+        const body = await resp.json();
+        detail = body.detail || "";
+      } catch {
+        // ignore
+      }
+      const err = new Error(detail || `webrtc offer failed: ${resp.status}`);
+      if (resp.status === 403 || resp.status === 401) {
+        err.fatal = true;
+      }
+      throw err;
     }
 
     const answer = await resp.json();
@@ -249,12 +268,24 @@ export class ScreenClient {
     this.videoEl.classList.add("hidden");
     this.jpegEl.classList.remove("hidden");
     this._updateBadge(reasonLabel || "JPEG");
+    this._setPlaceholder(true, "Đang chờ khung hình JPEG từ Mac…", false);
     this.onStateChange?.(true, "jpeg");
 
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${proto}//${location.host}/ws/screen`);
     ws.binaryType = "blob";
     this.ws = ws;
+    let lastErrorMsg = "";
+    const noFrameTimer = setTimeout(() => {
+      if (this.active && this.mode === "jpeg" && this.framesReceived === 0) {
+        this._updateBadge("No frames");
+        this._setPlaceholder(
+          true,
+          lastErrorMsg || "Không nhận được khung hình từ Mac. Kiểm tra quyền Screen Recording.",
+          true
+        );
+      }
+    }, 6000);
 
     ws.onopen = () => {
       ws.send(
@@ -276,7 +307,9 @@ export class ScreenClient {
           if (msg.t === "error" && msg.code === "protocol_mismatch") {
             this.onProtocolMismatch?.();
           } else if (msg.t === "error") {
-            this._setPlaceholder(true, msg.message || "Lỗi capture màn hình");
+            lastErrorMsg = msg.message || "Lỗi capture màn hình";
+            this._updateBadge("Error");
+            this._setPlaceholder(true, lastErrorMsg, true);
           }
         } catch {
           // ignore
@@ -284,6 +317,7 @@ export class ScreenClient {
         return;
       }
 
+      clearTimeout(noFrameTimer);
       const nextUrl = URL.createObjectURL(event.data);
       const prevUrl = this.jpegObjectUrl;
       this.jpegObjectUrl = nextUrl;
@@ -297,9 +331,14 @@ export class ScreenClient {
     };
 
     ws.onclose = () => {
+      clearTimeout(noFrameTimer);
       if (this.active && this.mode === "jpeg") {
-        this._updateBadge("Stream closed");
-        this._setPlaceholder(true, "Luồng màn hình đã đóng. Nhấn Stream để thử lại.");
+        this._updateBadge(lastErrorMsg ? "Error" : "Stream closed");
+        this._setPlaceholder(
+          true,
+          lastErrorMsg || "Luồng màn hình đã đóng. Nhấn Stream để thử lại.",
+          true
+        );
       }
     };
   }
@@ -334,7 +373,7 @@ export class ScreenClient {
     this.videoEl.srcObject = null;
     this.videoEl.classList.add("hidden");
     this.jpegEl.classList.add("hidden");
-    this._setPlaceholder(true, "Nhấn Stream để xem màn hình Mac trực tiếp");
+    this._setPlaceholder(true, "Nhấn Stream để xem màn hình Mac trực tiếp", true);
     this._updateBadge("Idle");
     this.onStateChange?.(false, "idle");
   }

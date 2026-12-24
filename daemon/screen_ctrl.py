@@ -141,6 +141,37 @@ class ScreenController:
     def last_error(self) -> str | None:
         return self._last_error
 
+    def probe_helper_permissions(self) -> dict[str, bool]:
+        """Run helper --probe-permissions in the daemon's own TCC context."""
+        if self.dry_run:
+            return {"accessibility": True, "screen_recording": True}
+        if not self.helper_path.exists():
+            return {"accessibility": False, "screen_recording": False}
+        try:
+            proc = subprocess.run(
+                [str(self.helper_path), "--probe-permissions"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            if proc.returncode != 0 or not proc.stdout.strip():
+                return {"accessibility": False, "screen_recording": False}
+            data = json.loads(proc.stdout)
+            return {
+                "accessibility": bool(data.get("accessibility", False)),
+                "screen_recording": bool(data.get("screen_recording", False)),
+            }
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+            return {"accessibility": False, "screen_recording": False}
+
+    def add_event_listener(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        self._event_listeners.append(fn)
+
+    def remove_event_listener(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        with contextlib.suppress(ValueError):
+            self._event_listeners.remove(fn)
+
     def list_displays(self) -> list[dict[str, Any]]:
         if self.dry_run:
             return [
@@ -256,8 +287,18 @@ class ScreenController:
         elif pkt_type == PKT_JSON:
             try:
                 ev = json.loads(payload.decode("utf-8"))
-                if ev.get("event") == "error":
+                event_name = str(ev.get("event", ""))
+                if event_name == "error":
                     self._last_error = str(ev.get("message") or ev.get("code") or "capture error")
+                    logger.warning(
+                        "Capture helper error code=%s message=%s",
+                        ev.get("code"),
+                        self._last_error,
+                    )
+                elif event_name == "stream_stopped":
+                    logger.warning("Capture helper stream stopped: %s", ev.get("message"))
+                elif event_name in ("ready", "started", "reconfigured"):
+                    logger.info("Capture helper event=%s", event_name)
                 for listener in list(self._event_listeners):
                     listener(ev)
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -538,15 +579,35 @@ class ScreenController:
                 self._pts += max(1, samples)
                 return frame
 
+        async def _cleanup_pc() -> None:
+            async with self._lock:
+                self._peer_connections.discard(pc)
+                self._h264_queues.discard(h264_q)
+                self._audio_queues.discard(audio_q)
+                if self.streaming_clients == 0:
+                    await self._schedule_idle_stop_if_empty()
+
         @pc.on("connectionstatechange")
         async def _on_state_change() -> None:
             if pc.connectionState in ("failed", "closed", "disconnected"):
-                async with self._lock:
-                    self._peer_connections.discard(pc)
-                    self._h264_queues.discard(h264_q)
-                    self._audio_queues.discard(audio_q)
-                    if self.streaming_clients == 0:
-                        await self._schedule_idle_stop_if_empty()
+                await _cleanup_pc()
+
+        # Reap stale PCs that never finish ICE negotiation (avoid leaking clients).
+        async def _reap_unconnected() -> None:
+            await asyncio.sleep(15.0)
+            if pc.connectionState not in ("connected", "completed"):
+                logger.warning("Closing stale WebRTC peer (state=%s)", pc.connectionState)
+                with contextlib.suppress(Exception):
+                    await pc.close()
+                await _cleanup_pc()
+
+        reaper = asyncio.create_task(_reap_unconnected())
+
+        def _cancel_reaper_on_connect() -> None:
+            if pc.connectionState in ("connected", "completed") and not reaper.done():
+                reaper.cancel()
+
+        pc.on("connectionstatechange")(_cancel_reaper_on_connect)
 
         video_sender = pc.addTrack(H264PassthroughTrack(h264_q))
         # Prefer H.264 codec for hardware passthrough.

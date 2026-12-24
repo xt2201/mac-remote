@@ -125,6 +125,7 @@ with urllib.request.urlopen(req, timeout=3) as r:
 print(
     f"version={d.get('version')} protocol={d.get('protocol')} "
     f"ax={d.get('accessibility_granted')} screen={d.get('screen_recording_granted')} "
+    f"helper_perms={d.get('helper_permissions')} "
     f"screen_locked={d.get('screen_locked')} keep_awake={d.get('keep_awake')} "
     f"unlock_enabled={d.get('features', {}).get('unlock')}"
 )
@@ -132,6 +133,9 @@ PY
 )"
   if [[ -n "$STATUS_OUT" ]]; then
     echo "[OK]   Daemon /api/status (launchd context): ${STATUS_OUT}"
+    if echo "$STATUS_OUT" | grep -qE "ax=False|screen=False"; then
+      echo "[WARN] Missing macOS TCC permissions under launchd! See docs/HUMAN_TODO.md section 3."
+    fi
   else
     echo "[ERR]  Could not query /api/status"
     ERRORS=$((ERRORS + 1))
