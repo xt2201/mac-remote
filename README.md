@@ -36,11 +36,12 @@ tailscale serve --bg 8765
 ```
 Verify with `tailscale serve status`. **Never** use `tailscale funnel`.
 
-### 5. Run at Login via `launchd`
+### 5. Deploy runtime & run at Login via `launchd`
+Keep your dev repo separate from the runtime install (avoids macOS TCC blocking `launchd` from `~/Documents`):
 ```bash
-./scripts/install_launchd.sh
-./scripts/doctor.sh
+./scripts/deploy.sh
 ```
+This copies code, `web/`, an isolated `.venv`, builds & signs `build/macremote-capture` with `"MacRemote Dev"`, preserves `daemon/.env` (`mode 600`) at `~/Library/Application Support/MacRemote`, installs `com.local.macremote` pointing strictly to the runtime directory, verifies `/health`, and runs `doctor.sh`. Logs live in `~/Library/Logs/MacRemote/`.
 
 ### 6. Pair iPhone & Add to Home Screen
 1. Scan the QR code printed by `./scripts/setup.sh` in Safari on your iPhone (with Tailscale connected).

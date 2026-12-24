@@ -16,22 +16,26 @@ CI không có quyền Accessibility/Screen Recording nên không thay được n
 2. Tăng `VERSION`, chuyển mục Unreleased trong CHANGELOG sang phiên bản mới.
 3. Sau khi người dùng đồng ý: tag `vX.Y.Z`, push, tạo GitHub Release.
 
+## Tách nơi phát triển và nơi chạy (macOS TCC)
+- **Repo phát triển:** giữ ở nơi tuỳ ý (ví dụ `~/Documents/spark3_temp/mac-remote`).
+- **Bản chạy (runtime):** `~/Library/Application Support/MacRemote` gồm code, `web/`, `.venv` riêng, `build/macremote-capture` ký bằng chứng chỉ `"MacRemote Dev"`, `daemon/.env` (mode `600`, giữ nguyên token & `PORT=8766` khi re-deploy). Tuyệt đối không tạo symlink ngược về `~/Documents`.
+- **Log:** `~/Library/Logs/MacRemote/`.
+- **Deploy:** `./scripts/deploy.sh` chép bản chạy, build & ký helper, kiểm tra không có symlink về `~/Documents`, nạp LaunchAgent chỉ trỏ vào bản chạy, kiểm `/health` và chạy `doctor.sh`.
+
 ## Deploy lần đầu
 1. Cài Command Line Tools, Python 3.11+, Tailscale (bật MagicDNS + HTTPS certificates).
-2. `./scripts/setup.sh`
-3. Cấp quyền Accessibility và Screen Recording.
-4. `tailscale serve --bg 8765`
-5. `./scripts/install_launchd.sh`
+2. Có chứng chỉ Code Signing `"MacRemote Dev"` trong login keychain.
+3. `./scripts/setup.sh` (tạo môi trường dev) và `./scripts/deploy.sh` (cài bản chạy + LaunchAgent).
+4. Cấp quyền Accessibility và Screen Recording cho tiến trình chạy qua `launchd`.
+5. `tailscale serve --bg 8766` (cùng `PORT` trong `daemon/.env`).
 6. `./scripts/doctor.sh`, rồi ghép nối iPhone và Add to Home Screen.
 
 ## `scripts/update.sh [tag]`
 1. Từ chối nếu working tree có thay đổi.
 2. Ghi lại commit hiện tại; `git fetch --tags`; checkout tag đích (mặc định: tag ổn định mới nhất).
-3. Cài vào venv MỚI từ `requirements.lock`; build và ký helper vào thư mục tạm.
-4. Chạy test dry-run. Đến đây bản cũ vẫn đang chạy.
-5. Đổi sang bản mới, restart LaunchAgent (`launchctl kickstart -k`).
-6. Gọi `/health` và `/api/status`, kiểm đúng version và quyền macOS.
-7. Lỗi ở bất kỳ bước nào: quay về commit, venv, helper cũ và restart. In rõ lý do.
+3. Chạy test dry-run trong repo dev.
+4. Gọi `./scripts/deploy.sh` để cập nhật bản chạy ở `~/Library/Application Support/MacRemote`, build & ký helper mới, restart LaunchAgent, kiểm `/health` và `doctor.sh`.
+5. Lỗi ở bất kỳ bước nào: checkout về commit cũ và deploy lại bản cũ.
 
 Không tự động update ngầm: daemon này điều khiển được cả máy.
 

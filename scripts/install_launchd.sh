@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
 PLIST_LABEL="com.local.macremote"
 PLIST_PATH="$HOME/Library/LaunchAgents/${PLIST_LABEL}.plist"
 LOG_DIR="$HOME/Library/Logs/MacRemote"
 mkdir -p "$HOME/Library/LaunchAgents" "$LOG_DIR"
 
-if [[ ! -x "$REPO_ROOT/.venv/bin/uvicorn" ]]; then
-  echo "ERROR: .venv missing. Run ./scripts/setup.sh first." >&2
+if [[ "${ALLOW_DEV_LAUNCHD:-0}" != "1" && "$RUNTIME_DIR" == *"/Documents/"* ]]; then
+  echo "ERROR: Refusing to point LaunchAgent into ~/Documents ($RUNTIME_DIR)." >&2
+  echo "       Run ./scripts/deploy.sh to install runtime into ~/Library/Application Support/MacRemote." >&2
+  exit 1
+fi
+
+if [[ ! -x "$RUNTIME_DIR/.venv/bin/python" || ! -x "$RUNTIME_DIR/scripts/run.sh" ]]; then
+  echo "ERROR: Runtime install missing at $RUNTIME_DIR. Run ./scripts/deploy.sh first." >&2
   exit 1
 fi
 
@@ -20,11 +26,11 @@ cat > "$PLIST_PATH" <<EOF
   <key>Label</key>
   <string>${PLIST_LABEL}</string>
   <key>WorkingDirectory</key>
-  <string>${REPO_ROOT}</string>
+  <string>${RUNTIME_DIR}</string>
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>${REPO_ROOT}/scripts/run.sh</string>
+    <string>${RUNTIME_DIR}/scripts/run.sh</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -48,10 +54,28 @@ cat > "$PLIST_PATH" <<EOF
 EOF
 
 UID_NUM="$(id -u)"
-launchctl bootout "gui/${UID_NUM}/${PLIST_LABEL}" >/dev/null 2>&1 || true
-launchctl bootstrap "gui/${UID_NUM}" "$PLIST_PATH"
-launchctl kickstart -k "gui/${UID_NUM}/${PLIST_LABEL}"
+SERVICE_TARGET="gui/${UID_NUM}/${PLIST_LABEL}"
+if launchctl print "$SERVICE_TARGET" >/dev/null 2>&1; then
+  launchctl bootout "$SERVICE_TARGET" >/dev/null 2>&1 || true
+  for _ in $(seq 1 20); do
+    if ! launchctl print "$SERVICE_TARGET" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.25
+  done
+fi
+if ! launchctl bootstrap "gui/${UID_NUM}" "$PLIST_PATH"; then
+  # Fallback if launchd still had the label registered during fast re-deploy
+  if launchctl print "$SERVICE_TARGET" >/dev/null 2>&1; then
+    launchctl kickstart -k "$SERVICE_TARGET"
+  else
+    exit 1
+  fi
+else
+  launchctl kickstart -k "$SERVICE_TARGET"
+fi
 
 echo "==> Installed and started ${PLIST_LABEL}"
-echo "    Plist: ${PLIST_PATH}"
-echo "    Logs:  ${LOG_DIR}"
+echo "    Runtime: ${RUNTIME_DIR}"
+echo "    Plist:   ${PLIST_PATH}"
+echo "    Logs:    ${LOG_DIR}"

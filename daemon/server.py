@@ -36,6 +36,7 @@ from daemon.power_ctrl import (
     PowerController,
     check_accessibility_permission,
     check_screen_recording_permission,
+    is_screen_locked,
     read_battery_info,
     read_primary_mac_address,
 )
@@ -165,6 +166,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "keep_awake": state.power_ctrl.keep_awake,
             "accessibility_granted": check_accessibility_permission(dry_run=cfg.dry_run),
             "screen_recording_granted": check_screen_recording_permission(dry_run=cfg.dry_run),
+            "screen_locked": is_screen_locked(dry_run=cfg.dry_run),
             "battery": read_battery_info(dry_run=cfg.dry_run),
             "mac_address": read_primary_mac_address(dry_run=cfg.dry_run),
             "streaming_clients": state.screen_ctrl.streaming_clients,
@@ -248,6 +250,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ip = _client_ip(request)
         if not state.unlock_limiter.record(ip):
             raise HTTPException(status_code=429, detail="Too many unlock attempts")
+        if not is_screen_locked(dry_run=cfg.dry_run):
+            logger.warning("Refused unlock from %s: screen is not verified locked", ip)
+            raise HTTPException(
+                status_code=409,
+                detail="Screen is not verified locked; refusing to type password",
+            )
         pw = body.password
         try:
             state.input_ctrl.type_unlock_secret(pw)

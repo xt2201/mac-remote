@@ -12,19 +12,23 @@ Các mục dưới đây bị chặn vì cần quyền hệ thống, xác nhận
   `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net (tailnet only) -> http://127.0.0.1:8766`
 - **Cần kiểm tra:** Mở URL trên từ Safari iPhone (khi bật Tailscale) để xác nhận chứng chỉ HTTPS hoạt động bình thường. Nếu có cảnh báo chứng chỉ, bật **HTTPS Certificates** tại https://login.tailscale.com/admin/dns.
 
-## 3. LaunchAgent bị macOS chặn truy cập thư mục `~/Documents` (TCC) + Kiểm tra quyền Accessibility/Screen Recording (Spike S1)
-- **Bằng chứng lỗi thật trong `~/Library/Logs/MacRemote/stderr.log`:**
-  ```text
-  shell-init: error retrieving current directory: getcwd: cannot access parent directories: Operation not permitted
-  /bin/bash: /Users/xuanthanhnguyen/Documents/spark3_temp/mac-remote/scripts/run.sh: Operation not permitted
-  ```
-- **Nguyên nhân:** Repo đang nằm trong `~/Documents/spark3_temp/mac-remote`, và macOS chặn tiến trình `launchd` (`/bin/bash`) truy cập `~/Documents` khi chưa được cấp quyền Files & Folders / Full Disk Access. (Chạy trực tiếp `./scripts/run.sh` trong Terminal thì `/health` và `/api/status` đều trả `200` bình thường với `accessibility_granted=true`, `screen_recording_granted=true`.)
-- **Cách khắc phục (chọn 1 trong 2):**
-  1. **(Khuyến nghị)** Di chuyển repo ra ngoài `~/Documents` (ví dụ `~/Projects/mac-remote` hoặc `~/mac-remote`), sau đó chạy `./scripts/install_launchd.sh` và `./scripts/doctor.sh`.
-  2. Hoặc mở **System Settings → Privacy & Security → Full Disk Access** (hoặc **Files & Folders → Documents**) và thêm `/bin/bash`, rồi chạy:
-     `launchctl kickstart -k gui/$(id -u)/com.local.macremote && ./scripts/doctor.sh`
-- **Kiểm tra Accessibility & Screen Recording dưới `launchd`:** Sau khi daemon chạy được qua `launchd`, xem dòng `Daemon /api/status: ... ax=... screen=...` trong `./scripts/doctor.sh`. Nếu thiếu quyền nào, bật trong **System Settings → Privacy & Security**.
-- **Tạo chứng chỉ ký cố định (tùy chọn nhưng khuyến nghị):** Mở **Keychain Access → Certificate Assistant → Create a Certificate**, đặt tên `MacRemote Local`, loại **Code Signing**, rồi chạy lại `./scripts/setup.sh` để giữ quyền TCC sau mỗi lần rebuild.
+## 3. Cấp quyền Accessibility & Screen Recording cho tiến trình chạy qua `launchd` (Spike S1)
+- **Đã xử lý lỗi `~/Documents`:** Đã tách bản chạy sang `~/Library/Application Support/MacRemote` (không symlink về `~/Documents`). LaunchAgent chạy ổn định, `GET /health` trả `200 {"ok":true}`.
+- **Hiện trạng quyền trong ngữ cảnh `launchd` (từ `./scripts/doctor.sh`):**
+  - `CLI context`: `accessibility=true`, `screen_recording=true` (kế thừa từ Terminal/IDE).
+  - **`launchd context`**: **`ax=False`, `screen=False`** (cần cấp riêng cho tiến trình chạy nền).
+- **Cách cấp quyền:**
+  1. Mở **System Settings → Privacy & Security → Accessibility**:
+     - Thêm `/opt/homebrew/Cellar/python@3.13/3.13.12_1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app`
+     - Thêm `/Users/xuanthanhnguyen/Library/Application Support/MacRemote/build/macremote-capture`
+  2. Mở **System Settings → Privacy & Security → Screen & System Audio Recording**:
+     - Thêm `/Users/xuanthanhnguyen/Library/Application Support/MacRemote/build/macremote-capture`
+  3. Khởi động lại daemon và kiểm tra:
+     ```bash
+     launchctl kickstart -k gui/$(id -u)/com.local.macremote && ./scripts/doctor.sh
+     ```
+  4. **Kết quả mong đợi:** Dòng `Daemon /api/status (launchd context)` hiển thị `ax=True screen=True`. Sau khi re-deploy bằng `./scripts/deploy.sh`, quyền phải **còn nguyên** vì helper được ký cố định bằng hash `83E0C4E638E6AE9175ECF9E42C2C7EB7D23AAE7C` (`"MacRemote Dev"`).
+- **Ghi chú chứng chỉ Keychain:** Trong `login.keychain-db` đang có 2 identity trùng tên `"MacRemote Dev"` (`83E0C4E6...` đang được `deploy.sh` ghim tự động, và `CF5DF2F1...`) cùng 1 identity `"MacRemote Local"`. `deploy.sh` tự đọc `certificate root` của binary hiện tại để không bị lỗi `ambiguous` và giữ nguyên designated requirement khi re-deploy. (Cả 2 đều có `CSSMERR_TP_NOT_TRUSTED` nên bạn có thể chọn **Always Trust** cho `MacRemote Dev` `83E0C4E6...` trong Keychain Access nếu muốn.)
 
 ## 4. Nghiệm thu trên iPhone thật (S2, S3, S4, S6, ACCEPTANCE.md)
 > Hiện tại `iphone16prm` đang offline trên Tailscale (`last seen 2d ago`).
@@ -40,9 +44,11 @@ Các mục dưới đây bị chặn vì cần quyền hệ thống, xác nhận
   - [ ] Privacy Dim (S8): bật/tắt `Privacy Dim`, kiểm tra màn hình Mac tối về 0 rồi sáng lại đúng mức cũ khi tắt hoặc ngắt kết nối.
 
 ## 5. Kiểm tra màn hình khóa / Unlock (Spike S5)
-- **Không** chạy tự động vì agent không được khóa máy thật.
-- **Cách thử:** Khóa Mac bằng nút **Lock Screen** trong PWA, sau đó mở **Unlock Mac (Face ID Keychain)** và thử gửi mật khẩu.
-- **Kết quả mong đợi:** Màn hình mở khóa được. Nếu macOS chặn gõ phím trên màn hình khóa, đặt `ENABLE_UNLOCK=0` trong `daemon/.env` để ẩn tính năng.
+- **Hiện trạng:** Đã đặt `ENABLE_UNLOCK=0` (mặc định tắt & ẩn trên UI). Endpoint `/api/action/unlock` đã có chốt an toàn fail-closed: **chỉ gõ mật khẩu khi `CGSessionCopyCurrentDictionary()["CGSSessionScreenIsLocked"]` xác nhận màn hình đang khóa**, nếu không trả `409`.
+- **Cách thử khi bạn sẵn sàng:**
+  1. Đổi `ENABLE_UNLOCK=1` trong `~/Library/Application Support/MacRemote/daemon/.env` rồi `launchctl kickstart -k gui/$(id -u)/com.local.macremote`.
+  2. Khóa Mac bằng nút **Lock Screen** trong PWA, sau đó mở **Unlock Mac (Face ID Keychain)** và gửi mật khẩu.
+  3. Nếu macOS chặn gõ phím trên màn hình khóa, đặt lại `ENABLE_UNLOCK=0` để ẩn tính năng.
 
 ## 6. Apple Shortcuts & Apple Watch (Spike S7)
 - Tạo 3 shortcut mẫu (Lock Mac, Keep Awake, Status) theo mục **Power & Cài đặt** trong PWA hoặc `README.md`.

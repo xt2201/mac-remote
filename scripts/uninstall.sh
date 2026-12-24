@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
 PLIST_LABEL="com.local.macremote"
 PLIST_PATH="$HOME/Library/LaunchAgents/${PLIST_LABEL}.plist"
 UID_NUM="$(id -u)"
@@ -15,21 +15,26 @@ if command -v tailscale >/dev/null 2>&1; then
   tailscale serve reset >/dev/null 2>&1 || true
 fi
 
-if [[ -f "$REPO_ROOT/daemon/.env" ]]; then
+if [[ -f "$RUNTIME_DIR/daemon/.env" ]]; then
   if [[ "${1:-}" == "--yes" ]]; then
-    echo "Keeping daemon/.env (pass --remove-env to delete it)."
+    echo "Keeping $RUNTIME_DIR/daemon/.env (pass --remove-env to delete it)."
   elif [[ "${1:-}" == "--remove-env" ]]; then
-    rm -f "$REPO_ROOT/daemon/.env"
-    echo "==> Removed daemon/.env"
+    rm -f "$RUNTIME_DIR/daemon/.env"
+    echo "==> Removed $RUNTIME_DIR/daemon/.env"
   else
-    read -r -p "Remove daemon/.env (contains token)? [y/N] " ans || ans="n"
+    read -r -p "Remove $RUNTIME_DIR/daemon/.env (contains token)? [y/N] " ans || ans="n"
     if [[ "$ans" =~ ^[Yy]$ ]]; then
-      rm -f "$REPO_ROOT/daemon/.env"
-      echo "==> Removed daemon/.env"
+      rm -f "$RUNTIME_DIR/daemon/.env"
+      echo "==> Removed $RUNTIME_DIR/daemon/.env"
     else
-      echo "==> Kept daemon/.env"
+      echo "==> Kept $RUNTIME_DIR/daemon/.env"
     fi
   fi
 fi
 
-echo "==> MacRemote uninstalled (pmset was not modified by automated setup)."
+if [[ "${1:-}" == "--purge-runtime" ]]; then
+  rm -rf "$RUNTIME_DIR"
+  echo "==> Removed $RUNTIME_DIR"
+fi
+
+echo "==> MacRemote uninstalled (dev repo and pmset were not modified)."

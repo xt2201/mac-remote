@@ -4,6 +4,12 @@ All notable changes to MacRemote will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and SemVer.
 
 ## [Unreleased]
+### Added
+- Separated dev repo from runtime install (`~/Library/Application Support/MacRemote`) via `scripts/deploy.sh` with zero symlinks into `~/Documents`, isolated `.venv`, deterministic `"MacRemote Dev"` SHA-1 code signing, and LaunchAgent targeting runtime only.
+- Fail-closed lock-screen guard (`parse_screen_locked` / `is_screen_locked` via `CGSessionCopyCurrentDictionary()["CGSSessionScreenIsLocked"]`) refusing `POST /api/action/unlock` with `409` when screen is not verified locked; added unit/integration tests and set default `ENABLE_UNLOCK=0`.
+
+### Changed
+- Updated `scripts/run.sh`, `scripts/install_launchd.sh` (waits for async `launchctl bootout` to finish before `bootstrap`), `scripts/doctor.sh`, `scripts/rotate_token.sh`, `scripts/uninstall.sh`, `scripts/update.sh`, `docs/RELEASE.md`, and `README.md` for the split dev/runtime layout.
 
 ## [0.9.0] - 2026-12-24
 ### Added

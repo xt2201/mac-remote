@@ -24,6 +24,36 @@ _BATTERY_PCT_RE = re.compile(r"(\d{1,3})%")
 _MAC_ADDR_RE = re.compile(r"Ethernet Address:\s*([0-9a-fA-F:]{17})")
 
 
+def parse_screen_locked(session_dict: Any) -> bool:
+    """Return True ONLY when macOS session dict explicitly confirms screen is locked.
+
+    Fail closed on None, missing keys, non-bool/int values, or errors so Unlock
+    never types a password into an unlocked foreground app.
+    """
+    if not isinstance(session_dict, dict):
+        # PyObjC NSDictionary proxies implement Mapping/get but may not subclass dict.
+        getter = getattr(session_dict, "get", None)
+        if not callable(getter):
+            return False
+        raw = getter("CGSSessionScreenIsLocked")
+    else:
+        raw = session_dict.get("CGSSessionScreenIsLocked")
+    return isinstance(raw, (bool, int)) and int(raw) == 1
+
+
+def is_screen_locked(*, dry_run: bool = False) -> bool:
+    """Query macOS Quartz session state; fail closed (False) on any uncertainty."""
+    if dry_run:
+        return False
+    try:
+        import Quartz
+
+        session = Quartz.CGSessionCopyCurrentDictionary()
+        return parse_screen_locked(session)
+    except Exception:
+        return False
+
+
 def check_accessibility_permission(*, dry_run: bool = False) -> bool:
     if dry_run:
         return True

@@ -55,13 +55,13 @@ Mỗi spike là code nháp nhỏ trong `spikes/`, kết luận ghi vào bảng Q
 ## Lát cắt
 | # | Lát cắt | Trạng thái | Ghi chú |
 | --- | --- | --- | --- |
-| 1 | Khung dự án, lệnh chuẩn, auth, `/health`, `/api/status`, CI, ghép nối QR | `[x]` | Pass `pytest` (13/13), `ruff`, `run.sh` `/health` + `/api/status` 200. Chưa thử iPhone thật. |
-| 2 | Trackpad 1–2 ngón + bàn phím + tiếng Việt | `[x]` | Code thật + test dry-run pass (bao gồm `release_all` khi ngắt WS). Chưa thử TextEdit/iPhone thật. |
+| 1 | Khung dự án, lệnh chuẩn, auth, `/health`, `/api/status`, CI, ghép nối QR | `[x]` | Pass `pytest` (15/15), `ruff`, `/health` & `/api/status` 200 qua `launchd`. Chưa thử iPhone thật. |
+| 2 | Trackpad 1–2 ngón + bàn phím + tiếng Việt | `[x]` | Code thật + test dry-run pass (`release_all` khi ngắt WS). Chưa thử TextEdit/iPhone thật. |
 | 3 | Đồng bộ trackpad profile + cử chỉ 3–4 ngón | `[x]` | Đã đọc profile thật của MacBook (`TrackpadThreeFingerDrag=1`, macOS 27 `Apps`, hotkeys 79/81). Chưa thử iPhone thật. |
-| 4 | Live screen WebRTC + fallback JPEG + đa màn hình | `[x]` | `capture_helper` build 0 warning, đã xác nhận phát H.264/JPEG/audio live; WebRTC dùng `av.Packet` passthrough (`aiortc 1.18.0` `H264Encoder.pack`). Chưa thử iPhone thật. |
+| 4 | Live screen WebRTC + fallback JPEG + đa màn hình | `[x]` | `capture_helper` build 0 warning, ký `"MacRemote Dev"`, đã xác nhận phát H.264/JPEG/audio live; WebRTC dùng `av.Packet` passthrough (`aiortc 1.18.0` `H264Encoder.pack`). Chưa thử iPhone thật. |
 | 5 | Audio, Privacy Dim, Keep Quiet | `[x]` | `DisplayServices` xác nhận `can_dim=true` trên display 1; tự khôi phục khi disconnect/shutdown. Chưa thử audio khi Mac mute trên máy thật. |
-| 6 | Shortcuts, Power, Unlock, Apple Shortcuts | `[x]` | Whitelist `shell=False`, rate-limit unlock, test lọc log không lộ token/password/text/SDP pass. Chưa thử S5 lock screen trên máy thật. |
-| 7 | launchd, update/rollback/uninstall, README, v0.9.0 | `[~]` | `VERSION=0.9.0`, `doctor.sh`, `tailscale serve --bg 8766` live. LaunchAgent đã nạp nhưng bị macOS TCC chặn truy cập `~/Documents` → `docs/HUMAN_TODO.md`. |
+| 6 | Shortcuts, Power, Unlock, Apple Shortcuts | `[x]` | Whitelist `shell=False`, rate-limit unlock, chốt fail-closed `CGSSessionScreenIsLocked` cho Unlock, `ENABLE_UNLOCK=0`. Chưa thử S5 trên máy thật. |
+| 7 | launchd, deploy/update/rollback/uninstall, README, v0.9.0 | `[x]` | Đã tách repo dev (`~/Documents/...`) và bản chạy (`~/Library/Application Support/MacRemote`). LaunchAgent chạy ổn định, `/health` 200, `doctor.sh` OK. Chờ bạn cấp quyền `ax`/`screen` cho `launchd` → `docs/HUMAN_TODO.md`. |
 
 Một lát chỉ xong khi đạt Definition of Done trong AGENTS.md.
 
@@ -69,15 +69,27 @@ Một lát chỉ xong khi đạt Definition of Done trong AGENTS.md.
 | Ngày | Vấn đề | Kết quả đo/kiểm | Quyết định |
 | --- | --- | --- | --- |
 | 2026-12-24 | Phiên bản Python | `python3` mặc định là 3.15.2; `/opt/homebrew/bin/python3.13` (3.13.12) có sẵn | Dùng Python 3.13 cho `.venv` để tương thích wheels `aiortc`, `av`, `pyobjc` |
-| 2026-12-24 | Port `8765` đang bận | PID `53271` (`browsentic/cli/dist/daemon-main.js`) đang lắng nghe `127.0.0.1:8765` | Không tắt `browsentic`; mặc định repo vẫn là `8765`, cấu hình `PORT=8766` trong `daemon/.env` cục bộ và ghi vào `docs/HUMAN_TODO.md` |
-| 2026-12-24 | `tailscale serve` | Lần đầu báo chưa bật; lần sau đã live `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net -> http://127.0.0.1:8766` | Dùng `tailscale serve --bg 8766` (tailnet only, cấm `funnel`); kiểm tra MagicDNS trên iPhone trong `docs/HUMAN_TODO.md` |
-| 2026-12-24 | LaunchAgent TCC | `stderr.log`: `/bin/bash: .../scripts/run.sh: Operation not permitted` do repo nằm trong `~/Documents` | Ghi 2 phương án (chuyển repo ra khỏi `~/Documents` hoặc cấp quyền cho `/bin/bash`) vào `docs/HUMAN_TODO.md`; thêm `ThrottleInterval=30` |
+| 2026-12-24 | Port `8765` đang bận | PID `53271` (`browsentic/cli/dist/daemon-main.js`) đang lắng nghe `127.0.0.1:8765` | Không tắt `browsentic`; mặc định repo vẫn là `8765`, cấu hình `PORT=8766` trong `daemon/.env` cục bộ và runtime |
+| 2026-12-24 | `tailscale serve` | Đã live `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net -> http://127.0.0.1:8766` | Dùng `tailscale serve --bg 8766` (tailnet only, cấm `funnel`); kiểm tra MagicDNS trên iPhone trong `docs/HUMAN_TODO.md` |
+| 2026-12-24 | LaunchAgent TCC `~/Documents` | Chạy trực tiếp trong `~/Documents` bị `Operation not permitted` | Giữ nguyên repo dev, tách bản chạy sang `~/Library/Application Support/MacRemote` qua `scripts/deploy.sh` (không symlink về `~/Documents`), log ở `~/Library/Logs/MacRemote` |
+| 2026-12-24 | Ký `"MacRemote Dev"` trùng tên | Keychain có 2 cert trùng CN `"MacRemote Dev"` (`83E0C4E6...` và `CF5DF2F1...`) gây `codesign: ambiguous` khi re-deploy | `scripts/deploy.sh` đọc `certificate root` của binary đang chạy để ghim đúng SHA-1 hash `83E0C4E638E6AE9175ECF9E42C2C7EB7D23AAE7C`, giữ nguyên `designated requirement` qua các lần re-deploy |
+| 2026-12-24 | `launchctl bootout/bootstrap` race | Re-deploy nhanh bị `Bootstrap failed: 5` vì `bootout` bất đồng bộ | `scripts/install_launchd.sh` chờ `launchctl print` tắt hẳn trước khi `bootstrap` (kèm fallback `kickstart -k`) |
+| 2026-12-24 | S1 quyền dưới `launchd` | CLI báo `accessibility=true, screen_recording=true`; **`launchd` báo `ax=False, screen=False`** | Ghi đường dẫn Python.app & `macremote-capture` chính xác vào `docs/HUMAN_TODO.md` để người dùng cấp quyền |
+| 2026-12-24 | S5 Unlock an toàn | Nguy cơ gõ mật khẩu vào app đang mở nếu màn hình chưa khóa | Thêm `parse_screen_locked()`/`is_screen_locked()` dựa trên `CGSessionCopyCurrentDictionary()["CGSSessionScreenIsLocked"]` (fail-closed, trả `409` nếu chưa chắc chắn khóa); đặt mặc định `ENABLE_UNLOCK=0` |
 | 2026-12-24 | `aiortc 1.18.0` H.264 passthrough | Đọc source `rtcrtpsender.py` và `codecs/h264.py`: `RTCRtpSender._next_encoded_frame` gọi `H264Encoder.pack(packet, config)` khi `track.recv()` trả `av.Packet` | Dùng `H264PassthroughTrack` trả `av.Packet` (Annex-B từ VideoToolbox) + prefer `video/H264` + forward PLI/FIR |
 | 2026-12-24 | S8 Privacy Dim | `DisplayServicesCanChangeBrightness(1)=true`, `GetBrightness(1)=1.0` | Giữ tính năng Privacy Dim cho màn hình hỗ trợ `can_dim=true`, ẩn trên màn không hỗ trợ |
 | 2026-12-24 | Cử chỉ 3/4 ngón (S4) | macOS bật `TrackpadThreeFingerDrag=1` nên map Spaces/MC/Exposé sang 4 ngón; iOS có thể nuốt đa chạm; macOS 27 dùng `Apps.app` thay `Launchpad.app` | Luôn hiển thị thanh nút gesture nhanh dự phòng trên màn hình; mở `Apps` khi `macos_major_version >= 26` |
 | 2026-12-24 | S7 Apple Watch | Không có thiết bị đối chứng & Tailscale không có app watchOS | Đặt `ENABLE_WATCH=0`, ghi `docs/HUMAN_TODO.md` |
 
 ## Ghi chú bàn giao giữa các phiên
-- Toàn bộ mã nguồn lát 1–7 đã hoàn chỉnh, `VERSION=0.9.0`, pass `pytest` (13/13), `ruff`, `node --check`, `swiftc` (0 warning), `bash -n`.
-- `./scripts/run.sh` chạy trực tiếp phục vụ `GET /health` → `200 {"ok":true}` và `GET /api/status` → `200` (pin 80%, MAC `fc:b2:14:c4:31:2d`, `accessibility_granted=true`, `screen_recording_granted=true`).
-- Việc còn chờ người dùng: xem `docs/HUMAN_TODO.md` (đặc biệt mục LaunchAgent TCC `~/Documents`, xác nhận HTTPS trên iPhone, và nghiệm thu S1–S7 trên thiết bị thật).
+- **Trạng thái:**
+  - Repo dev: `/Users/xuanthanhnguyen/Documents/spark3_temp/mac-remote` (không di chuyển, `VERSION=0.9.0`, pass `pytest` 15/15, `ruff`, `node --check`, `bash -n`).
+  - Bản chạy (runtime): `/Users/xuanthanhnguyen/Library/Application Support/MacRemote` (code, `web/`, `.venv` riêng, helper ký `"MacRemote Dev"` hash `83E0C4E638E6AE9175ECF9E42C2C7EB7D23AAE7C`, `daemon/.env` mode `600`, `PORT=8766`, `ENABLE_UNLOCK=0`, giữ nguyên byte-for-byte qua re-deploy). Không có symlink về `~/Documents`.
+  - Log: `~/Library/Logs/MacRemote`.
+  - LaunchAgent `com.local.macremote` chỉ trỏ vào bản chạy; `GET http://127.0.0.1:8766/health` trả `200 {"ok":true}`; `doctor.sh` pass (`Doctor OK`).
+  - `tailscale serve --bg 8766` đang proxy `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net -> http://127.0.0.1:8766`.
+- **Việc còn lại (đã ghi chi tiết trong `docs/HUMAN_TODO.md`):**
+  1. Cấp quyền Accessibility và Screen Recording cho tiến trình chạy dưới `launchd` (hiện `ax=False`, `screen=False`), sau đó restart + `./scripts/deploy.sh` một lần nữa để xác nhận `ax=True screen=True` còn nguyên.
+  2. Nghiệm thu trên iPhone thật (`iphone16prm` đang offline): S2 (WebRTC/JPEG), S3 (audio khi mute), S4 (gesture 3–4 ngón), S6 (PWA Home Screen + tiếng Việt + dictation), xác nhận HTTPS MagicDNS.
+  3. Tự thử Unlock (S5) khi bật `ENABLE_UNLOCK=1` trong `~/Library/Application Support/MacRemote/daemon/.env`.
+  4. (Tùy chọn) Dọn cert `"MacRemote Dev"` trùng lặp / trust cert `83E0C4E6...` trong Keychain Access.

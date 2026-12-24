@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$REPO_ROOT"
-
-ENV_FILE="daemon/.env"
+RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
+ENV_FILE="$RUNTIME_DIR/daemon/.env"
 if [[ ! -f "$ENV_FILE" ]]; then
-  echo "ERROR: $ENV_FILE not found. Run ./scripts/setup.sh first." >&2
+  echo "ERROR: $ENV_FILE not found. Run ./scripts/deploy.sh first." >&2
   exit 1
 fi
 
@@ -23,5 +21,5 @@ if launchctl print "gui/${UID_NUM}/${PLIST_LABEL}" >/dev/null 2>&1; then
   launchctl kickstart -k "gui/${UID_NUM}/${PLIST_LABEL}"
 fi
 
-echo "==> Token rotated and daemon restarted."
+echo "==> Runtime token rotated and daemon restarted."
 echo "    Remember to re-pair your iPhone and revoke lost devices in Tailscale admin."

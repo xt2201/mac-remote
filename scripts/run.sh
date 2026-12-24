@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$REPO_ROOT"
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$APP_DIR"
 
 if [[ -f "daemon/.env" ]]; then
   set -a
@@ -19,7 +19,7 @@ if [[ "$HOST" != "127.0.0.1" && "$HOST" != "localhost" && "$HOST" != "::1" ]]; t
   exit 1
 fi
 
-exec "$REPO_ROOT/.venv/bin/uvicorn" daemon.server:app \
+exec "$APP_DIR/.venv/bin/python" -m uvicorn daemon.server:app \
   --host "$HOST" \
   --port "$PORT" \
   --no-server-header \

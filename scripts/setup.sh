@@ -44,15 +44,13 @@ echo "==> Building Swift capture helper"
 mkdir -p build
 swiftc -O daemon/capture_helper.swift -o build/macremote-capture
 
-SIGN_ID="${CODESIGN_IDENTITY:-}"
-if [[ -z "$SIGN_ID" ]]; then
-  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/MacRemote/{print $2; exit}' || true)"
-fi
-if [[ -n "$SIGN_ID" ]]; then
-  echo "==> Signing helper with identity: $SIGN_ID"
-  codesign --force --sign "$SIGN_ID" build/macremote-capture
+SIGN_ID="${CODESIGN_IDENTITY:-MacRemote Dev}"
+SIGN_REF="$(security find-identity -p codesigning 2>/dev/null | awk -v name="\"${SIGN_ID}\"" 'index($0, name) {print $2; exit}' || true)"
+if [[ -n "$SIGN_REF" ]]; then
+  echo "==> Signing helper with identity: $SIGN_ID ($SIGN_REF)"
+  codesign --force --sign "$SIGN_REF" build/macremote-capture
 else
-  echo "==> Signing helper ad-hoc (-); note: TCC may re-prompt after rebuilds."
+  echo "==> Signing helper ad-hoc (-); create 'MacRemote Dev' in Keychain for stable TCC."
   codesign --force --sign - build/macremote-capture
 fi
 

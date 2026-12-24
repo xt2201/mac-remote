@@ -76,7 +76,7 @@ class Settings:
     token: str = ""
     dry_run: bool = False
     allowed_origins: tuple[str, ...] = ()
-    enable_unlock: bool = True
+    enable_unlock: bool = False
     enable_privacy_dim: bool = True
     enable_keep_quiet: bool = True
     enable_audio: bool = True
@@ -113,7 +113,7 @@ def load_settings(*, load_env_file: bool = True) -> Settings:
         token=os.getenv("MAC_REMOTE_TOKEN", "").strip(),
         dry_run=_parse_bool(os.getenv("MACREMOTE_DRY_RUN"), default=False),
         allowed_origins=origins,
-        enable_unlock=_parse_bool(os.getenv("ENABLE_UNLOCK"), default=True),
+        enable_unlock=_parse_bool(os.getenv("ENABLE_UNLOCK"), default=False),
         enable_privacy_dim=_parse_bool(os.getenv("ENABLE_PRIVACY_DIM"), default=True),
         enable_keep_quiet=_parse_bool(os.getenv("ENABLE_KEEP_QUIET"), default=True),
         enable_audio=_parse_bool(os.getenv("ENABLE_AUDIO"), default=True),

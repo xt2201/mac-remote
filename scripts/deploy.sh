@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
+LOG_DIR="$HOME/Library/Logs/MacRemote"
+SIGN_ID="${CODESIGN_IDENTITY:-MacRemote Dev}"
+PY_BIN="${PYTHON_BIN:-/opt/homebrew/bin/python3.13}"
+
+if [[ ! -x "$PY_BIN" ]]; then
+  PY_BIN="$(command -v python3)"
+fi
+
+echo "==> Deploying MacRemote"
+echo "    Source:  $REPO_ROOT"
+echo "    Runtime: $RUNTIME_DIR"
+echo "    Logs:    $LOG_DIR"
+echo "    Signer:  $SIGN_ID"
+
+mkdir -p "$RUNTIME_DIR/daemon" "$RUNTIME_DIR/web" "$RUNTIME_DIR/build" "$RUNTIME_DIR/scripts" "$LOG_DIR"
+chmod 700 "$RUNTIME_DIR/daemon"
+
+# 1. Copy runtime files (never symlink into ~/Documents, never overwrite runtime daemon/.env)
+cp -p "$REPO_ROOT/VERSION" "$RUNTIME_DIR/VERSION"
+cp -p "$REPO_ROOT/requirements.txt" "$RUNTIME_DIR/requirements.txt"
+if [[ -f "$REPO_ROOT/requirements.lock" ]]; then
+  cp -p "$REPO_ROOT/requirements.lock" "$RUNTIME_DIR/requirements.lock"
+fi
+
+rsync -a --delete --no-links \
+  --exclude '.env' \
+  --exclude '__pycache__' \
+  --exclude '*.pyc' \
+  "$REPO_ROOT/daemon/" "$RUNTIME_DIR/daemon/"
+
+rsync -a --delete --no-links "$REPO_ROOT/web/" "$RUNTIME_DIR/web/"
+
+for s in run.sh install_launchd.sh doctor.sh rotate_token.sh uninstall.sh; do
+  cp -p "$REPO_ROOT/scripts/$s" "$RUNTIME_DIR/scripts/$s"
+  chmod +x "$RUNTIME_DIR/scripts/$s"
+done
+
+# 2. Ensure runtime daemon/.env exists (preserve existing token & settings on re-deploy)
+if [[ ! -f "$RUNTIME_DIR/daemon/.env" ]]; then
+  if [[ -f "$REPO_ROOT/daemon/.env" ]]; then
+    echo "==> Copying daemon/.env to runtime (preserving token & PORT)"
+    cp "$REPO_ROOT/daemon/.env" "$RUNTIME_DIR/daemon/.env"
+    # Ensure ENABLE_UNLOCK=0 until user verifies S5 on real hardware
+    if grep -q '^ENABLE_UNLOCK=' "$RUNTIME_DIR/daemon/.env"; then
+      sed -i '' 's/^ENABLE_UNLOCK=.*/ENABLE_UNLOCK=0/' "$RUNTIME_DIR/daemon/.env"
+    else
+      echo "ENABLE_UNLOCK=0" >> "$RUNTIME_DIR/daemon/.env"
+    fi
+  else
+    echo "==> Creating fresh runtime daemon/.env"
+    TOKEN="$(openssl rand -hex 24)"
+    cat > "$RUNTIME_DIR/daemon/.env" <<EOF
+HOST=127.0.0.1
+PORT=8766
+MAC_REMOTE_TOKEN=${TOKEN}
+ALLOWED_ORIGINS=
+ENABLE_UNLOCK=0
+ENABLE_PRIVACY_DIM=1
+ENABLE_KEEP_QUIET=1
+ENABLE_AUDIO=1
+ENABLE_WATCH=0
+MACREMOTE_DRY_RUN=0
+EOF
+  fi
+fi
+chmod 600 "$RUNTIME_DIR/daemon/.env"
+
+# 3. Ensure isolated runtime .venv (zero references to ~/Documents)
+LOCK_HASH=""
+if [[ -f "$RUNTIME_DIR/requirements.lock" ]]; then
+  LOCK_HASH="$(shasum -a 256 "$RUNTIME_DIR/requirements.lock" | awk '{print $1}')"
+fi
+PREV_HASH="$(cat "$RUNTIME_DIR/.venv/.lock_sha256" 2>/dev/null || true)"
+
+if [[ ! -x "$RUNTIME_DIR/.venv/bin/python" || "$LOCK_HASH" != "$PREV_HASH" ]]; then
+  echo "==> Preparing isolated runtime .venv ($PY_BIN)"
+  if [[ ! -x "$RUNTIME_DIR/.venv/bin/python" ]]; then
+    "$PY_BIN" -m venv "$RUNTIME_DIR/.venv"
+  fi
+  DEV_SP="$(find "$REPO_ROOT/.venv/lib" -maxdepth 2 -name site-packages -type d 2>/dev/null | head -n 1 || true)"
+  RT_SP="$(find "$RUNTIME_DIR/.venv/lib" -maxdepth 2 -name site-packages -type d | head -n 1)"
+  if [[ -n "$DEV_SP" && -d "$DEV_SP" && "${FORCE_PIP_INSTALL:-0}" != "1" ]]; then
+    echo "==> Copying pre-installed packages from dev .venv into isolated runtime .venv"
+    rsync -a --delete --no-links "$DEV_SP/" "$RT_SP/"
+  else
+    echo "==> Installing dependencies from requirements.lock into runtime .venv"
+    "$RUNTIME_DIR/.venv/bin/pip" install --upgrade pip >/dev/null
+    "$RUNTIME_DIR/.venv/bin/pip" install -r "$RUNTIME_DIR/requirements.lock"
+  fi
+  if [[ -n "$LOCK_HASH" ]]; then
+    echo "$LOCK_HASH" > "$RUNTIME_DIR/.venv/.lock_sha256"
+  fi
+fi
+
+# Verify runtime python can import daemon dependencies cleanly
+"$RUNTIME_DIR/.venv/bin/python" -c "import fastapi, uvicorn, aiortc, av, PIL, Quartz, AppKit, ApplicationServices"
+
+# 4. Build & sign capture helper inside runtime dir
+echo "==> Building and signing capture helper with '$SIGN_ID'"
+HELPER_TMP="$RUNTIME_DIR/build/macremote-capture.new"
+HELPER_DST="$RUNTIME_DIR/build/macremote-capture"
+
+MATCH_HASHES="$(security find-identity -p codesigning 2>/dev/null | awk -v name="\"${SIGN_ID}\"" 'index($0, name) {print $2}' || true)"
+if [[ -z "$MATCH_HASHES" ]]; then
+  echo "ERROR: Code signing identity '${SIGN_ID}' not found in login keychain." >&2
+  exit 1
+fi
+
+# Resolve exact SHA-1 hash to avoid ambiguity when multiple certs share the same CN.
+SIGN_REF=""
+if [[ -x "$HELPER_DST" ]]; then
+  PREV_HASH="$(codesign -d -r - "$HELPER_DST" 2>&1 | sed -n 's/.*certificate root = H"\([0-9a-fA-F]*\)".*/\1/p' | tr '[:lower:]' '[:upper:]' | head -n 1 || true)"
+  if [[ -n "$PREV_HASH" ]] && echo "$MATCH_HASHES" | grep -qx "$PREV_HASH"; then
+    SIGN_REF="$PREV_HASH"
+  fi
+fi
+if [[ -z "$SIGN_REF" ]]; then
+  SIGN_REF="$(echo "$MATCH_HASHES" | head -n 1)"
+fi
+echo "    Using identity hash: $SIGN_REF"
+
+swiftc -O "$RUNTIME_DIR/daemon/capture_helper.swift" -o "$HELPER_TMP"
+trap 'rm -f "$HELPER_TMP"' EXIT
+codesign --force --sign "$SIGN_REF" "$HELPER_TMP"
+codesign -v "$HELPER_TMP"
+mv "$HELPER_TMP" "$HELPER_DST"
+trap - EXIT
+
+# Record deploy metadata (no secrets)
+COMMIT="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+cat > "$RUNTIME_DIR/DEPLOYED_INFO" <<EOF
+version=$(tr -d '[:space:]' < "$RUNTIME_DIR/VERSION")
+commit=${COMMIT}
+deployed_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+EOF
+
+# 5. Assert zero symlinks point into ~/Documents
+DOC_LINKS="$(find "$RUNTIME_DIR" -type l -exec sh -c 'target="$(readlink "$1")"; case "$target" in *"/Documents/"*) echo "$1 -> $target";; esac' _ {} \;)"
+if [[ -n "$DOC_LINKS" ]]; then
+  echo "ERROR: Found symlinks pointing into ~/Documents:" >&2
+  echo "$DOC_LINKS" >&2
+  exit 1
+fi
+echo "[OK]   No symlinks pointing into ~/Documents"
+
+# 6. Install/restart LaunchAgent pointing strictly at runtime dir
+echo "==> Installing/restarting LaunchAgent"
+MACREMOTE_HOME="$RUNTIME_DIR" "$RUNTIME_DIR/scripts/install_launchd.sh"
+
+# 7. Health check
+PORT="$(grep -E '^PORT=' "$RUNTIME_DIR/daemon/.env" | cut -d= -f2 | tr -d '[:space:]' || echo 8766)"
+echo "==> Checking http://127.0.0.1:${PORT}/health"
+HEALTH_OK=0
+for _ in $(seq 1 20); do
+  if curl -fsS "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
+    HEALTH_OK=1
+    break
+  fi
+  sleep 1
+done
+
+if [[ "$HEALTH_OK" != "1" ]]; then
+  echo "ERROR: Health check failed on http://127.0.0.1:${PORT}/health" >&2
+  echo "--- stderr.log ---" >&2
+  tail -n 20 "$LOG_DIR/stderr.log" >&2 || true
+  exit 1
+fi
+echo "[OK]   Health check passed: http://127.0.0.1:${PORT}/health"
+
+# 8. Diagnostics
+MACREMOTE_HOME="$RUNTIME_DIR" "$RUNTIME_DIR/scripts/doctor.sh"

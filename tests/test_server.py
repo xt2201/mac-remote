@@ -276,7 +276,12 @@ def test_ws_screen_fallback_and_auth(client: TestClient):
         assert jpeg[:2] == b"\xff\xd8"
 
 
-def test_sensitive_data_never_logged(client: TestClient, caplog: pytest.LogCaptureFixture):
+def test_sensitive_data_never_logged(
+    client: TestClient, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+):
+    import daemon.server as srv
+
+    monkeypatch.setattr(srv, "is_screen_locked", lambda *, dry_run=False: True)
     caplog.set_level(logging.DEBUG)
 
     # Trigger auth failure, text input, unlock, and WebRTC SDP offer
@@ -311,7 +316,33 @@ def test_sensitive_data_never_logged(client: TestClient, caplog: pytest.LogCaptu
     assert "secret-sdp-marker" not in combined
 
 
-def test_unlock_rate_limit(client: TestClient):
+def test_unlock_refused_when_screen_not_locked(client: TestClient):
+    r = client.post(
+        "/api/action/unlock",
+        headers=_auth_header(),
+        json={"password": SECRET_PASSWORD},
+    )
+    assert r.status_code == 409
+    events = client.app.state.macremote.input_ctrl.backend.events
+    assert not any(ev.get("t") == "unlock" for ev in events)
+
+
+def test_parse_screen_locked_fail_closed():
+    from daemon.power_ctrl import parse_screen_locked
+
+    assert parse_screen_locked(None) is False
+    assert parse_screen_locked({}) is False
+    assert parse_screen_locked({"CGSSessionScreenIsLocked": 0}) is False
+    assert parse_screen_locked({"CGSSessionScreenIsLocked": False}) is False
+    assert parse_screen_locked({"CGSSessionScreenIsLocked": "1"}) is False
+    assert parse_screen_locked({"CGSSessionScreenIsLocked": True}) is True
+    assert parse_screen_locked({"CGSSessionScreenIsLocked": 1}) is True
+
+
+def test_unlock_rate_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    import daemon.server as srv
+
+    monkeypatch.setattr(srv, "is_screen_locked", lambda *, dry_run=False: True)
     statuses = [
         client.post(
             "/api/action/unlock",
