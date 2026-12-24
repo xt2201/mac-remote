@@ -1,9 +1,13 @@
 # Human TODO (Chỉ giữ lại việc cần bạn kiểm trên thiết bị thật)
 
 Các mục trước đây đã xong và đã xoá:
-- ~~Cấp quyền Accessibility & Screen Recording cho `MacRemote.app`~~ → Đã xác nhận `ax=True screen=True` dưới `launchd`!
-- ~~Tách repo dev / runtime & ký `"MacRemote Dev"`~~ → Đang chạy ổn định tại `~/Library/Application Support/MacRemote`!
+- ~~Cấp quyền Accessibility & Screen Recording cho `MacRemote.app`~~ → Đã xác nhận `ax=True screen=True` dưới `launchd` (kể cả sau khi đóng gói lại vào `~/Applications/MacRemote.app` với `AppIcon.icns` và icon menu bar, chữ ký `"MacRemote Dev"` `83E0C4E6...` giữ nguyên quyền)!
+- ~~Tách repo dev / runtime & ký `"MacRemote Dev"`~~ → Đang chạy ổn định tại `~/Library/Application Support/MacRemote` + `~/Applications/MacRemote.app`!
 - ~~Bật `tailscale serve`~~ → Đang chạy `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net -> http://127.0.0.1:8766`!
+
+## 0. Kiểm tra nhanh bộ nhận diện mới trên Mac & iPhone
+- **Trên Mac (menu bar):** Bấm vào icon con trỏ có sóng (đơn sắc) trên thanh menu bar để thử menu **Trạng thái**, **Mở trang điều khiển**, và **Khởi động lại daemon**.
+- **Trên iPhone (Add to Home Screen):** Mở `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net` trên Safari → tải lại để nhận `sw.js r5` → **Share → Add to Home Screen** để kiểm tra icon nền đặc 180px và tên `"MacRemote"` trên Home Screen.
 
 ## 1. Quan trọng nhất: Đưa Tailscale về kết nối **Direct** (hiện đang đi `DERP(hkg)`)
 - **Đo thực tế:** `tailscale ping iphone16prm` hiện trả `via DERP(hkg)` **228ms–1,713ms** (`direct connection not established`). Dù tối ưu code thế nào, đi vòng qua Hong Kong vẫn không thể đạt `< 30 ms` chạm → CGEvent hay `< 150 ms` trễ màn hình.

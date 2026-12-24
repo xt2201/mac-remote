@@ -3,6 +3,7 @@ set -euo pipefail
 
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
+APP_BUNDLE="${MACREMOTE_APP_PATH:-$HOME/Applications/MacRemote.app}"
 if [[ -d "$RUNTIME_DIR" ]]; then
   TARGET_DIR="$RUNTIME_DIR"
 else
@@ -21,6 +22,7 @@ fi
 
 echo "=== MacRemote Doctor (v${VERSION}) ==="
 echo "Target:     $TARGET_DIR"
+echo "App:        $APP_BUNDLE"
 echo "Host/Port:  ${HOST}:${PORT}"
 echo "Logs:       $HOME/Library/Logs/MacRemote"
 if [[ -f "$TARGET_DIR/DEPLOYED_INFO" ]]; then
@@ -40,8 +42,7 @@ if [[ "$TARGET_DIR" == "$RUNTIME_DIR" ]]; then
   fi
 fi
 
-# 1. MacRemote.app launcher & helper binary signatures
-APP_BUNDLE="$TARGET_DIR/MacRemote.app"
+# 1. MacRemote.app bundle, icon, bundle ID & signature + helper binary signature
 if [[ -x "$APP_BUNDLE/Contents/MacOS/MacRemote" ]]; then
   if codesign -v "$APP_BUNDLE" >/dev/null 2>&1; then
     APP_SIGN="$(codesign -dv --verbose=2 "$APP_BUNDLE" 2>&1 | grep -E '^(Identifier|Authority)=' | tr '\n' ' ' || true)"
@@ -50,9 +51,26 @@ if [[ -x "$APP_BUNDLE/Contents/MacOS/MacRemote" ]]; then
     echo "[ERR]  MacRemote.app signature invalid"
     ERRORS=$((ERRORS + 1))
   fi
+  if [[ -f "$APP_BUNDLE/Contents/Resources/AppIcon.icns" ]]; then
+    echo "[OK]   MacRemote.app icon exists (AppIcon.icns)"
+  else
+    echo "[ERR]  MacRemote.app icon missing ($APP_BUNDLE/Contents/Resources/AppIcon.icns)"
+    ERRORS=$((ERRORS + 1))
+  fi
+  BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || echo '')"
+  if [[ "$BUNDLE_ID" == "com.local.macremote" ]]; then
+    echo "[OK]   MacRemote.app bundle ID fixed (${BUNDLE_ID})"
+  else
+    echo "[ERR]  MacRemote.app unexpected bundle ID: ${BUNDLE_ID}"
+    ERRORS=$((ERRORS + 1))
+  fi
 else
-  echo "[ERR]  MacRemote.app missing (run ./scripts/deploy.sh)"
+  echo "[ERR]  MacRemote.app missing at $APP_BUNDLE (run ./scripts/deploy.sh)"
   ERRORS=$((ERRORS + 1))
+fi
+
+if [[ "$TARGET_DIR/MacRemote.app" != "$APP_BUNDLE" && -e "$TARGET_DIR/MacRemote.app" ]]; then
+  echo "[WARN] Legacy duplicate bundle exists at $TARGET_DIR/MacRemote.app (remove or re-run deploy.sh)"
 fi
 
 HELPER="$TARGET_DIR/build/macremote-capture"
@@ -95,8 +113,10 @@ if [[ -f "$PLIST_PATH" ]]; then
   if grep -q "/Documents/" "$PLIST_PATH"; then
     echo "[ERR]  LaunchAgent plist points into ~/Documents!"
     ERRORS=$((ERRORS + 1))
+  elif ! grep -q "$APP_BUNDLE/Contents/MacOS/MacRemote" "$PLIST_PATH"; then
+    echo "[WARN] LaunchAgent plist does not point to $APP_BUNDLE (re-run ./scripts/deploy.sh)"
   else
-    echo "[OK]   LaunchAgent plist points outside ~/Documents"
+    echo "[OK]   LaunchAgent plist points to $APP_BUNDLE"
   fi
 else
   echo "[ERR]  LaunchAgent plist missing"
@@ -149,7 +169,7 @@ PY
     echo "[OK]   Daemon /api/status (launchd context): ${STATUS_OUT}"
     if echo "$STATUS_OUT" | grep -qE "ax=False|screen=False"; then
       echo "[WARN] Missing macOS TCC permissions under launchd! Run:"
-      echo "       open -a \"$TARGET_DIR/MacRemote.app\" --args --request-permissions"
+      echo "       open -a \"$APP_BUNDLE\" --args --request-permissions"
     fi
   else
     echo "[ERR]  Could not query /api/status"

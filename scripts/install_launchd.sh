@@ -2,19 +2,20 @@
 set -euo pipefail
 
 RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
+APP_BUNDLE="${MACREMOTE_APP_PATH:-$HOME/Applications/MacRemote.app}"
 PLIST_LABEL="com.local.macremote"
 PLIST_PATH="$HOME/Library/LaunchAgents/${PLIST_LABEL}.plist"
 LOG_DIR="$HOME/Library/Logs/MacRemote"
 mkdir -p "$HOME/Library/LaunchAgents" "$LOG_DIR"
 
-if [[ "${ALLOW_DEV_LAUNCHD:-0}" != "1" && "$RUNTIME_DIR" == *"/Documents/"* ]]; then
-  echo "ERROR: Refusing to point LaunchAgent into ~/Documents ($RUNTIME_DIR)." >&2
-  echo "       Run ./scripts/deploy.sh to install runtime into ~/Library/Application Support/MacRemote." >&2
+if [[ "${ALLOW_DEV_LAUNCHD:-0}" != "1" && ( "$RUNTIME_DIR" == *"/Documents/"* || "$APP_BUNDLE" == *"/Documents/"* ) ]]; then
+  echo "ERROR: Refusing to point LaunchAgent into ~/Documents ($RUNTIME_DIR / $APP_BUNDLE)." >&2
+  echo "       Run ./scripts/deploy.sh to install into ~/Applications and ~/Library/Application Support/MacRemote." >&2
   exit 1
 fi
 
-if [[ ! -x "$RUNTIME_DIR/MacRemote.app/Contents/MacOS/MacRemote" ]]; then
-  echo "ERROR: MacRemote.app missing at $RUNTIME_DIR. Run ./scripts/deploy.sh first." >&2
+if [[ ! -x "$APP_BUNDLE/Contents/MacOS/MacRemote" ]]; then
+  echo "ERROR: MacRemote.app missing at $APP_BUNDLE. Run ./scripts/deploy.sh first." >&2
   exit 1
 fi
 
@@ -29,12 +30,14 @@ cat > "$PLIST_PATH" <<EOF
   <string>${RUNTIME_DIR}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${RUNTIME_DIR}/MacRemote.app/Contents/MacOS/MacRemote</string>
+    <string>${APP_BUNDLE}/Contents/MacOS/MacRemote</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
     <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>MACREMOTE_HOME</key>
+    <string>${RUNTIME_DIR}</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -64,7 +67,6 @@ if launchctl print "$SERVICE_TARGET" >/dev/null 2>&1; then
   done
 fi
 if ! launchctl bootstrap "gui/${UID_NUM}" "$PLIST_PATH"; then
-  # Fallback if launchd still had the label registered during fast re-deploy
   if launchctl print "$SERVICE_TARGET" >/dev/null 2>&1; then
     launchctl kickstart -k "$SERVICE_TARGET"
   else
@@ -75,6 +77,7 @@ else
 fi
 
 echo "==> Installed and started ${PLIST_LABEL}"
+echo "    App:     ${APP_BUNDLE}"
 echo "    Runtime: ${RUNTIME_DIR}"
 echo "    Plist:   ${PLIST_PATH}"
 echo "    Logs:    ${LOG_DIR}"

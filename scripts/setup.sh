@@ -54,18 +54,8 @@ else
   codesign --force --sign - build/macremote-capture
 fi
 
-echo "==> Generating PWA icon.png (if missing)"
-if [[ ! -f "web/icon.png" ]]; then
-  .venv/bin/python - <<'PY'
-from PIL import Image, ImageDraw
-img = Image.new("RGBA", (512, 512), (11, 13, 16, 255))
-d = ImageDraw.Draw(img)
-d.rounded_rectangle([86, 128, 426, 340], radius=24, outline=(10, 132, 255, 255), width=24)
-d.line([56, 368, 456, 368], fill=(229, 233, 240, 255), width=24)
-d.ellipse([220, 198, 292, 270], fill=(90, 200, 250, 255))
-img.save("web/icon.png", "PNG")
-PY
-fi
+echo "==> Generating PWA & macOS icons from web/icon.svg"
+.venv/bin/python scripts/generate_icons.py
 
 mkdir -p daemon
 chmod 700 daemon

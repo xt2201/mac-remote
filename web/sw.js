@@ -1,5 +1,5 @@
 /* MacRemote Service Worker — caches app shell by VERSION, never /api/* or /ws */
-const CACHE_NAME = "macremote-shell-0.9.0-r3";
+const CACHE_NAME = "macremote-shell-0.9.0-r5";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -9,6 +9,12 @@ const APP_SHELL = [
   "./screen.js",
   "./manifest.json",
   "./icon.svg",
+  "./favicon.ico",
+  "./apple-touch-icon.png",
+  "./icon-192.png",
+  "./icon-512.png",
+  "./icon-192-maskable.png",
+  "./icon-512-maskable.png",
 ];
 
 self.addEventListener("install", (event) => {

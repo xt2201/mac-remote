@@ -5,6 +5,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
+APP_BUNDLE="${MACREMOTE_APP_PATH:-$HOME/Applications/MacRemote.app}"
 TARGET_REF="${1:-}"
 
 if ! git rev-parse --git-dir >/dev/null 2>&1; then
@@ -37,7 +38,7 @@ rollback() {
   local reason="$1"
   echo "ERROR: Update failed ($reason). Rolling back to $PREV_COMMIT..." >&2
   git checkout -f "$PREV_COMMIT" >/dev/null 2>&1 || true
-  MACREMOTE_HOME="$RUNTIME_DIR" "$REPO_ROOT/scripts/deploy.sh" || true
+  MACREMOTE_HOME="$RUNTIME_DIR" MACREMOTE_APP_PATH="$APP_BUNDLE" "$REPO_ROOT/scripts/deploy.sh" || true
   echo "==> Rollback completed." >&2
   exit 1
 }
@@ -49,8 +50,8 @@ git checkout "$TARGET_REF"
 echo "==> Running dry-run test suite in dev repo"
 MACREMOTE_DRY_RUN=1 "$REPO_ROOT/.venv/bin/pytest" -q
 
-echo "==> Deploying new version to $RUNTIME_DIR"
-MACREMOTE_HOME="$RUNTIME_DIR" "$REPO_ROOT/scripts/deploy.sh"
+echo "==> Deploying new version to $RUNTIME_DIR and $APP_BUNDLE"
+MACREMOTE_HOME="$RUNTIME_DIR" MACREMOTE_APP_PATH="$APP_BUNDLE" "$REPO_ROOT/scripts/deploy.sh"
 
 trap - ERR
 echo "==> Update succeeded: v$(tr -d '[:space:]' < VERSION) (${TARGET_REF})"

@@ -3,6 +3,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUNTIME_DIR="${MACREMOTE_HOME:-$HOME/Library/Application Support/MacRemote}"
+APP_DST="${MACREMOTE_APP_PATH:-$HOME/Applications/MacRemote.app}"
 LOG_DIR="$HOME/Library/Logs/MacRemote"
 SIGN_ID="${CODESIGN_IDENTITY:-MacRemote Dev}"
 PY_BIN="${PYTHON_BIN:-/opt/homebrew/bin/python3.13}"
@@ -14,10 +15,11 @@ fi
 echo "==> Deploying MacRemote"
 echo "    Source:  $REPO_ROOT"
 echo "    Runtime: $RUNTIME_DIR"
+echo "    App:     $APP_DST"
 echo "    Logs:    $LOG_DIR"
 echo "    Signer:  $SIGN_ID"
 
-mkdir -p "$RUNTIME_DIR/daemon" "$RUNTIME_DIR/web" "$RUNTIME_DIR/build" "$RUNTIME_DIR/scripts" "$LOG_DIR"
+mkdir -p "$RUNTIME_DIR/daemon" "$RUNTIME_DIR/web" "$RUNTIME_DIR/build" "$RUNTIME_DIR/scripts" "$LOG_DIR" "$(dirname "$APP_DST")"
 chmod 700 "$RUNTIME_DIR/daemon"
 
 # 1. Copy runtime files (never symlink into ~/Documents, never overwrite runtime daemon/.env)
@@ -35,9 +37,11 @@ rsync -a --delete --no-links \
 
 rsync -a --delete --no-links "$REPO_ROOT/web/" "$RUNTIME_DIR/web/"
 
-for s in run.sh install_launchd.sh doctor.sh rotate_token.sh uninstall.sh; do
+for s in run.sh install_launchd.sh doctor.sh rotate_token.sh uninstall.sh generate_icons.py svg_render.swift; do
   cp -p "$REPO_ROOT/scripts/$s" "$RUNTIME_DIR/scripts/$s"
-  chmod +x "$RUNTIME_DIR/scripts/$s"
+  if [[ "$s" == *.sh || "$s" == *.py ]]; then
+    chmod +x "$RUNTIME_DIR/scripts/$s"
+  fi
 done
 
 # 2. Ensure runtime daemon/.env exists (preserve existing token & settings on re-deploy)
@@ -100,12 +104,18 @@ fi
 # Verify runtime python can import daemon dependencies cleanly
 "$RUNTIME_DIR/.venv/bin/python" -c "import fastapi, uvicorn, aiortc, av, PIL, Quartz, AppKit, ApplicationServices"
 
-# 4. Build & sign capture helper and MacRemote.app launcher inside runtime dir
-echo "==> Building and signing helper & MacRemote.app with '$SIGN_ID'"
+# 4. Generate AppIcon.icns from single master web/icon.svg, build & sign helper + ~/Applications/MacRemote.app
+echo "==> Generating AppIcon.icns and building/signing helper & MacRemote.app with '$SIGN_ID'"
+"$RUNTIME_DIR/.venv/bin/python" "$RUNTIME_DIR/scripts/generate_icons.py" \
+  --svg "$RUNTIME_DIR/web/icon.svg" \
+  --web-dir "$RUNTIME_DIR/web" \
+  --build-dir "$RUNTIME_DIR/build" \
+  --icns-only
+
 HELPER_TMP="$RUNTIME_DIR/build/macremote-capture.new"
 HELPER_DST="$RUNTIME_DIR/build/macremote-capture"
-APP_TMP="$RUNTIME_DIR/MacRemote.app.new"
-APP_DST="$RUNTIME_DIR/MacRemote.app"
+LEGACY_APP="$RUNTIME_DIR/MacRemote.app"
+APP_TMP="${APP_DST}.new"
 
 MATCH_HASHES="$(security find-identity -p codesigning 2>/dev/null | awk -v name="\"${SIGN_ID}\"" 'index($0, name) {print $2}' || true)"
 if [[ -z "$MATCH_HASHES" ]]; then
@@ -115,7 +125,7 @@ fi
 
 # Resolve exact SHA-1 hash to avoid ambiguity when multiple certs share the same CN.
 SIGN_REF=""
-for existing in "$APP_DST" "$HELPER_DST"; do
+for existing in "$APP_DST" "$LEGACY_APP" "$HELPER_DST"; do
   if [[ -e "$existing" ]]; then
     PREV_HASH="$(codesign -d -r - "$existing" 2>&1 | sed -n 's/.*certificate root = H"\([0-9a-fA-F]*\)".*/\1/p' | tr '[:lower:]' '[:upper:]' | head -n 1 || true)"
     if [[ -n "$PREV_HASH" ]] && echo "$MATCH_HASHES" | grep -qx "$PREV_HASH"; then
@@ -141,9 +151,11 @@ codesign --force --sign "$SIGN_REF" "$HELPER_TMP"
 codesign -v "$HELPER_TMP"
 mv "$HELPER_TMP" "$HELPER_DST"
 
+APP_VERSION="$(tr -d '[:space:]' < "$RUNTIME_DIR/VERSION")"
 rm -rf "$APP_TMP"
-mkdir -p "$APP_TMP/Contents/MacOS"
-cat > "$APP_TMP/Contents/Info.plist" <<'PLIST'
+mkdir -p "$APP_TMP/Contents/MacOS" "$APP_TMP/Contents/Resources"
+cp -p "$RUNTIME_DIR/build/AppIcon.icns" "$APP_TMP/Contents/Resources/AppIcon.icns"
+cat > "$APP_TMP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -156,10 +168,12 @@ cat > "$APP_TMP/Contents/Info.plist" <<'PLIST'
   <string>MacRemote</string>
   <key>CFBundleExecutable</key>
   <string>MacRemote</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.9.0</string>
+  <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
   <string>1</string>
   <key>LSMinimumSystemVersion</key>
@@ -178,16 +192,27 @@ rm -rf "$APP_DST"
 mv "$APP_TMP" "$APP_DST"
 trap - EXIT
 
+# Remove legacy bundle in Application Support so LaunchServices / System Settings resolves strictly to ~/Applications/MacRemote.app
+if [[ "$LEGACY_APP" != "$APP_DST" && -e "$LEGACY_APP" ]]; then
+  rm -rf "$LEGACY_APP"
+fi
+
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "$LSREGISTER" ]]; then
+  "$LSREGISTER" -f "$APP_DST" >/dev/null 2>&1 || true
+fi
+killall iconservicesagent >/dev/null 2>&1 || true
+
 # Record deploy metadata (no secrets)
 COMMIT="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 cat > "$RUNTIME_DIR/DEPLOYED_INFO" <<EOF
-version=$(tr -d '[:space:]' < "$RUNTIME_DIR/VERSION")
+version=${APP_VERSION}
 commit=${COMMIT}
 deployed_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 EOF
 
 # 5. Assert zero symlinks point into ~/Documents
-DOC_LINKS="$(find "$RUNTIME_DIR" -type l -exec sh -c 'target="$(readlink "$1")"; case "$target" in *"/Documents/"*) echo "$1 -> $target";; esac' _ {} \;)"
+DOC_LINKS="$(find "$RUNTIME_DIR" "$APP_DST" -type l -exec sh -c 'target="$(readlink "$1")"; case "$target" in *"/Documents/"*) echo "$1 -> $target";; esac' _ {} \;)"
 if [[ -n "$DOC_LINKS" ]]; then
   echo "ERROR: Found symlinks pointing into ~/Documents:" >&2
   echo "$DOC_LINKS" >&2
@@ -195,9 +220,9 @@ if [[ -n "$DOC_LINKS" ]]; then
 fi
 echo "[OK]   No symlinks pointing into ~/Documents"
 
-# 6. Install/restart LaunchAgent pointing strictly at runtime dir
+# 6. Install/restart LaunchAgent pointing strictly at ~/Applications/MacRemote.app + runtime dir
 echo "==> Installing/restarting LaunchAgent"
-MACREMOTE_HOME="$RUNTIME_DIR" "$RUNTIME_DIR/scripts/install_launchd.sh"
+MACREMOTE_HOME="$RUNTIME_DIR" MACREMOTE_APP_PATH="$APP_DST" "$RUNTIME_DIR/scripts/install_launchd.sh"
 
 # 7. Health check
 PORT="$(grep -E '^PORT=' "$RUNTIME_DIR/daemon/.env" | cut -d= -f2 | tr -d '[:space:]' || echo 8766)"
@@ -220,4 +245,4 @@ fi
 echo "[OK]   Health check passed: http://127.0.0.1:${PORT}/health"
 
 # 8. Diagnostics
-MACREMOTE_HOME="$RUNTIME_DIR" "$RUNTIME_DIR/scripts/doctor.sh"
+MACREMOTE_HOME="$RUNTIME_DIR" MACREMOTE_APP_PATH="$APP_DST" "$RUNTIME_DIR/scripts/doctor.sh"
