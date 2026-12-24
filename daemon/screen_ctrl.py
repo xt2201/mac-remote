@@ -1,0 +1,597 @@
+"""Screen capture helper manager, WebRTC/JPEG streaming, Privacy Dim, and Keep Mac Quiet."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import struct
+import subprocess
+from collections.abc import Callable
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+from daemon.config import CAPTURE_IDLE_SHUTDOWN_SEC, QUALITY_PRESETS
+
+logger = logging.getLogger("macremote.screen")
+
+# Binary frame types matching daemon/capture_helper.swift
+PKT_H264_DELTA = 0x01
+PKT_JPEG = 0x02
+PKT_AUDIO_PCM = 0x03
+PKT_JSON = 0x04
+PKT_H264_KEYFRAME = 0x05
+
+HEADER_STRUCT = struct.Struct(">BIQ")  # type: u8, length: u32 BE, pts_us: u64 BE
+
+
+def make_test_jpeg_bytes() -> bytes:
+    """Create a tiny valid JPEG for dry-run WebSocket screen tests."""
+    # Minimal 1x1 JPEG via Pillow if installed, else static valid JFIF header bytes.
+    try:
+        import io
+
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 36), (18, 28, 42)).save(buf, format="JPEG", quality=60)
+        return buf.getvalue()
+    except Exception:
+        return (
+            b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00H\x00H\x00\x00"
+            b"\xff\xdb\x00C\x00\x08\x06\x06\x07\x06\x05\x08\x07\x07\x07\t\t"
+            b"\x08\n\x0c\x14\r\x0c\x0b\x0b\x0c\x19\x12\x13\x0f\x14\x1d\x1a"
+            b"\x1f\x1e\x1d\x1a\x1c\x1c $.' \",#\x1c\x1c(7),01444\x1f'9=82<.342"
+            b"\xff\xc0\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00\xff\xc4"
+            b"\x00\x14\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            b"\x00\x00\x00\x00\x08\xff\xc4\x00\x14\x10\x01\x00\x00\x00\x00"
+            b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xda\x00"
+            b"\x08\x01\x01\x00\x00?\x00T\xdf\xff\xd9"
+        )
+
+
+def parse_system_mute() -> bool | None:
+    try:
+        proc = subprocess.run(
+            ["/usr/bin/osascript", "-e", "output muted of (get volume settings)"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None
+        return proc.stdout.strip().lower() == "true"
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def set_system_mute(muted: bool) -> bool:
+    flag = "true" if muted else "false"
+    try:
+        proc = subprocess.run(
+            ["/usr/bin/osascript", "-e", f"set volume output muted {flag}"],
+            capture_output=True,
+            timeout=2.0,
+            check=False,
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+class ScreenController:
+    """Manages Swift capture helper lifecycle, WebRTC sessions, JPEG subscribers,
+    Privacy Dim state (with guaranteed restore), and Keep Mac Quiet mute state.
+    """
+
+    def __init__(
+        self,
+        helper_path: Path,
+        *,
+        dry_run: bool = False,
+        enable_privacy_dim: bool = True,
+        enable_keep_quiet: bool = True,
+        enable_audio: bool = True,
+    ) -> None:
+        self.helper_path = helper_path
+        self.dry_run = dry_run
+        self.enable_privacy_dim = enable_privacy_dim
+        self.enable_keep_quiet = enable_keep_quiet
+        self.enable_audio = enable_audio
+
+        self._proc: asyncio.subprocess.Process | None = None
+        self._reader_task: asyncio.Task[None] | None = None
+        self._idle_task: asyncio.Task[None] | None = None
+        self._lock = asyncio.Lock()
+
+        self._display_id = 1
+        self._quality = "auto"
+        self._audio_active = False
+
+        self._jpeg_queues: set[asyncio.Queue[bytes]] = set()
+        self._h264_queues: set[asyncio.Queue[tuple[bytes, int, bool]]] = set()
+        self._audio_queues: set[asyncio.Queue[tuple[bytes, int]]] = set()
+        self._peer_connections: set[Any] = set()
+        self._event_listeners: list[Callable[[dict[str, Any]], None]] = []
+
+        # Reversible hardware states restored automatically on disconnect / shutdown
+        self._privacy_dim_active = False
+        self._saved_brightness: dict[int, float] = {}
+        self._mute_active = False
+        self._saved_muted: bool | None = None
+        self._last_error: str | None = None
+        self._h264_passthrough_available = False
+
+    @property
+    def streaming_clients(self) -> int:
+        return len(self._jpeg_queues) + len(self._peer_connections)
+
+    @property
+    def privacy_dim_active(self) -> bool:
+        return self._privacy_dim_active
+
+    @property
+    def mute_mac_active(self) -> bool:
+        return self._mute_active
+
+    @property
+    def last_error(self) -> str | None:
+        return self._last_error
+
+    def list_displays(self) -> list[dict[str, Any]]:
+        if self.dry_run:
+            return [
+                {
+                    "id": 1,
+                    "name": "Built-in Display",
+                    "width": 1512,
+                    "height": 982,
+                    "primary": True,
+                    "builtin": True,
+                    "can_dim": True,
+                    "brightness": 0.8,
+                }
+            ]
+        if not self.helper_path.exists():
+            return []
+        try:
+            proc = subprocess.run(
+                [str(self.helper_path), "--list-displays"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            if proc.returncode != 0 or not proc.stdout.strip():
+                return []
+            data = json.loads(proc.stdout)
+            displays = data.get("displays", [])
+            return displays if isinstance(displays, list) else []
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+            return []
+
+    async def _send_cmd(self, payload: dict[str, Any]) -> bool:
+        if self.dry_run or self._proc is None or self._proc.stdin is None:
+            return False
+        if self._proc.returncode is not None:
+            return False
+        try:
+            line = (json.dumps(payload) + "\n").encode("utf-8")
+            self._proc.stdin.write(line)
+            await self._proc.stdin.drain()
+            return True
+        except (OSError, ConnectionResetError):
+            return False
+
+    async def _ensure_helper_running(self) -> bool:
+        if self.dry_run:
+            return True
+        if not self.helper_path.exists():
+            self._last_error = "capture_helper binary missing"
+            return False
+        if self._proc is not None and self._proc.returncode is None:
+            return True
+        try:
+            self._proc = await asyncio.create_subprocess_exec(
+                str(self.helper_path),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            self._reader_task = asyncio.create_task(self._read_helper_loop())
+            self._last_error = None
+            return True
+        except OSError as exc:
+            self._last_error = str(exc)
+            logger.warning("Failed to start capture helper: %s", exc)
+            return False
+
+    async def _read_helper_loop(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stdout is None:
+            return
+        try:
+            while True:
+                header = await proc.stdout.readexactly(HEADER_STRUCT.size)
+                pkt_type, length, pts_us = HEADER_STRUCT.unpack(header)
+                if length > 32 * 1024 * 1024:
+                    logger.warning("Dropping oversized helper packet (%d bytes)", length)
+                    break
+                payload = await proc.stdout.readexactly(length) if length > 0 else b""
+                self._dispatch_packet(pkt_type, pts_us, payload)
+        except (asyncio.IncompleteReadError, asyncio.CancelledError):
+            pass
+        except Exception as exc:
+            logger.warning("Capture helper reader exited: %s", exc)
+
+    def _dispatch_packet(self, pkt_type: int, pts_us: int, payload: bytes) -> None:
+        if pkt_type == PKT_JPEG:
+            for q in list(self._jpeg_queues):
+                if q.full():
+                    with contextlib.suppress(asyncio.QueueEmpty):
+                        q.get_nowait()
+                with contextlib.suppress(asyncio.QueueFull):
+                    q.put_nowait(payload)
+        elif pkt_type in (PKT_H264_DELTA, PKT_H264_KEYFRAME):
+            is_kf = pkt_type == PKT_H264_KEYFRAME
+            for q in list(self._h264_queues):
+                if q.full() and is_kf:
+                    while not q.empty():
+                        try:
+                            q.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                with contextlib.suppress(asyncio.QueueFull):
+                    q.put_nowait((payload, pts_us, is_kf))
+        elif pkt_type == PKT_AUDIO_PCM:
+            for q in list(self._audio_queues):
+                if q.full():
+                    with contextlib.suppress(asyncio.QueueEmpty):
+                        q.get_nowait()
+                with contextlib.suppress(asyncio.QueueFull):
+                    q.put_nowait((payload, pts_us))
+        elif pkt_type == PKT_JSON:
+            try:
+                ev = json.loads(payload.decode("utf-8"))
+                if ev.get("event") == "error":
+                    self._last_error = str(ev.get("message") or ev.get("code") or "capture error")
+                for listener in list(self._event_listeners):
+                    listener(ev)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                pass
+
+    async def _configure_capture(self) -> None:
+        preset = QUALITY_PRESETS.get(self._quality, QUALITY_PRESETS["auto"])
+        has_webrtc = len(self._peer_connections) > 0
+        has_jpeg = len(self._jpeg_queues) > 0
+        if has_webrtc and has_jpeg:
+            mode = "both"
+        elif has_webrtc:
+            mode = "h264"
+        else:
+            mode = "jpeg"
+
+        await self._send_cmd(
+            {
+                "cmd": "configure",
+                "display_id": self._display_id,
+                "fps": int(preset["fps"]),
+                "bitrate": int(preset["bitrate"]),
+                "scale": float(preset["scale"]),
+                "jpeg_quality": float(preset["jpeg_quality"]) / 100.0,
+                "jpeg_fps": int(preset["jpeg_fps"]),
+                "video_mode": mode,
+                "audio": bool(self.enable_audio and self._audio_active and has_webrtc),
+            }
+        )
+
+    async def _schedule_idle_stop_if_empty(self) -> None:
+        if self.streaming_clients > 0:
+            return
+        # Restore privacy dim and mac mute immediately when last client disconnects.
+        await self.restore_environment()
+        if self._idle_task and not self._idle_task.done():
+            return
+
+        async def _stop_later() -> None:
+            await asyncio.sleep(CAPTURE_IDLE_SHUTDOWN_SEC)
+            if self.streaming_clients == 0:
+                await self._stop_helper()
+
+        self._idle_task = asyncio.create_task(_stop_later())
+
+    async def _stop_helper(self) -> None:
+        if self.dry_run:
+            return
+        proc = self._proc
+        self._proc = None
+        if proc is not None and proc.returncode is None:
+            try:
+                if proc.stdin is not None:
+                    proc.stdin.write(b'{"cmd":"stop"}\n')
+                    await proc.stdin.drain()
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except (OSError, TimeoutError):
+                with contextlib.suppress(ProcessLookupError):
+                    proc.terminate()
+        if self._reader_task is not None:
+            self._reader_task.cancel()
+            self._reader_task = None
+
+    async def subscribe_jpeg(
+        self,
+        *,
+        display_id: int | None = None,
+        quality: str | None = None,
+    ) -> asyncio.Queue[bytes]:
+        async with self._lock:
+            if self._idle_task and not self._idle_task.done():
+                self._idle_task.cancel()
+            if display_id is not None:
+                self._display_id = int(display_id)
+            if quality in QUALITY_PRESETS:
+                self._quality = quality
+            q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=2)
+            self._jpeg_queues.add(q)
+            if not self.dry_run:
+                ok = await self._ensure_helper_running()
+                if ok:
+                    await self._configure_capture()
+            return q
+
+    async def unsubscribe_jpeg(self, q: asyncio.Queue[bytes]) -> None:
+        async with self._lock:
+            self._jpeg_queues.discard(q)
+            if self.streaming_clients > 0:
+                await self._configure_capture()
+            else:
+                await self._schedule_idle_stop_if_empty()
+
+    async def update_options(
+        self,
+        *,
+        display_id: int | None = None,
+        quality: str | None = None,
+        privacy_dim: bool | None = None,
+        mute_mac: bool | None = None,
+    ) -> dict[str, Any]:
+        async with self._lock:
+            if display_id is not None:
+                self._display_id = int(display_id)
+            if quality in QUALITY_PRESETS:
+                self._quality = quality
+
+            if privacy_dim is not None and self.enable_privacy_dim:
+                await self._apply_privacy_dim(bool(privacy_dim), self._display_id)
+
+            if mute_mac is not None and self.enable_keep_quiet:
+                self._apply_mute_mac(bool(mute_mac))
+
+            if self.streaming_clients > 0 and not self.dry_run:
+                await self._configure_capture()
+
+            return {
+                "ok": True,
+                "display_id": self._display_id,
+                "quality": self._quality,
+                "privacy_dim": self._privacy_dim_active,
+                "mute_mac": self._mute_active,
+            }
+
+    async def _apply_privacy_dim(self, enable: bool, display_id: int) -> None:
+        if self.dry_run:
+            if enable:
+                self._saved_brightness.setdefault(display_id, 0.8)
+                self._privacy_dim_active = True
+            else:
+                self._saved_brightness.pop(display_id, None)
+                self._privacy_dim_active = False
+            return
+
+        if enable:
+            displays = self.list_displays()
+            target = next((d for d in displays if int(d.get("id", -1)) == display_id), None)
+            if target and not target.get("can_dim", False):
+                return
+            if target and target.get("brightness") is not None:
+                self._saved_brightness.setdefault(display_id, float(target["brightness"]))
+            if await self._ensure_helper_running():
+                await self._send_cmd(
+                    {"cmd": "set_brightness", "display_id": display_id, "value": 0.0}
+                )
+                self._privacy_dim_active = True
+        else:
+            await self.restore_privacy_dim()
+
+    async def restore_privacy_dim(self) -> None:
+        if self.dry_run:
+            self._saved_brightness.clear()
+            self._privacy_dim_active = False
+            return
+        if not self._privacy_dim_active and not self._saved_brightness:
+            return
+        for did, val in list(self._saved_brightness.items()):
+            await self._send_cmd({"cmd": "set_brightness", "display_id": did, "value": float(val)})
+        self._saved_brightness.clear()
+        self._privacy_dim_active = False
+
+    def _apply_mute_mac(self, enable: bool) -> None:
+        if self.dry_run:
+            if enable and not self._mute_active:
+                self._saved_muted = False
+                self._mute_active = True
+            elif not enable:
+                self._saved_muted = None
+                self._mute_active = False
+            return
+
+        if enable:
+            if not self._mute_active:
+                self._saved_muted = parse_system_mute()
+            if set_system_mute(True):
+                self._mute_active = True
+        else:
+            self.restore_mute_mac()
+
+    def restore_mute_mac(self) -> None:
+        if self.dry_run:
+            self._saved_muted = None
+            self._mute_active = False
+            return
+        if self._mute_active:
+            prev = False if self._saved_muted is None else self._saved_muted
+            set_system_mute(prev)
+            self._saved_muted = None
+            self._mute_active = False
+
+    async def restore_environment(self) -> None:
+        await self.restore_privacy_dim()
+        self.restore_mute_mac()
+
+    async def create_webrtc_answer(
+        self,
+        *,
+        sdp: str,
+        sdp_type: str,
+        display_id: int = 1,
+        quality: str = "auto",
+        audio: bool = False,
+    ) -> dict[str, str]:
+        """Handle WebRTC SDP offer -> answer (dry-run returns synthetic valid answer)."""
+        if self.dry_run:
+            return {
+                "sdp": "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=MacRemoteDryRun\r\nt=0 0\r\n",
+                "type": "answer",
+            }
+
+        import av
+        from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
+
+        async with self._lock:
+            if self._idle_task and not self._idle_task.done():
+                self._idle_task.cancel()
+            self._display_id = int(display_id)
+            if quality in QUALITY_PRESETS:
+                self._quality = quality
+            self._audio_active = bool(audio and self.enable_audio)
+
+        pc = RTCPeerConnection()
+        h264_q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=16)
+        audio_q: asyncio.Queue[tuple[bytes, int]] = asyncio.Queue(maxsize=24)
+
+        self._peer_connections.add(pc)
+        self._h264_queues.add(h264_q)
+        if self._audio_active:
+            self._audio_queues.add(audio_q)
+
+        # True hardware H.264 passthrough: return av.Packet so aiortc calls H264Encoder.pack()
+        # instead of re-encoding with software libx264.
+        class H264PassthroughTrack(MediaStreamTrack):
+            kind = "video"
+
+            def __init__(self, codec_q: asyncio.Queue[tuple[bytes, int, bool]]) -> None:
+                super().__init__()
+                self._codec_q = codec_q
+                self._base_pts_us: int | None = None
+                self._last_pts = -1
+                self._waiting_keyframe = True
+
+            async def recv(self) -> av.Packet:
+                while True:
+                    data, pts_us, is_kf = await self._codec_q.get()
+                    if self._waiting_keyframe:
+                        if not is_kf:
+                            continue
+                        self._waiting_keyframe = False
+                    if self._base_pts_us is None:
+                        self._base_pts_us = pts_us
+                    rel_us = max(0, pts_us - self._base_pts_us)
+                    pts_90k = int(rel_us * 90 // 1000)
+                    if pts_90k <= self._last_pts:
+                        pts_90k = self._last_pts + 3000
+                    self._last_pts = pts_90k
+                    pkt = av.Packet(data)
+                    pkt.pts = pts_90k
+                    pkt.dts = pts_90k
+                    pkt.time_base = Fraction(1, 90000)
+                    return pkt
+
+        class SystemAudioTrack(MediaStreamTrack):
+            kind = "audio"
+
+            def __init__(self, q: asyncio.Queue[tuple[bytes, int]]) -> None:
+                super().__init__()
+                self._q = q
+                self._pts = 0
+
+            async def recv(self) -> av.AudioFrame:
+                pcm, _ = await self._q.get()
+                samples = len(pcm) // 4  # 16-bit stereo
+                frame = av.AudioFrame(format="s16", layout="stereo", samples=max(1, samples))
+                frame.sample_rate = 48000
+                frame.planes[0].update(pcm[: max(1, samples) * 4])
+                frame.pts = self._pts
+                frame.time_base = Fraction(1, 48000)
+                self._pts += max(1, samples)
+                return frame
+
+        @pc.on("connectionstatechange")
+        async def _on_state_change() -> None:
+            if pc.connectionState in ("failed", "closed", "disconnected"):
+                async with self._lock:
+                    self._peer_connections.discard(pc)
+                    self._h264_queues.discard(h264_q)
+                    self._audio_queues.discard(audio_q)
+                    if self.streaming_clients == 0:
+                        await self._schedule_idle_stop_if_empty()
+
+        video_sender = pc.addTrack(H264PassthroughTrack(h264_q))
+        # Prefer H.264 codec for hardware passthrough.
+        with contextlib.suppress(Exception):
+            from aiortc import RTCRtpSender
+
+            caps = RTCRtpSender.getCapabilities("video")
+            h264_codecs = [c for c in caps.codecs if c.mimeType.lower() == "video/h264"]
+            if h264_codecs:
+                for t in pc.getTransceivers():
+                    if t.sender is video_sender:
+                        t.setCodecPreferences(h264_codecs)
+                        break
+
+        # Forward RTCP PLI/FIR keyframe requests to the Swift VideoToolbox helper.
+        with contextlib.suppress(Exception):
+            orig_send_kf = video_sender._send_keyframe
+            loop = asyncio.get_running_loop()
+
+            def _wrapped_send_kf() -> None:
+                orig_send_kf()
+                loop.create_task(self._send_cmd({"cmd": "request_keyframe"}))
+
+            video_sender._send_keyframe = _wrapped_send_kf
+
+        if self._audio_active:
+            pc.addTrack(SystemAudioTrack(audio_q))
+
+        await self._ensure_helper_running()
+        await self._configure_capture()
+        await self._send_cmd({"cmd": "request_keyframe"})
+
+        await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type=sdp_type))
+        answer = await pc.createAnswer()
+        await pc.setLocalDescription(answer)
+
+        return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
+
+    async def shutdown(self) -> None:
+        for pc in list(self._peer_connections):
+            with contextlib.suppress(Exception):
+                await pc.close()
+        self._peer_connections.clear()
+        self._jpeg_queues.clear()
+        self._h264_queues.clear()
+        self._audio_queues.clear()
+        await self.restore_environment()
+        await self._stop_helper()

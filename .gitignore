@@ -1,0 +1,25 @@
+# Python
+.venv/
+.venv_*/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets & local config
+daemon/.env
+*.pem
+*.key
+*.p12
+
+# Build & runtime artifacts
+build/
+spikes/
+logs/
+*.log
+.DS_Store
+
+# IDE / editors
+.vscode/
+.idea/

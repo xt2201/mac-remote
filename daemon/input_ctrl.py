@@ -1,0 +1,542 @@
+"""macOS input injection adapter (CoreGraphics + AppKit) with DryRun backend."""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import threading
+import time
+from typing import Any, Protocol
+
+from daemon.config import CLIPBOARD_RESTORE_DELAY_SEC
+from daemon.trackpad_prefs import TrackpadProfile
+
+logger = logging.getLogger("macremote.input")
+
+VALID_GESTURES = frozenset(
+    {
+        "mission_control",
+        "app_expose",
+        "space_left",
+        "space_right",
+        "show_desktop",
+        "launchpad",
+        "lookup",
+        "nav_back",
+        "nav_forward",
+        "zoom_in",
+        "zoom_out",
+    }
+)
+
+VALID_BUTTONS = frozenset({"left", "right", "middle"})
+
+# macOS virtual keycodes (ANSI US layout)
+KEYCODES: dict[str, int] = {
+    "a": 0,
+    "s": 1,
+    "d": 2,
+    "f": 3,
+    "h": 4,
+    "g": 5,
+    "z": 6,
+    "x": 7,
+    "c": 8,
+    "v": 9,
+    "b": 11,
+    "q": 12,
+    "w": 13,
+    "e": 14,
+    "r": 15,
+    "y": 16,
+    "t": 17,
+    "1": 18,
+    "2": 19,
+    "3": 20,
+    "4": 21,
+    "6": 22,
+    "5": 23,
+    "=": 24,
+    "plus": 24,
+    "9": 25,
+    "7": 26,
+    "-": 27,
+    "minus": 27,
+    "8": 28,
+    "0": 29,
+    "]": 30,
+    "o": 31,
+    "u": 32,
+    "[": 33,
+    "i": 34,
+    "p": 35,
+    "return": 36,
+    "enter": 36,
+    "l": 37,
+    "j": 38,
+    "'": 39,
+    "k": 40,
+    ";": 41,
+    "\\": 42,
+    ",": 43,
+    "/": 44,
+    "n": 45,
+    "m": 46,
+    ".": 47,
+    "tab": 48,
+    "space": 49,
+    "`": 50,
+    "backspace": 51,
+    "delete": 51,
+    "esc": 53,
+    "escape": 53,
+    "forwarddelete": 117,
+    "home": 115,
+    "end": 119,
+    "pageup": 116,
+    "pagedown": 121,
+    "left": 123,
+    "right": 124,
+    "down": 125,
+    "up": 126,
+    "f1": 122,
+    "f2": 120,
+    "f3": 99,
+    "f4": 118,
+    "f5": 96,
+    "f6": 97,
+    "f7": 98,
+    "f8": 100,
+    "f9": 101,
+    "f10": 109,
+    "f11": 103,
+    "f12": 111,
+}
+
+# Bitmask matching Quartz kCGEventFlagMask*
+MOD_FLAG_MAP: dict[str, int] = {
+    "shift": 1 << 17,
+    "ctrl": 1 << 18,
+    "control": 1 << 18,
+    "opt": 1 << 19,
+    "option": 1 << 19,
+    "alt": 1 << 19,
+    "cmd": 1 << 20,
+    "command": 1 << 20,
+    "meta": 1 << 20,
+    "fn": 1 << 23,
+}
+
+
+class InputBackend(Protocol):
+    def move_rel(self, dx: float, dy: float) -> None: ...
+    def move_abs(self, nx: float, ny: float, display_id: int | None = None) -> None: ...
+    def click(self, btn: str, count: int = 1) -> None: ...
+    def mouse_down(self, btn: str) -> None: ...
+    def mouse_up(self, btn: str) -> None: ...
+    def scroll(self, dx: float, dy: float) -> None: ...
+    def key(self, key: str, mods: list[str] | None = None) -> None: ...
+    def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None: ...
+    def type_text(self, value: str, enter: bool = False) -> None: ...
+    def type_unlock_secret(self, password: str) -> None: ...
+    def release_all(self) -> None: ...
+
+
+class DryRunInputBackend:
+    """In-memory backend used when MACREMOTE_DRY_RUN=1 (no macOS side effects)."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+        self._held_buttons: set[str] = set()
+        self.clipboard_snapshot: str | None = "preserved-item"
+        self.clipboard_restored: bool = False
+
+    def move_rel(self, dx: float, dy: float) -> None:
+        self.events.append({"t": "move", "dx": dx, "dy": dy})
+
+    def move_abs(self, nx: float, ny: float, display_id: int | None = None) -> None:
+        self.events.append({"t": "move_abs", "nx": nx, "ny": ny, "display_id": display_id})
+
+    def click(self, btn: str, count: int = 1) -> None:
+        self.events.append({"t": "click", "btn": btn, "count": count})
+
+    def mouse_down(self, btn: str) -> None:
+        self._held_buttons.add(btn)
+        self.events.append({"t": "down", "btn": btn})
+
+    def mouse_up(self, btn: str) -> None:
+        self._held_buttons.discard(btn)
+        self.events.append({"t": "up", "btn": btn})
+
+    def scroll(self, dx: float, dy: float) -> None:
+        self.events.append({"t": "scroll", "dx": dx, "dy": dy})
+
+    def key(self, key: str, mods: list[str] | None = None) -> None:
+        self.events.append({"t": "key", "key": key, "mods": list(mods or [])})
+
+    def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None:
+        self.events.append({"t": "gesture", "name": name})
+
+    def type_text(self, value: str, enter: bool = False) -> None:
+        # Never store or log the actual text in logs; store length only in event record.
+        self.clipboard_restored = True
+        self.events.append({"t": "text", "length": len(value), "enter": enter})
+
+    def type_unlock_secret(self, password: str) -> None:
+        # Never retain password value.
+        length = len(password)
+        del password
+        self.events.append({"t": "unlock", "length": length})
+
+    def release_all(self) -> None:
+        for btn in list(self._held_buttons):
+            self.events.append({"t": "up", "btn": btn})
+        self._held_buttons.clear()
+
+
+class NativeInputBackend:
+    """Real macOS input injection using Quartz CGEvent and AppKit NSPasteboard."""
+
+    def __init__(self) -> None:
+        import AppKit
+        import Quartz
+
+        self._AppKit = AppKit
+        self._Quartz = Quartz
+        self._held_buttons: set[str] = set()
+        self._paste_lock = threading.Lock()
+        self._source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+
+    def _mouse_pos(self) -> tuple[float, float]:
+        ev = self._Quartz.CGEventCreate(None)
+        loc = self._Quartz.CGEventGetLocation(ev)
+        return float(loc.x), float(loc.y)
+
+    def _button_constants(self, btn: str) -> tuple[int, int, int]:
+        Q = self._Quartz
+        if btn == "right":
+            return (
+                Q.kCGMouseButtonRight,
+                Q.kCGEventRightMouseDown,
+                Q.kCGEventRightMouseUp,
+            )
+        if btn == "middle":
+            return (
+                Q.kCGMouseButtonCenter,
+                Q.kCGEventOtherMouseDown,
+                Q.kCGEventOtherMouseUp,
+            )
+        return (
+            Q.kCGMouseButtonLeft,
+            Q.kCGEventLeftMouseDown,
+            Q.kCGEventLeftMouseUp,
+        )
+
+    def _drag_event_type(self) -> int | None:
+        Q = self._Quartz
+        if "left" in self._held_buttons:
+            return Q.kCGEventLeftMouseDragged
+        if "right" in self._held_buttons:
+            return Q.kCGEventRightMouseDragged
+        if "middle" in self._held_buttons:
+            return Q.kCGEventOtherMouseDragged
+        return None
+
+    def _clamp_to_displays(self, x: float, y: float) -> tuple[float, float]:
+        Q = self._Quartz
+        err, ids, count = Q.CGGetActiveDisplayList(16, None, None)
+        if err != 0 or not count:
+            return x, y
+        min_x = min_y = float("inf")
+        max_x = max_y = float("-inf")
+        for did in ids[:count]:
+            b = Q.CGDisplayBounds(did)
+            min_x = min(min_x, b.origin.x)
+            min_y = min(min_y, b.origin.y)
+            max_x = max(max_x, b.origin.x + b.size.width - 1)
+            max_y = max(max_y, b.origin.y + b.size.height - 1)
+        return max(min_x, min(max_x, x)), max(min_y, min(max_y, y))
+
+    def move_rel(self, dx: float, dy: float) -> None:
+        Q = self._Quartz
+        cx, cy = self._mouse_pos()
+        nx, ny = self._clamp_to_displays(cx + dx, cy + dy)
+        ev_type = self._drag_event_type() or Q.kCGEventMouseMoved
+        btn = (
+            Q.kCGMouseButtonLeft
+            if "left" in self._held_buttons
+            else Q.kCGMouseButtonRight
+            if "right" in self._held_buttons
+            else Q.kCGMouseButtonCenter
+        )
+        ev = Q.CGEventCreateMouseEvent(self._source, ev_type, (nx, ny), btn)
+        if ev is not None:
+            Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventDeltaX, int(round(dx)))
+            Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventDeltaY, int(round(dy)))
+            Q.CGEventPost(Q.kCGHIDEventTap, ev)
+
+    def move_abs(self, nx: float, ny: float, display_id: int | None = None) -> None:
+        Q = self._Quartz
+        nx = max(0.0, min(1.0, nx))
+        ny = max(0.0, min(1.0, ny))
+        target_id = display_id if display_id is not None else Q.CGMainDisplayID()
+        bounds = Q.CGDisplayBounds(int(target_id))
+        x = bounds.origin.x + nx * bounds.size.width
+        y = bounds.origin.y + ny * bounds.size.height
+        ev_type = self._drag_event_type() or Q.kCGEventMouseMoved
+        btn = Q.kCGMouseButtonLeft
+        ev = Q.CGEventCreateMouseEvent(self._source, ev_type, (x, y), btn)
+        if ev is not None:
+            Q.CGEventPost(Q.kCGHIDEventTap, ev)
+
+    def click(self, btn: str, count: int = 1) -> None:
+        Q = self._Quartz
+        pos = self._mouse_pos()
+        button, down_type, up_type = self._button_constants(btn)
+        click_count = max(1, min(3, int(count)))
+        for idx in range(1, click_count + 1):
+            down = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
+            up = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
+            if down is not None and up is not None:
+                Q.CGEventSetIntegerValueField(down, Q.kCGMouseEventClickState, idx)
+                Q.CGEventSetIntegerValueField(up, Q.kCGMouseEventClickState, idx)
+                Q.CGEventPost(Q.kCGHIDEventTap, down)
+                Q.CGEventPost(Q.kCGHIDEventTap, up)
+
+    def mouse_down(self, btn: str) -> None:
+        Q = self._Quartz
+        pos = self._mouse_pos()
+        button, down_type, _ = self._button_constants(btn)
+        ev = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
+        if ev is not None:
+            Q.CGEventPost(Q.kCGHIDEventTap, ev)
+            self._held_buttons.add(btn)
+
+    def mouse_up(self, btn: str) -> None:
+        Q = self._Quartz
+        pos = self._mouse_pos()
+        button, _, up_type = self._button_constants(btn)
+        ev = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
+        if ev is not None:
+            Q.CGEventPost(Q.kCGHIDEventTap, ev)
+            self._held_buttons.discard(btn)
+
+    def scroll(self, dx: float, dy: float) -> None:
+        Q = self._Quartz
+        ev = Q.CGEventCreateScrollWheelEvent(
+            self._source,
+            Q.kCGScrollEventUnitPixel,
+            2,
+            int(round(dy)),
+            int(round(dx)),
+        )
+        if ev is not None:
+            Q.CGEventPost(Q.kCGHIDEventTap, ev)
+
+    def _post_keycode(self, keycode: int, flags: int = 0) -> None:
+        Q = self._Quartz
+        down = Q.CGEventCreateKeyboardEvent(self._source, keycode, True)
+        up = Q.CGEventCreateKeyboardEvent(self._source, keycode, False)
+        if down is not None and up is not None:
+            if flags:
+                Q.CGEventSetFlags(down, flags)
+                Q.CGEventSetFlags(up, flags)
+            Q.CGEventPost(Q.kCGHIDEventTap, down)
+            Q.CGEventPost(Q.kCGHIDEventTap, up)
+
+    def key(self, key: str, mods: list[str] | None = None) -> None:
+        k = key.strip().lower()
+        flags = 0
+        for m in mods or []:
+            flags |= MOD_FLAG_MAP.get(m.strip().lower(), 0)
+        keycode = KEYCODES.get(k)
+        if keycode is None:
+            if len(key) == 1:
+                self._post_unicode(key, flags)
+                return
+            raise ValueError(f"Unknown key: {key}")
+        self._post_keycode(keycode, flags)
+
+    def _post_unicode(self, text: str, flags: int = 0) -> None:
+        Q = self._Quartz
+        for ch in text:
+            down = Q.CGEventCreateKeyboardEvent(self._source, 0, True)
+            up = Q.CGEventCreateKeyboardEvent(self._source, 0, False)
+            if down is None or up is None:
+                continue
+            Q.CGEventKeyboardSetUnicodeString(down, len(ch), ch)
+            Q.CGEventKeyboardSetUnicodeString(up, len(ch), ch)
+            if flags:
+                Q.CGEventSetFlags(down, flags)
+                Q.CGEventSetFlags(up, flags)
+            Q.CGEventPost(Q.kCGHIDEventTap, down)
+            Q.CGEventPost(Q.kCGHIDEventTap, up)
+
+    def _symbolic_hotkey(
+        self,
+        name: str,
+        profile: TrackpadProfile | None,
+        default_keycode: int,
+        default_flags: int,
+    ) -> None:
+        if profile and name in profile.symbolic_hotkeys:
+            params = profile.symbolic_hotkeys[name].get("parameters")
+            if isinstance(params, list) and len(params) >= 3:
+                try:
+                    kc = int(params[1])
+                    fl = int(params[2])
+                    if 0 <= kc < 200:
+                        self._post_keycode(kc, fl)
+                        return
+                except (TypeError, ValueError):
+                    pass
+        self._post_keycode(default_keycode, default_flags)
+
+    def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None:
+        ctrl = MOD_FLAG_MAP["ctrl"]
+        cmd = MOD_FLAG_MAP["cmd"]
+        if name == "mission_control":
+            self._symbolic_hotkey("mission_control", profile, KEYCODES["up"], ctrl)
+        elif name == "app_expose":
+            self._symbolic_hotkey("app_expose", profile, KEYCODES["down"], ctrl)
+        elif name == "space_left":
+            self._symbolic_hotkey("space_left", profile, KEYCODES["left"], ctrl)
+        elif name == "space_right":
+            self._symbolic_hotkey("space_right", profile, KEYCODES["right"], ctrl)
+        elif name == "show_desktop":
+            self._symbolic_hotkey("show_desktop", profile, KEYCODES["f11"], 0)
+        elif name == "launchpad":
+            # On macOS 26+, Launchpad is replaced by Apps (/System/Applications/Apps.app).
+            major = profile.macos_major_version if profile else 0
+            app = "Apps" if major >= 26 else "Launchpad"
+            subprocess.Popen(["/usr/bin/open", "-a", app], shell=False)
+        elif name == "lookup":
+            self.key("d", ["cmd", "ctrl"])
+        elif name == "nav_back":
+            self.key("[", ["cmd"])
+        elif name == "nav_forward":
+            self.key("]", ["cmd"])
+        elif name == "zoom_in":
+            self.key("=", ["cmd"])
+        elif name == "zoom_out":
+            self.key("-", ["cmd"])
+        else:
+            raise ValueError(f"Unsupported gesture: {name}")
+        _ = cmd
+
+    def _snapshot_pasteboard(self) -> list[list[tuple[str, Any]]]:
+        pb = self._AppKit.NSPasteboard.generalPasteboard()
+        snapshot: list[list[tuple[str, Any]]] = []
+        items = pb.pasteboardItems() or []
+        for item in items:
+            entries: list[tuple[str, Any]] = []
+            for ptype in item.types() or []:
+                data = item.dataForType_(ptype)
+                if data is not None:
+                    entries.append((str(ptype), bytes(data)))
+            if entries:
+                snapshot.append(entries)
+        return snapshot
+
+    def _restore_pasteboard(self, snapshot: list[list[tuple[str, Any]]]) -> None:
+        pb = self._AppKit.NSPasteboard.generalPasteboard()
+        pb.clearContents()
+        if not snapshot:
+            return
+        NSData = self._AppKit.NSData
+        NSPasteboardItem = self._AppKit.NSPasteboardItem
+        new_items = []
+        for entries in snapshot:
+            item = NSPasteboardItem.alloc().init()
+            for ptype, raw in entries:
+                nsdata = NSData.dataWithBytes_length_(raw, len(raw))
+                item.setData_forType_(nsdata, ptype)
+            new_items.append(item)
+        pb.writeObjects_(new_items)
+
+    def type_text(self, value: str, enter: bool = False) -> None:
+        if not value:
+            if enter:
+                self.key("return")
+            return
+        with self._paste_lock:
+            pb = self._AppKit.NSPasteboard.generalPasteboard()
+            snapshot = self._snapshot_pasteboard()
+            try:
+                pb.clearContents()
+                pb.setString_forType_(value, self._AppKit.NSPasteboardTypeString)
+                self.key("v", ["cmd"])
+                if enter:
+                    time.sleep(0.03)
+                    self.key("return")
+                time.sleep(CLIPBOARD_RESTORE_DELAY_SEC)
+            finally:
+                try:
+                    self._restore_pasteboard(snapshot)
+                except Exception:
+                    logger.warning("Failed to restore clipboard after text paste")
+
+    def type_unlock_secret(self, password: str) -> None:
+        # Type directly into lock screen without touching clipboard or logging.
+        try:
+            self._post_unicode(password)
+            time.sleep(0.04)
+            self._post_keycode(KEYCODES["return"])
+        finally:
+            del password
+
+    def release_all(self) -> None:
+        for btn in list(self._held_buttons):
+            try:
+                self.mouse_up(btn)
+            except Exception:
+                logger.warning("Failed to release mouse button %s", btn)
+
+
+class InputController:
+    """High-level input controller wrapping either Native or DryRun backend."""
+
+    def __init__(self, *, dry_run: bool = False) -> None:
+        self.dry_run = dry_run
+        self.backend: InputBackend = DryRunInputBackend() if dry_run else NativeInputBackend()
+
+    def move_rel(self, dx: float, dy: float) -> None:
+        self.backend.move_rel(float(dx), float(dy))
+
+    def move_abs(self, nx: float, ny: float, display_id: int | None = None) -> None:
+        self.backend.move_abs(float(nx), float(ny), display_id)
+
+    def click(self, btn: str = "left", count: int = 1) -> None:
+        if btn not in VALID_BUTTONS:
+            raise ValueError(f"Invalid button: {btn}")
+        self.backend.click(btn, int(count))
+
+    def mouse_down(self, btn: str = "left") -> None:
+        if btn not in VALID_BUTTONS:
+            raise ValueError(f"Invalid button: {btn}")
+        self.backend.mouse_down(btn)
+
+    def mouse_up(self, btn: str = "left") -> None:
+        if btn not in VALID_BUTTONS:
+            raise ValueError(f"Invalid button: {btn}")
+        self.backend.mouse_up(btn)
+
+    def scroll(self, dx: float, dy: float) -> None:
+        self.backend.scroll(float(dx), float(dy))
+
+    def key(self, key: str, mods: list[str] | None = None) -> None:
+        self.backend.key(key, mods)
+
+    def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None:
+        if name not in VALID_GESTURES:
+            raise ValueError(f"Invalid gesture: {name}")
+        self.backend.gesture(name, profile)
+
+    def type_text(self, value: str, enter: bool = False) -> None:
+        self.backend.type_text(value, bool(enter))
+
+    def type_unlock_secret(self, password: str) -> None:
+        self.backend.type_unlock_secret(password)
+
+    def release_all(self) -> None:
+        self.backend.release_all()

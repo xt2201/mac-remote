@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+PY_BIN="${PYTHON_BIN:-}"
+if [[ -z "$PY_BIN" ]]; then
+  for cand in /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 /opt/homebrew/bin/python3 python3; do
+    if command -v "$cand" >/dev/null 2>&1; then
+      PY_BIN="$(command -v "$cand")"
+      break
+    fi
+  done
+fi
+
+if [[ -z "$PY_BIN" ]]; then
+  echo "ERROR: Python 3.11+ not found." >&2
+  exit 1
+fi
+
+echo "==> Using Python: $PY_BIN ($("$PY_BIN" --version))"
+
+if ! command -v swiftc >/dev/null 2>&1; then
+  echo "ERROR: swiftc not found. Install Xcode Command Line Tools: xcode-select --install" >&2
+  exit 1
+fi
+
+if [[ ! -d ".venv" ]]; then
+  echo "==> Creating .venv"
+  "$PY_BIN" -m venv .venv
+fi
+
+echo "==> Installing Python dependencies"
+if [[ -f "requirements.lock" && "${USE_LOCK:-1}" == "1" ]]; then
+  .venv/bin/pip install --upgrade pip >/dev/null
+  .venv/bin/pip install -r requirements.lock
+else
+  .venv/bin/pip install --upgrade pip >/dev/null
+  .venv/bin/pip install -r requirements.txt
+fi
+
+echo "==> Building Swift capture helper"
+mkdir -p build
+swiftc -O daemon/capture_helper.swift -o build/macremote-capture
+
+SIGN_ID="${CODESIGN_IDENTITY:-}"
+if [[ -z "$SIGN_ID" ]]; then
+  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/MacRemote/{print $2; exit}' || true)"
+fi
+if [[ -n "$SIGN_ID" ]]; then
+  echo "==> Signing helper with identity: $SIGN_ID"
+  codesign --force --sign "$SIGN_ID" build/macremote-capture
+else
+  echo "==> Signing helper ad-hoc (-); note: TCC may re-prompt after rebuilds."
+  codesign --force --sign - build/macremote-capture
+fi
+
+echo "==> Generating PWA icon.png (if missing)"
+if [[ ! -f "web/icon.png" ]]; then
+  .venv/bin/python - <<'PY'
+from PIL import Image, ImageDraw
+img = Image.new("RGBA", (512, 512), (11, 13, 16, 255))
+d = ImageDraw.Draw(img)
+d.rounded_rectangle([86, 128, 426, 340], radius=24, outline=(10, 132, 255, 255), width=24)
+d.line([56, 368, 456, 368], fill=(229, 233, 240, 255), width=24)
+d.ellipse([220, 198, 292, 270], fill=(90, 200, 250, 255))
+img.save("web/icon.png", "PNG")
+PY
+fi
+
+mkdir -p daemon
+chmod 700 daemon
+
+if [[ ! -f "daemon/.env" ]]; then
+  echo "==> Creating daemon/.env with fresh token"
+  TOKEN="$(openssl rand -hex 24)"
+  cat > daemon/.env <<EOF
+HOST=127.0.0.1
+PORT=${MACREMOTE_PORT:-8765}
+MAC_REMOTE_TOKEN=${TOKEN}
+ALLOWED_ORIGINS=
+ENABLE_UNLOCK=1
+ENABLE_PRIVACY_DIM=1
+ENABLE_KEEP_QUIET=1
+ENABLE_AUDIO=1
+ENABLE_WATCH=0
+MACREMOTE_DRY_RUN=0
+EOF
+  chmod 600 daemon/.env
+fi
+
+echo "==> Setup complete."
+echo "Run ./scripts/doctor.sh to check permissions & Tailscale."
+
+# Print QR pairing URL (uses fragment #token= so token is never sent in HTTP requests)
+if [[ -t 1 ]] && command -v tailscale >/dev/null 2>&1; then
+  TS_HOST="$(tailscale status --json 2>/dev/null | .venv/bin/python -c 'import sys,json; d=json.load(sys.stdin); print((d.get("Self",{}).get("DNSName") or "").rstrip("."))' 2>/dev/null || true)"
+  if [[ -n "$TS_HOST" ]]; then
+    .venv/bin/python - "$TS_HOST" <<'PY'
+import sys
+from pathlib import Path
+from dotenv import dotenv_values
+import qrcode
+
+host = sys.argv[1]
+env = dotenv_values(Path("daemon/.env"))
+tok = env.get("MAC_REMOTE_TOKEN", "")
+if not tok:
+    sys.exit(0)
+url = f"https://{host}/#token={tok}"
+print(f"\nPairing URL (fragment kept local, never logged by server):\n  https://{host}/#token=<REDACTED>")
+qr = qrcode.QRCode(border=1)
+qr.add_data(url)
+qr.make(fit=True)
+qr.print_ascii(invert=True)
+PY
+  fi
+fi

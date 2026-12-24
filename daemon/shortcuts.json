@@ -1,0 +1,86 @@
+{
+  "shortcuts": [
+    {
+      "id": "open_finder",
+      "label": "Finder",
+      "icon": "folder",
+      "group": "Apps",
+      "type": "app",
+      "target": "Finder"
+    },
+    {
+      "id": "open_safari",
+      "label": "Safari",
+      "icon": "compass",
+      "group": "Apps",
+      "type": "app",
+      "target": "Safari"
+    },
+    {
+      "id": "open_terminal",
+      "label": "Terminal",
+      "icon": "terminal",
+      "group": "Apps",
+      "type": "app",
+      "target": "Terminal"
+    },
+    {
+      "id": "open_notes",
+      "label": "Notes",
+      "icon": "note",
+      "group": "Apps",
+      "type": "app",
+      "target": "Notes"
+    },
+    {
+      "id": "spotlight",
+      "label": "Spotlight",
+      "icon": "search",
+      "group": "System",
+      "type": "hotkey",
+      "key": "space",
+      "mods": ["cmd"]
+    },
+    {
+      "id": "screenshot",
+      "label": "Screenshot",
+      "icon": "camera",
+      "group": "System",
+      "type": "hotkey",
+      "key": "4",
+      "mods": ["cmd", "shift"]
+    },
+    {
+      "id": "play_pause",
+      "label": "Play/Pause",
+      "icon": "play",
+      "group": "Media",
+      "type": "command",
+      "argv": ["/usr/bin/osascript", "-e", "tell application \"System Events\" to key code 16"]
+    },
+    {
+      "id": "vol_mute_toggle",
+      "label": "Mute Toggle",
+      "icon": "mute",
+      "group": "Media",
+      "type": "command",
+      "argv": ["/usr/bin/osascript", "-e", "set volume output muted not (output muted of (get volume settings))"]
+    },
+    {
+      "id": "vol_down",
+      "label": "Vol -",
+      "icon": "voldown",
+      "group": "Media",
+      "type": "command",
+      "argv": ["/usr/bin/osascript", "-e", "set v to output volume of (get volume settings)", "-e", "if v > 10 then", "-e", "set volume output volume (v - 10)", "-e", "else", "-e", "set volume output volume 0", "-e", "end if"]
+    },
+    {
+      "id": "vol_up",
+      "label": "Vol +",
+      "icon": "volup",
+      "group": "Media",
+      "type": "command",
+      "argv": ["/usr/bin/osascript", "-e", "set v to output volume of (get volume settings)", "-e", "if v < 90 then", "-e", "set volume output volume (v + 10)", "-e", "else", "-e", "set volume output volume 100", "-e", "end if"]
+    }
+  ]
+}

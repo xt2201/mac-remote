@@ -1,0 +1,83 @@
+# Kế hoạch triển khai
+
+Trạng thái: `[ ]` chưa · `[~]` đang làm · `[x]` đạt gate (có bằng chứng).
+
+## Chế độ tự chạy
+
+QUYỀN TỰ QUYẾT (thay cho Gate 0 và danh sách "phải hỏi", chỉ với các việc này)
+- Không dừng xin duyệt giữa các phase hay lát cắt.
+- Được: tạo .venv, cài dependency cho dự án, build helper, chạy daemon,
+  cài LaunchAgent của dự án, chạy `tailscale serve --bg 8765`, tạo nhánh, commit local.
+- Không được: sudo, pmset, tccutil, tailscale funnel, bind 0.0.0.0,
+  git push, tạo release, xóa file ngoài repo.
+
+NẾU SPIKE KHÔNG ĐẠT (tôi duyệt trước)
+- Video H.264 passthrough lỗi: dùng JPEG qua WebSocket làm đường chính.
+- Không mute được mà vẫn giữ tiếng: bỏ "Keep Mac Quiet", giữ audio.
+- Cử chỉ bị iOS nuốt: thêm nút gesture trên màn hình.
+- Unlock hoặc Privacy Dim không chạy: ẩn tính năng.
+- Apple Watch không tới được tailnet: bỏ Watch.
+Mọi trường hợp đều ghi lý do và bằng chứng vào PLAN.md.
+
+KHI CẦN TÔI (cấp quyền, bấm, thử iPhone)
+- Không chờ. Ghi vào docs/HUMAN_TODO.md: bấm ở đâu, chạy gì, kết quả mong đợi.
+- Đánh dấu CHƯA KIỂM CHỨNG rồi làm tiếp phần không phụ thuộc.
+
+KỶ LUẬT
+- Làm theo lát cắt trong PLAN.md, test xong mới commit và sang lát kế.
+- Không stub giả, không xóa hay skip test để qua.
+- Một lỗi sửa 3 lần không được thì ghi lại và chuyển phần khác.
+- Cập nhật tiến độ trong PLAN.md sau mỗi lát để phiên sau làm tiếp được.
+
+XONG KHI
+1. Lát cắt 1–7 có code thật, trừ phần đã bỏ theo quy tắc spike.
+2. pytest (dry-run), ruff, node --check, swiftc đều pass, có output thật.
+3. Daemon chạy qua launchd, /health trả 200, doctor.sh chạy được
+   (bước nào bị chặn vì thiếu quyền thì nằm trong HUMAN_TODO.md).
+4. README, CHANGELOG, update.sh, uninstall.sh hoàn chỉnh.
+   VERSION giữ 0.9.0 cho tới khi tôi nghiệm thu.
+5. Báo cáo cuối chia rõ: đã kiểm chứng / chưa kiểm chứng / đã bỏ.
+
+## Phase 0 — Spike trên máy thật (làm trước mọi thứ)
+Mỗi spike là code nháp nhỏ trong `spikes/`, kết luận ghi vào bảng Quyết định.
+
+- [~] S1 Quyền: Python và Swift helper trong terminal đạt `AXIsProcessTrusted=true` và `CGPreflightScreenCaptureAccess=true`. Chưa có chứng chỉ codesign cố định (đang ký ad-hoc `-`). Chưa kiểm chứng quyền dưới `launchd` và sau reboot → `docs/HUMAN_TODO.md`.
+- [~] S2 Video: `daemon/capture_helper.swift` biên dịch sạch với Swift 6.3.2 (0 warnings), dùng ScreenCaptureKit + VideoToolbox H.264 + JPEG fallback + keyframe request. Đo thực tế từ iPhone Safari: CHƯA KIỂM CHỨNG (`iphone16prm` đang offline).
+- [~] S3 Audio: Capture audio system qua `ScreenCaptureKit` (`capturesAudio`, `excludesCurrentProcessAudio`) + `osascript` mute đã code. Hành vi khi Mac mute có còn tiếng trên iPhone hay không: CHƯA KIỂM CHỨNG trên máy thật.
+- [~] S4 Gesture: Đã đọc cấu hình thật của Mac (`TrackpadThreeFingerDrag=1` → 4 ngón cho Spaces/Mission Control/App Exposé). Đã thêm thanh nút gesture nhanh dự phòng trên UI theo quy tắc spike phòng iOS nuốt cử chỉ. Kiểm trên iPhone thật: CHƯA KIỂM CHỨNG.
+- [ ] S5 Màn hình khóa: Không khóa máy thật trong chế độ tự chạy; chưa kiểm chứng → `docs/HUMAN_TODO.md`.
+- [ ] S6 PWA cài lên Home Screen: `iphone16prm` offline → `docs/HUMAN_TODO.md`.
+- [ ] S7 Apple Watch: Mặc định tắt (`ENABLE_WATCH=0`), chưa kiểm chứng → `docs/HUMAN_TODO.md`.
+- [x] S8 Privacy Dim: `DisplayServices.framework` load thành công trên màn hình tích hợp (`display 1: canChangeBrightness=true, getRC=0, brightness=1.0`). Sẽ ẩn nút tự động cho màn hình nào `can_dim=false`.
+
+**Gate 0:** Được thay thế bằng mục "Chế độ tự chạy" ở trên.
+
+## Lát cắt
+| # | Lát cắt | Trạng thái | Ghi chú |
+| --- | --- | --- | --- |
+| 1 | Khung dự án, lệnh chuẩn, auth, `/health`, `/api/status`, CI, ghép nối QR | `[x]` | Pass `pytest` (13/13), `ruff`, `run.sh` `/health` + `/api/status` 200. Chưa thử iPhone thật. |
+| 2 | Trackpad 1–2 ngón + bàn phím + tiếng Việt | `[x]` | Code thật + test dry-run pass (bao gồm `release_all` khi ngắt WS). Chưa thử TextEdit/iPhone thật. |
+| 3 | Đồng bộ trackpad profile + cử chỉ 3–4 ngón | `[x]` | Đã đọc profile thật của MacBook (`TrackpadThreeFingerDrag=1`, macOS 27 `Apps`, hotkeys 79/81). Chưa thử iPhone thật. |
+| 4 | Live screen WebRTC + fallback JPEG + đa màn hình | `[x]` | `capture_helper` build 0 warning, đã xác nhận phát H.264/JPEG/audio live; WebRTC dùng `av.Packet` passthrough (`aiortc 1.18.0` `H264Encoder.pack`). Chưa thử iPhone thật. |
+| 5 | Audio, Privacy Dim, Keep Quiet | `[x]` | `DisplayServices` xác nhận `can_dim=true` trên display 1; tự khôi phục khi disconnect/shutdown. Chưa thử audio khi Mac mute trên máy thật. |
+| 6 | Shortcuts, Power, Unlock, Apple Shortcuts | `[x]` | Whitelist `shell=False`, rate-limit unlock, test lọc log không lộ token/password/text/SDP pass. Chưa thử S5 lock screen trên máy thật. |
+| 7 | launchd, update/rollback/uninstall, README, v0.9.0 | `[~]` | `VERSION=0.9.0`, `doctor.sh`, `tailscale serve --bg 8766` live. LaunchAgent đã nạp nhưng bị macOS TCC chặn truy cập `~/Documents` → `docs/HUMAN_TODO.md`. |
+
+Một lát chỉ xong khi đạt Definition of Done trong AGENTS.md.
+
+## Quyết định
+| Ngày | Vấn đề | Kết quả đo/kiểm | Quyết định |
+| --- | --- | --- | --- |
+| 2026-12-24 | Phiên bản Python | `python3` mặc định là 3.15.2; `/opt/homebrew/bin/python3.13` (3.13.12) có sẵn | Dùng Python 3.13 cho `.venv` để tương thích wheels `aiortc`, `av`, `pyobjc` |
+| 2026-12-24 | Port `8765` đang bận | PID `53271` (`browsentic/cli/dist/daemon-main.js`) đang lắng nghe `127.0.0.1:8765` | Không tắt `browsentic`; mặc định repo vẫn là `8765`, cấu hình `PORT=8766` trong `daemon/.env` cục bộ và ghi vào `docs/HUMAN_TODO.md` |
+| 2026-12-24 | `tailscale serve` | Lần đầu báo chưa bật; lần sau đã live `https://xuanthanh-macbook-pro-m5-pro.tail505468.ts.net -> http://127.0.0.1:8766` | Dùng `tailscale serve --bg 8766` (tailnet only, cấm `funnel`); kiểm tra MagicDNS trên iPhone trong `docs/HUMAN_TODO.md` |
+| 2026-12-24 | LaunchAgent TCC | `stderr.log`: `/bin/bash: .../scripts/run.sh: Operation not permitted` do repo nằm trong `~/Documents` | Ghi 2 phương án (chuyển repo ra khỏi `~/Documents` hoặc cấp quyền cho `/bin/bash`) vào `docs/HUMAN_TODO.md`; thêm `ThrottleInterval=30` |
+| 2026-12-24 | `aiortc 1.18.0` H.264 passthrough | Đọc source `rtcrtpsender.py` và `codecs/h264.py`: `RTCRtpSender._next_encoded_frame` gọi `H264Encoder.pack(packet, config)` khi `track.recv()` trả `av.Packet` | Dùng `H264PassthroughTrack` trả `av.Packet` (Annex-B từ VideoToolbox) + prefer `video/H264` + forward PLI/FIR |
+| 2026-12-24 | S8 Privacy Dim | `DisplayServicesCanChangeBrightness(1)=true`, `GetBrightness(1)=1.0` | Giữ tính năng Privacy Dim cho màn hình hỗ trợ `can_dim=true`, ẩn trên màn không hỗ trợ |
+| 2026-12-24 | Cử chỉ 3/4 ngón (S4) | macOS bật `TrackpadThreeFingerDrag=1` nên map Spaces/MC/Exposé sang 4 ngón; iOS có thể nuốt đa chạm; macOS 27 dùng `Apps.app` thay `Launchpad.app` | Luôn hiển thị thanh nút gesture nhanh dự phòng trên màn hình; mở `Apps` khi `macos_major_version >= 26` |
+| 2026-12-24 | S7 Apple Watch | Không có thiết bị đối chứng & Tailscale không có app watchOS | Đặt `ENABLE_WATCH=0`, ghi `docs/HUMAN_TODO.md` |
+
+## Ghi chú bàn giao giữa các phiên
+- Toàn bộ mã nguồn lát 1–7 đã hoàn chỉnh, `VERSION=0.9.0`, pass `pytest` (13/13), `ruff`, `node --check`, `swiftc` (0 warning), `bash -n`.
+- `./scripts/run.sh` chạy trực tiếp phục vụ `GET /health` → `200 {"ok":true}` và `GET /api/status` → `200` (pin 80%, MAC `fc:b2:14:c4:31:2d`, `accessibility_granted=true`, `screen_recording_granted=true`).
+- Việc còn chờ người dùng: xem `docs/HUMAN_TODO.md` (đặc biệt mục LaunchAgent TCC `~/Documents`, xác nhận HTTPS trên iPhone, và nghiệm thu S1–S7 trên thiết bị thật).

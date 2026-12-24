@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**", "fix/**"]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: macos-latest
+    env:
+      MACREMOTE_DRY_RUN: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          if [ -f requirements.lock ]; then
+            .venv/bin/pip install -r requirements.lock
+          else
+            .venv/bin/pip install -r requirements.txt
+          fi
+
+      - name: Lint and format check
+        run: |
+          .venv/bin/ruff check .
+          .venv/bin/ruff format --check .
+
+      - name: Run pytest (dry-run)
+        run: .venv/bin/pytest -q
+
+      - name: Check JavaScript syntax
+        run: |
+          for f in web/*.js; do
+            node --check "$f"
+          done
+
+      - name: Validate JSON files
+        run: |
+          python -m json.tool daemon/shortcuts.json > /dev/null
+          python -m json.tool web/manifest.json > /dev/null
+
+      - name: Build Swift capture helper
+        run: |
+          mkdir -p build
+          swiftc -O daemon/capture_helper.swift -o build/macremote-capture
+
+      - name: Secret scan (basic)
+        run: |
+          if git grep -nE 'MAC_REMOTE_TOKEN=[0-9a-f]{16,}' -- ':!*.example'; then
+            echo "Potential secret committed!"
+            exit 1
+          fi

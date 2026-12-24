@@ -1,0 +1,698 @@
+import AppKit
+import AVFoundation
+import CoreGraphics
+import CoreImage
+import CoreMedia
+import CoreVideo
+import Foundation
+import ScreenCaptureKit
+import VideoToolbox
+
+// MARK: - Binary Framing Protocol (stdout)
+// Header: [type: UInt8][length: UInt32 BE][pts_us: UInt64 BE][payload: length bytes]
+// Types: 0x01 = H.264 delta AU, 0x02 = JPEG frame, 0x03 = PCM s16le 48kHz 2ch,
+//        0x04 = JSON event, 0x05 = H.264 keyframe AU
+
+enum PacketType: UInt8 {
+    case h264Delta = 0x01
+    case jpegFrame = 0x02
+    case audioPCM = 0x03
+    case jsonEvent = 0x04
+    case h264Keyframe = 0x05
+}
+
+final class FrameWriter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let handle = FileHandle.standardOutput
+
+    func write(type: PacketType, ptsUs: UInt64, payload: Data) {
+        var header = Data(capacity: 13)
+        header.append(type.rawValue)
+        var lenBE = UInt32(payload.count).bigEndian
+        withUnsafeBytes(of: &lenBE) { header.append(contentsOf: $0) }
+        var ptsBE = ptsUs.bigEndian
+        withUnsafeBytes(of: &ptsBE) { header.append(contentsOf: $0) }
+
+        lock.lock()
+        defer { lock.unlock() }
+        handle.write(header)
+        if !payload.isEmpty {
+            handle.write(payload)
+        }
+    }
+
+    func writeJSON(_ dict: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: dict, options: []) else {
+            return
+        }
+        write(type: .jsonEvent, ptsUs: 0, payload: data)
+    }
+}
+
+// MARK: - DisplayServices Brightness Helper (Privacy Dim)
+
+final class DisplayBrightness {
+    private typealias CanChangeFn = @convention(c) (CGDirectDisplayID) -> Bool
+    private typealias GetFn = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
+    private typealias SetFn = @convention(c) (CGDirectDisplayID, Float) -> Int32
+
+    private var handle: UnsafeMutableRawPointer?
+    private var canFn: CanChangeFn?
+    private var getFn: GetFn?
+    private var setFn: SetFn?
+
+    init() {
+        if let h = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY) {
+            handle = h
+            if let s = dlsym(h, "DisplayServicesCanChangeBrightness") {
+                canFn = unsafeBitCast(s, to: CanChangeFn.self)
+            }
+            if let s = dlsym(h, "DisplayServicesGetBrightness") {
+                getFn = unsafeBitCast(s, to: GetFn.self)
+            }
+            if let s = dlsym(h, "DisplayServicesSetBrightness") {
+                setFn = unsafeBitCast(s, to: SetFn.self)
+            }
+        }
+    }
+
+    deinit {
+        if let h = handle {
+            dlclose(h)
+        }
+    }
+
+    func canChange(displayID: CGDirectDisplayID) -> Bool {
+        guard let canFn, setFn != nil, getFn != nil else { return false }
+        return canFn(displayID)
+    }
+
+    func get(displayID: CGDirectDisplayID) -> Float? {
+        guard let getFn, canChange(displayID: displayID) else { return nil }
+        var val: Float = 0
+        guard getFn(displayID, &val) == 0 else { return nil }
+        return max(0.0, min(1.0, val))
+    }
+
+    func set(displayID: CGDirectDisplayID, value: Float) -> Bool {
+        guard let setFn, canChange(displayID: displayID) else { return false }
+        let clamped = max(0.0, min(1.0, value))
+        return setFn(displayID, clamped) == 0
+    }
+}
+
+// MARK: - H.264 VideoToolbox Encoder
+
+final class H264Encoder: @unchecked Sendable {
+    private var session: VTCompressionSession?
+    private var width: Int32 = 0
+    private var height: Int32 = 0
+    private var bitrate: Int = 4_000_000
+    private var fps: Int = 30
+    private var forceKeyframe: Bool = true
+    private let writer: FrameWriter
+    private let lock = NSLock()
+    private static let startCode = Data([0x00, 0x00, 0x00, 0x01])
+
+    init(writer: FrameWriter) {
+        self.writer = writer
+    }
+
+    deinit {
+        teardown()
+    }
+
+    func requestKeyframe() {
+        lock.lock()
+        forceKeyframe = true
+        lock.unlock()
+    }
+
+    func configure(width: Int32, height: Int32, fps: Int, bitrate: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        // Make dimensions even for H.264 YUV420
+        let w = max(2, width & ~1)
+        let h = max(2, height & ~1)
+        if session != nil && w == self.width && h == self.height {
+            self.fps = fps
+            self.bitrate = bitrate
+            if let s = session {
+                VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrate))
+                VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
+            }
+            return
+        }
+        teardownLocked()
+        self.width = w
+        self.height = h
+        self.fps = fps
+        self.bitrate = bitrate
+        self.forceKeyframe = true
+
+        var newSession: VTCompressionSession?
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        let status = VTCompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            width: w,
+            height: h,
+            codecType: kCMVideoCodecType_H264,
+            encoderSpecification: nil,
+            imageBufferAttributes: nil,
+            compressedDataAllocator: nil,
+            outputCallback: h264OutputCallback,
+            refcon: refcon,
+            compressionSessionOut: &newSession
+        )
+        guard status == noErr, let s = newSession else {
+            writer.writeJSON(["event": "error", "message": "VTCompressionSessionCreate failed: \(status)"])
+            return
+        }
+
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Baseline_AutoLevel)
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrate))
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: max(fps * 2, 30)))
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 2.0))
+        VTCompressionSessionPrepareToEncodeFrames(s)
+        session = s
+    }
+
+    func encode(pixelBuffer: CVPixelBuffer, pts: CMTime, duration: CMTime) {
+        lock.lock()
+        guard let s = session else {
+            lock.unlock()
+            return
+        }
+        let kf = forceKeyframe
+        forceKeyframe = false
+        lock.unlock()
+
+        var frameProps: CFDictionary?
+        if kf {
+            frameProps = [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary
+        }
+        VTCompressionSessionEncodeFrame(
+            s,
+            imageBuffer: pixelBuffer,
+            presentationTimeStamp: pts,
+            duration: duration,
+            frameProperties: frameProps,
+            sourceFrameRefcon: nil,
+            infoFlagsOut: nil
+        )
+    }
+
+    func handleEncodedSample(status: OSStatus, sampleBuffer: CMSampleBuffer?) {
+        guard status == noErr, let sampleBuffer else { return }
+        guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
+
+        var isKeyframe = false
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[CFString: Any]],
+           let first = attachments.first {
+            let notSync = (first[kCMSampleAttachmentKey_NotSync] as? Bool) ?? false
+            isKeyframe = !notSync
+        }
+
+        var annexB = Data()
+
+        // Prepend SPS/PPS on keyframes so any client can decode immediately.
+        if isKeyframe, let fmt = CMSampleBufferGetFormatDescription(sampleBuffer) {
+            var paramCount: Int = 0
+            if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                fmt, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil,
+                parameterSetCountOut: &paramCount, nalUnitHeaderLengthOut: nil
+            ) == noErr {
+                for idx in 0..<paramCount {
+                    var ptr: UnsafePointer<UInt8>?
+                    var size: Int = 0
+                    if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                        fmt, parameterSetIndex: idx, parameterSetPointerOut: &ptr, parameterSetSizeOut: &size,
+                        parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil
+                    ) == noErr, let ptr, size > 0 {
+                        annexB.append(Self.startCode)
+                        annexB.append(ptr, count: size)
+                    }
+                }
+            }
+        }
+
+        guard let dataBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
+        var totalLength: Int = 0
+        var dataPointer: UnsafeMutablePointer<Int8>?
+        guard CMBlockBufferGetDataPointer(dataBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &totalLength, dataPointerOut: &dataPointer) == noErr,
+              let dataPointer, totalLength > 0 else { return }
+
+        var offset = 0
+        let avccHeaderLen = 4
+        while offset + avccHeaderLen <= totalLength {
+            var naluLenBE: UInt32 = 0
+            memcpy(&naluLenBE, dataPointer.advanced(by: offset), avccHeaderLen)
+            let naluLen = Int(UInt32(bigEndian: naluLenBE))
+            offset += avccHeaderLen
+            if naluLen <= 0 || offset + naluLen > totalLength { break }
+            annexB.append(Self.startCode)
+            dataPointer.advanced(by: offset).withMemoryRebound(to: UInt8.self, capacity: naluLen) { ptr in
+                annexB.append(ptr, count: naluLen)
+            }
+            offset += naluLen
+        }
+
+        if annexB.isEmpty { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let ptsUs: UInt64 = pts.isValid && !pts.isIndefinite ? UInt64(max(0.0, CMTimeGetSeconds(pts) * 1_000_000.0)) : 0
+        writer.write(type: isKeyframe ? .h264Keyframe : .h264Delta, ptsUs: ptsUs, payload: annexB)
+    }
+
+    private func teardownLocked() {
+        if let s = session {
+            VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: .invalid)
+            VTCompressionSessionInvalidate(s)
+            session = nil
+        }
+    }
+
+    func teardown() {
+        lock.lock()
+        teardownLocked()
+        lock.unlock()
+    }
+}
+
+private func h264OutputCallback(
+    outputCallbackRefCon: UnsafeMutableRawPointer?,
+    sourceFrameRefCon: UnsafeMutableRawPointer?,
+    status: OSStatus,
+    infoFlags: VTEncodeInfoFlags,
+    sampleBuffer: CMSampleBuffer?
+) {
+    guard let refCon = outputCallbackRefCon else { return }
+    let encoder = Unmanaged<H264Encoder>.fromOpaque(refCon).takeUnretainedValue()
+    encoder.handleEncodedSample(status: status, sampleBuffer: sampleBuffer)
+}
+
+// MARK: - Capture Engine
+
+struct CaptureConfig {
+    var displayID: CGDirectDisplayID = CGMainDisplayID()
+    var fps: Int = 30
+    var bitrate: Int = 4_000_000
+    var scale: Double = 0.75
+    var jpegQuality: Double = 0.65
+    var jpegFps: Int = 12
+    var videoMode: String = "both" // "h264", "jpeg", "both"
+    var audio: Bool = false
+}
+
+final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let writer: FrameWriter
+    private let brightness = DisplayBrightness()
+    private let encoder: H264Encoder
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private let videoQueue = DispatchQueue(label: "macremote.capture.video", qos: .userInteractive)
+    private let audioQueue = DispatchQueue(label: "macremote.capture.audio", qos: .userInteractive)
+    private var stream: SCStream?
+    private var config = CaptureConfig()
+    private var lastJpegTime: TimeInterval = 0
+    private var running = false
+    private let configLock = NSLock()
+    private var colorSpace = CGColorSpaceCreateDeviceRGB()
+
+    init(writer: FrameWriter) {
+        self.writer = writer
+        self.encoder = H264Encoder(writer: writer)
+        super.init()
+    }
+
+    func listDisplays() -> [[String: Any]] {
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(0, nil, &count)
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetActiveDisplayList(count, &ids, &count)
+        let mainID = CGMainDisplayID()
+        return ids.map { did in
+            let bounds = CGDisplayBounds(did)
+            let isBuiltin = CGDisplayIsBuiltin(did) != 0
+            let name = isBuiltin ? "Built-in Display" : "External Display \(did)"
+            return [
+                "id": Int(did),
+                "name": name,
+                "width": Int(bounds.width),
+                "height": Int(bounds.height),
+                "primary": did == mainID,
+                "builtin": isBuiltin,
+                "can_dim": brightness.canChange(displayID: did),
+                "brightness": brightness.get(displayID: did) as Any,
+            ]
+        }
+    }
+
+    func getBrightness(displayID: CGDirectDisplayID) -> [String: Any] {
+        let can = brightness.canChange(displayID: displayID)
+        let val = brightness.get(displayID: displayID)
+        return [
+            "event": "brightness",
+            "display_id": Int(displayID),
+            "can_dim": can,
+            "value": val as Any,
+        ]
+    }
+
+    func setBrightness(displayID: CGDirectDisplayID, value: Float) -> [String: Any] {
+        let ok = brightness.set(displayID: displayID, value: value)
+        return [
+            "event": "brightness_set",
+            "display_id": Int(displayID),
+            "ok": ok,
+            "value": value,
+        ]
+    }
+
+    func requestKeyframe() {
+        encoder.requestKeyframe()
+    }
+
+    func startOrReconfigure(_ newConfig: CaptureConfig) async {
+        let needRestart = configLock.withLock {
+            let restart = !running || config.displayID != newConfig.displayID || config.audio != newConfig.audio
+            config = newConfig
+            return restart
+        }
+
+        if !needRestart, let stream {
+            let bounds = CGDisplayBounds(newConfig.displayID)
+            let w = max(320, Int((bounds.width * newConfig.scale).rounded()) & ~1)
+            let h = max(200, Int((bounds.height * newConfig.scale).rounded()) & ~1)
+            let scCfg = SCStreamConfiguration()
+            scCfg.width = w
+            scCfg.height = h
+            scCfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, newConfig.fps)))
+            scCfg.queueDepth = 3
+            scCfg.showsCursor = true
+            scCfg.pixelFormat = kCVPixelFormatType_32BGRA
+            scCfg.capturesAudio = newConfig.audio
+            scCfg.excludesCurrentProcessAudio = true
+            scCfg.sampleRate = 48000
+            scCfg.channelCount = 2
+            encoder.configure(width: Int32(w), height: Int32(h), fps: newConfig.fps, bitrate: newConfig.bitrate)
+            do {
+                try await stream.updateConfiguration(scCfg)
+                writer.writeJSON(["event": "reconfigured", "display_id": Int(newConfig.displayID), "width": w, "height": h, "fps": newConfig.fps])
+                return
+            } catch {
+                // Fall through to full restart.
+            }
+        }
+
+        await stop()
+
+        guard CGPreflightScreenCaptureAccess() else {
+            writer.writeJSON(["event": "error", "code": "no_screen_recording_permission", "message": "Screen Recording permission not granted"])
+            return
+        }
+
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = content.displays.first(where: { $0.displayID == newConfig.displayID }) ?? content.displays.first else {
+                writer.writeJSON(["event": "error", "code": "no_display", "message": "No active display found"])
+                return
+            }
+
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let w = max(320, Int((Double(display.width) * newConfig.scale).rounded()) & ~1)
+            let h = max(200, Int((Double(display.height) * newConfig.scale).rounded()) & ~1)
+
+            let scCfg = SCStreamConfiguration()
+            scCfg.width = w
+            scCfg.height = h
+            scCfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, newConfig.fps)))
+            scCfg.queueDepth = 3
+            scCfg.showsCursor = true
+            scCfg.pixelFormat = kCVPixelFormatType_32BGRA
+            scCfg.capturesAudio = newConfig.audio
+            scCfg.excludesCurrentProcessAudio = true
+            scCfg.sampleRate = 48000
+            scCfg.channelCount = 2
+
+            encoder.configure(width: Int32(w), height: Int32(h), fps: newConfig.fps, bitrate: newConfig.bitrate)
+
+            let scStream = SCStream(filter: filter, configuration: scCfg, delegate: self)
+            try scStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: videoQueue)
+            if newConfig.audio {
+                try scStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
+            }
+            try await scStream.startCapture()
+
+            configLock.withLock {
+                self.stream = scStream
+                self.running = true
+            }
+
+            writer.writeJSON([
+                "event": "started",
+                "display_id": Int(display.displayID),
+                "width": w,
+                "height": h,
+                "fps": newConfig.fps,
+                "audio": newConfig.audio,
+            ])
+        } catch {
+            writer.writeJSON(["event": "error", "code": "capture_start_failed", "message": error.localizedDescription])
+        }
+    }
+
+    func stop() async {
+        let active = configLock.withLock {
+            let current = stream
+            stream = nil
+            running = false
+            return current
+        }
+        if let active {
+            try? await active.stopCapture()
+        }
+        encoder.teardown()
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        writer.writeJSON(["event": "stream_stopped", "message": error.localizedDescription])
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
+        guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
+
+        switch outputType {
+        case .screen:
+            handleVideoSample(sampleBuffer)
+        case .audio:
+            handleAudioSample(sampleBuffer)
+        case .microphone:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    private func handleVideoSample(_ sampleBuffer: CMSampleBuffer) {
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        configLock.lock()
+        let mode = config.videoMode
+        let jpegQuality = config.jpegQuality
+        let jpegFps = max(1, config.jpegFps)
+        let fps = max(1, config.fps)
+        configLock.unlock()
+
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let ptsUs: UInt64 = pts.isValid && !pts.isIndefinite ? UInt64(max(0.0, CMTimeGetSeconds(pts) * 1_000_000.0)) : 0
+
+        if mode == "h264" || mode == "both" {
+            let duration = CMTime(value: 1, timescale: CMTimeScale(fps))
+            encoder.encode(pixelBuffer: pixelBuffer, pts: pts, duration: duration)
+        }
+
+        if mode == "jpeg" || mode == "both" {
+            let now = CACurrentMediaTime()
+            if now - lastJpegTime >= (1.0 / Double(jpegFps)) {
+                lastJpegTime = now
+                let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+                let opts: [CIImageRepresentationOption: Any] = [
+                    kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: jpegQuality
+                ]
+                if let jpeg = ciContext.jpegRepresentation(of: ciImage, colorSpace: colorSpace, options: opts) {
+                    writer.write(type: .jpegFrame, ptsUs: ptsUs, payload: jpeg)
+                }
+            }
+        }
+    }
+
+    private func handleAudioSample(_ sampleBuffer: CMSampleBuffer) {
+        guard let fmtDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(fmtDesc) else { return }
+        let asbd = asbdPtr.pointee
+        let frames = CMSampleBufferGetNumSamples(sampleBuffer)
+        if frames <= 0 { return }
+
+        guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
+        var totalLen = 0
+        var rawPtr: UnsafeMutablePointer<Int8>?
+        guard CMBlockBufferGetDataPointer(blockBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &totalLen, dataPointerOut: &rawPtr) == noErr,
+              let rawPtr, totalLen > 0 else { return }
+
+        let channels = Int(asbd.mChannelsPerFrame)
+        let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+        let isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
+
+        // Convert to interleaved 16-bit PCM stereo (or mono duplicated to stereo).
+        let outChannels = 2
+        var pcm = Data(capacity: frames * outChannels * 2)
+
+        if isFloat && asbd.mBitsPerChannel == 32 {
+            let floats = rawPtr.withMemoryRebound(to: Float.self, capacity: totalLen / 4) { $0 }
+            let stride = isNonInterleaved ? frames : 1
+            for i in 0..<frames {
+                for ch in 0..<outChannels {
+                    let srcCh = min(ch, max(0, channels - 1))
+                    let sampleIdx = isNonInterleaved ? (srcCh * stride + i) : (i * channels + srcCh)
+                    let f = sampleIdx < (totalLen / 4) ? floats[sampleIdx] : 0.0
+                    let clamped = max(-1.0, min(1.0, f))
+                    var s16 = Int16(clamped * 32767.0).littleEndian
+                    withUnsafeBytes(of: &s16) { pcm.append(contentsOf: $0) }
+                }
+            }
+        } else if asbd.mBitsPerChannel == 16 && !isFloat {
+            pcm.append(Data(bytes: rawPtr, count: totalLen))
+        } else {
+            return
+        }
+
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let ptsUs: UInt64 = pts.isValid && !pts.isIndefinite ? UInt64(max(0.0, CMTimeGetSeconds(pts) * 1_000_000.0)) : 0
+        writer.write(type: .audioPCM, ptsUs: ptsUs, payload: pcm)
+    }
+}
+
+// MARK: - CLI Entry
+
+func handleOneShotListDisplays() {
+    let writer = FrameWriter()
+    let engine = CaptureEngine(writer: writer)
+    let displays = engine.listDisplays()
+    if let data = try? JSONSerialization.data(withJSONObject: ["displays": displays], options: []),
+       let str = String(data: data, encoding: .utf8) {
+        print(str)
+    }
+}
+
+if CommandLine.arguments.contains("--list-displays") {
+    handleOneShotListDisplays()
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--probe-permissions") {
+    let payload: [String: Any] = [
+        "accessibility": AXIsProcessTrusted(),
+        "screen_recording": CGPreflightScreenCaptureAccess(),
+    ]
+    if let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+       let str = String(data: data, encoding: .utf8) {
+        print(str)
+    }
+    exit(0)
+}
+
+let writer = FrameWriter()
+let engine = CaptureEngine(writer: writer)
+writer.writeJSON(["event": "ready", "screen_recording": CGPreflightScreenCaptureAccess(), "displays": engine.listDisplays()])
+
+let runningLock = NSLock()
+var keepRunning = true
+
+signal(SIGTERM, SIG_IGN)
+signal(SIGINT, SIG_IGN)
+
+let sigTermSrc = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+sigTermSrc.setEventHandler {
+    Task {
+        await engine.stop()
+        exit(0)
+    }
+}
+sigTermSrc.resume()
+
+let sigIntSrc = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+sigIntSrc.setEventHandler {
+    Task {
+        await engine.stop()
+        exit(0)
+    }
+}
+sigIntSrc.resume()
+
+DispatchQueue.global(qos: .userInitiated).async {
+    while let line = readLine(strippingNewline: true) {
+        guard !line.isEmpty,
+              let data = line.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cmd = json["cmd"] as? String else {
+            continue
+        }
+
+        switch cmd {
+        case "list_displays":
+            writer.writeJSON(["event": "displays", "displays": engine.listDisplays()])
+
+        case "request_keyframe":
+            engine.requestKeyframe()
+
+        case "get_brightness":
+            let did = CGDirectDisplayID((json["display_id"] as? Int) ?? Int(CGMainDisplayID()))
+            writer.writeJSON(engine.getBrightness(displayID: did))
+
+        case "set_brightness":
+            let did = CGDirectDisplayID((json["display_id"] as? Int) ?? Int(CGMainDisplayID()))
+            let val = Float((json["value"] as? Double) ?? 1.0)
+            writer.writeJSON(engine.setBrightness(displayID: did, value: val))
+
+        case "configure":
+            var cfg = CaptureConfig()
+            if let v = json["display_id"] as? Int { cfg.displayID = CGDirectDisplayID(v) }
+            if let v = json["fps"] as? Int { cfg.fps = max(1, min(60, v)) }
+            if let v = json["bitrate"] as? Int { cfg.bitrate = max(250_000, min(20_000_000, v)) }
+            if let v = json["scale"] as? Double { cfg.scale = max(0.25, min(1.0, v)) }
+            if let v = json["jpeg_quality"] as? Double { cfg.jpegQuality = max(0.1, min(0.95, v)) }
+            if let v = json["jpeg_fps"] as? Int { cfg.jpegFps = max(1, min(30, v)) }
+            if let v = json["video_mode"] as? String { cfg.videoMode = v }
+            if let v = json["audio"] as? Bool { cfg.audio = v }
+            Task { await engine.startOrReconfigure(cfg) }
+
+        case "stop":
+            runningLock.lock()
+            keepRunning = false
+            runningLock.unlock()
+            Task {
+                await engine.stop()
+                exit(0)
+            }
+            return
+
+        default:
+            writer.writeJSON(["event": "error", "message": "Unknown cmd: \(cmd)"])
+        }
+    }
+
+    // EOF on stdin -> stop cleanly
+    Task {
+        await engine.stop()
+        exit(0)
+    }
+}
+
+while true {
+    runningLock.lock()
+    let alive = keepRunning
+    runningLock.unlock()
+    if !alive { break }
+    RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.25))
+}

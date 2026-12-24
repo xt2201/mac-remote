@@ -1,0 +1,365 @@
+"""Automated dry-run tests covering ACCEPTANCE.md security & contract requirements."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+os.environ["MACREMOTE_DRY_RUN"] = "1"
+
+from daemon.config import PROTOCOL_VERSION, Settings
+from daemon.server import create_app
+from daemon.trackpad_prefs import TrackpadProfile, build_gesture_map
+
+TEST_TOKEN = "0123456789abcdef0123456789abcdef0123456789abcdef"
+SECRET_TEXT = "Xin chào bí mật tiếng Việt 12345!"
+SECRET_PASSWORD = "SuperSecretMacPassword!99"
+SECRET_SDP = "v=0\r\no=secret-sdp-marker 123 456 IN IP4 100.64.0.1\r\n"
+
+
+@pytest.fixture()
+def app(tmp_path: Path):
+    sc_path = tmp_path / "shortcuts.json"
+    sc_path.write_text(
+        json.dumps(
+            {
+                "shortcuts": [
+                    {
+                        "id": "safe_app",
+                        "label": "Finder",
+                        "icon": "folder",
+                        "group": "Apps",
+                        "type": "app",
+                        "target": "Finder",
+                    },
+                    {
+                        "id": "safe_hotkey",
+                        "label": "Spotlight",
+                        "icon": "search",
+                        "group": "System",
+                        "type": "hotkey",
+                        "key": "space",
+                        "mods": ["cmd"],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = Settings(
+        host="127.0.0.1",
+        port=8765,
+        token=TEST_TOKEN,
+        dry_run=True,
+        shortcuts_path=sc_path,
+        enable_unlock=True,
+        enable_privacy_dim=True,
+        enable_keep_quiet=True,
+        enable_audio=True,
+    )
+    return create_app(settings)
+
+
+@pytest.fixture()
+def client(app):
+    with TestClient(app) as c:
+        yield c
+
+
+def _auth_header(tok: str = TEST_TOKEN) -> dict[str, str]:
+    return {"Authorization": f"Bearer {tok}"}
+
+
+def test_refuses_non_loopback_bind():
+    with pytest.raises(ValueError, match="non-loopback"):
+        Settings(host="0.0.0.0", port=8765, token=TEST_TOKEN, dry_run=True).validate()
+
+
+def test_health_and_auth_required(client: TestClient):
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.json() == {"ok": True}
+
+    for path in ("/api/status", "/api/displays", "/api/trackpad-profile", "/api/shortcuts"):
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers=_auth_header("wrong-token")).status_code == 401
+
+
+def test_status_displays_trackpad_schemas(client: TestClient):
+    st = client.get("/api/status", headers=_auth_header())
+    assert st.status_code == 200
+    data = st.json()
+    assert data["ok"] is True
+    assert data["protocol"] == PROTOCOL_VERSION
+    assert isinstance(data["version"], str)
+    assert isinstance(data["hostname"], str)
+    assert isinstance(data["keep_awake"], bool)
+    assert isinstance(data["accessibility_granted"], bool)
+    assert isinstance(data["screen_recording_granted"], bool)
+    assert isinstance(data["battery"], dict)
+    assert "percent" in data["battery"] and "charging" in data["battery"]
+    assert "streaming_clients" in data
+    assert "features" in data
+
+    disp = client.get("/api/displays", headers=_auth_header())
+    assert disp.status_code == 200
+    dlist = disp.json()["displays"]
+    assert len(dlist) >= 1
+    assert {"id", "name", "width", "height", "primary"}.issubset(dlist[0].keys())
+
+    tp = client.get("/api/trackpad-profile", headers=_auth_header())
+    assert tp.status_code == 200
+    tp_json = tp.json()
+    for key in (
+        "natural_scroll",
+        "tap_to_click",
+        "two_finger_right_click",
+        "momentum_scroll",
+        "three_finger_drag",
+        "gesture_finger_count",
+        "gesture_map",
+    ):
+        assert key in tp_json
+
+    tp_ref = client.post("/api/trackpad-profile/refresh", headers=_auth_header())
+    assert tp_ref.status_code == 200
+
+
+def test_three_finger_drag_maps_spaces_to_four_fingers():
+    p = TrackpadProfile(
+        three_finger_drag=True,
+        four_finger_horiz_swipe=2,
+        four_finger_vert_swipe=2,
+    )
+    m = build_gesture_map(p)
+    assert p.gesture_finger_count == 4
+    assert m["3_drag"] == "drag"
+    assert m["4_swipe_left"] == "space_right"
+    assert m["4_swipe_up"] == "mission_control"
+
+    p2 = TrackpadProfile(
+        three_finger_drag=False,
+        three_finger_horiz_swipe=2,
+        three_finger_vert_swipe=2,
+    )
+    m2 = build_gesture_map(p2)
+    assert p2.gesture_finger_count == 3
+    assert m2["3_swipe_left"] == "space_right"
+    assert m2["3_swipe_up"] == "mission_control"
+
+
+def test_shortcuts_whitelist(client: TestClient):
+    r = client.get("/api/shortcuts", headers=_auth_header())
+    assert r.status_code == 200
+    ids = [s["id"] for s in r.json()["shortcuts"]]
+    assert ids == ["safe_app", "safe_hotkey"]
+
+    ok = client.post("/api/action/shortcut", headers=_auth_header(), json={"id": "safe_app"})
+    assert ok.status_code == 200
+    assert ok.json()["ok"] is True
+
+    bad = client.post(
+        "/api/action/shortcut",
+        headers=_auth_header(),
+        json={"id": "rm -rf /"},
+    )
+    assert bad.status_code in (400, 404)
+
+
+def test_power_and_stream_options(client: TestClient):
+    r1 = client.post("/api/action/power", headers=_auth_header(), json={"action": "keep_awake_on"})
+    assert r1.status_code == 200
+    assert r1.json()["keep_awake"] is True
+
+    r2 = client.post("/api/action/power", headers=_auth_header(), json={"action": "keep_awake_off"})
+    assert r2.status_code == 200
+    assert r2.json()["keep_awake"] is False
+
+    bad = client.post("/api/action/power", headers=_auth_header(), json={"action": "reboot_now"})
+    assert bad.status_code == 400
+
+    opt = client.post(
+        "/api/stream/options",
+        headers=_auth_header(),
+        json={"display_id": 1, "quality": "sharp", "privacy_dim": True, "mute_mac": True},
+    )
+    assert opt.status_code == 200
+    assert opt.json()["privacy_dim"] is True
+    assert opt.json()["mute_mac"] is True
+
+    opt_off = client.post(
+        "/api/stream/options",
+        headers=_auth_header(),
+        json={"privacy_dim": False, "mute_mac": False},
+    )
+    assert opt_off.status_code == 200
+    assert opt_off.json()["privacy_dim"] is False
+    assert opt_off.json()["mute_mac"] is False
+
+
+def test_ws_auth_origin_ping_gesture_and_release(client: TestClient):
+    # Disallowed Origin must be rejected with 1008
+    with (
+        pytest.raises(WebSocketDisconnect) as exc,
+        client.websocket_connect("/ws", headers={"origin": "https://evil.example"}),
+    ):
+        pass
+    assert exc.value.code == 1008
+
+    # Wrong token on first message -> 1008
+    with (
+        pytest.raises(WebSocketDisconnect) as exc2,
+        client.websocket_connect("/ws", headers={"origin": "https://mac.tail123.ts.net"}) as ws,
+    ):
+        ws.send_json({"t": "auth", "token": "bad-token", "protocol": PROTOCOL_VERSION})
+        ws.receive_json()
+    assert exc2.value.code == 1008
+
+    # Non-auth first message -> 1008
+    with (
+        pytest.raises(WebSocketDisconnect) as exc3,
+        client.websocket_connect("/ws") as ws,
+    ):
+        ws.send_json({"t": "ping"})
+        ws.receive_json()
+    assert exc3.value.code == 1008
+
+    # Valid auth -> ping/pong, gesture validation, mouse release on disconnect
+    with client.websocket_connect("/ws", headers={"origin": "https://mac.tail123.ts.net"}) as ws:
+        ws.send_json({"t": "auth", "token": TEST_TOKEN, "protocol": PROTOCOL_VERSION})
+        ack = ws.receive_json()
+        assert ack["t"] == "auth_ok"
+        assert ack["protocol"] == PROTOCOL_VERSION
+
+        ws.send_json({"t": "ping"})
+        assert ws.receive_json() == {"t": "pong"}
+
+        ws.send_json({"t": "gesture", "name": "invalid_gesture_xyz"})
+        err = ws.receive_json()
+        assert err["t"] == "error"
+        assert err["code"] == "invalid_gesture"
+
+        ws.send_json({"t": "gesture", "name": "mission_control"})
+        ws.send_json({"t": "down", "btn": "left"})
+        ws.send_json({"t": "move", "dx": 5.0, "dy": -2.0})
+        ws.send_json({"t": "scroll", "dx": 0, "dy": -12})
+        ws.send_json({"t": "key", "key": "c", "mods": ["cmd"]})
+        ws.send_json({"t": "text", "value": SECRET_TEXT, "enter": False})
+        ws.send_json({"t": "ping"})
+        assert ws.receive_json() == {"t": "pong"}
+
+    # Ensure held left mouse button was released on WS disconnect
+    events = client.app.state.macremote.input_ctrl.backend.events
+    assert events[-1] == {"t": "up", "btn": "left"}
+
+
+def test_ws_screen_fallback_and_auth(client: TestClient):
+    with (
+        pytest.raises(WebSocketDisconnect) as exc,
+        client.websocket_connect("/ws/screen", headers={"origin": "https://evil.example"}),
+    ):
+        pass
+    assert exc.value.code == 1008
+
+    with client.websocket_connect("/ws/screen", headers={"origin": "http://127.0.0.1:8765"}) as ws:
+        ws.send_json({"t": "auth", "token": TEST_TOKEN, "protocol": PROTOCOL_VERSION})
+        ack = ws.receive_json()
+        assert ack["t"] == "auth_ok"
+        assert ack["mode"] == "jpeg"
+        jpeg = ws.receive_bytes()
+        assert jpeg[:2] == b"\xff\xd8"
+
+
+def test_sensitive_data_never_logged(client: TestClient, caplog: pytest.LogCaptureFixture):
+    caplog.set_level(logging.DEBUG)
+
+    # Trigger auth failure, text input, unlock, and WebRTC SDP offer
+    client.get("/api/status", headers=_auth_header("wrong-token"))
+    client.post(
+        "/api/webrtc/offer",
+        headers=_auth_header(),
+        json={
+            "sdp": SECRET_SDP,
+            "type": "offer",
+            "display_id": 1,
+            "quality": "auto",
+            "audio": False,
+        },
+    )
+    client.post(
+        "/api/action/unlock",
+        headers=_auth_header(),
+        json={"password": SECRET_PASSWORD},
+    )
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"t": "auth", "token": TEST_TOKEN, "protocol": PROTOCOL_VERSION})
+        ws.receive_json()
+        ws.send_json({"t": "text", "value": SECRET_TEXT, "enter": False})
+        ws.send_json({"t": "ping"})
+        ws.receive_json()
+
+    combined = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert TEST_TOKEN not in combined
+    assert SECRET_TEXT not in combined
+    assert SECRET_PASSWORD not in combined
+    assert "secret-sdp-marker" not in combined
+
+
+def test_unlock_rate_limit(client: TestClient):
+    statuses = [
+        client.post(
+            "/api/action/unlock",
+            headers=_auth_header(),
+            json={"password": "attempt"},
+        ).status_code
+        for _ in range(7)
+    ]
+    assert statuses[:5] == [200, 200, 200, 200, 200]
+    assert 429 in statuses[5:]
+
+
+def test_ws_auth_timeout_closes_1008(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    import daemon.server as srv
+
+    monkeypatch.setattr(srv, "WS_AUTH_TIMEOUT_SEC", 0.15)
+    with (
+        pytest.raises(WebSocketDisconnect) as exc,
+        client.websocket_connect("/ws") as ws,
+    ):
+        ws.receive_json()
+    assert exc.value.code == 1008
+
+
+def test_protocol_mismatch_rejected(client: TestClient):
+    with (
+        pytest.raises(WebSocketDisconnect) as exc,
+        client.websocket_connect("/ws") as ws,
+    ):
+        ws.send_json({"t": "auth", "token": TEST_TOKEN, "protocol": 999})
+        err = ws.receive_json()
+        assert err["t"] == "error"
+        assert err["code"] == "protocol_mismatch"
+        ws.receive_json()
+    assert exc.value.code == 1008
+
+
+def test_unlock_disabled_returns_404(tmp_path: Path):
+    sc_path = tmp_path / "shortcuts.json"
+    sc_path.write_text('{"shortcuts": []}', encoding="utf-8")
+    settings = Settings(
+        host="127.0.0.1",
+        port=8765,
+        token=TEST_TOKEN,
+        dry_run=True,
+        shortcuts_path=sc_path,
+        enable_unlock=False,
+    )
+    with TestClient(create_app(settings)) as c:
+        r = c.post("/api/action/unlock", headers=_auth_header(), json={"password": "pw"})
+        assert r.status_code == 404
