@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BRANCH="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
+if [[ "$BRANCH" == "main" && "${ALLOW_MAIN_COMMIT:-0}" != "1" ]]; then
+  echo "ERROR: Direct commits to 'main' are blocked. Create a feat/... or fix/... branch first." >&2
+  exit 1
+fi
+
+# Block committing .env files or build/ binaries
+STAGED="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [[ -n "$STAGED" ]]; then
+  while IFS= read -r file; do
+    case "$file" in
+      .env|daemon/.env|*.env.local|build/*)
+        echo "ERROR: Refusing to commit forbidden file: $file" >&2
+        exit 1
+        ;;
+    esac
+  done <<< "$STAGED"
+
+  # Scan staged diff for real tokens (skip *.example)
+  if git diff --cached -- ':!*.example' | grep -nE '^\+.*MAC_REMOTE_TOKEN=[0-9a-f]{16,}' >/dev/null 2>&1; then
+    echo "ERROR: Potential secret token in staged changes!" >&2
+    exit 1
+  fi
+fi

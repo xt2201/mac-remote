@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and SemV
 
 ## [Unreleased]
 ### Added
+- Unified local quality gate script (`scripts/check.sh`) and repository git hooks (`.githooks/pre-commit`, `.githooks/pre-push`) blocking direct commits/force-push on `main`, `.env`/`build/` commits, and secret leaks, plus auto-configuration in `scripts/setup.sh`.
+- Senior-dev Git & CI workflow in `AGENTS.md` and `docs/PLAN.md` (branch from `main`, pre-merge gate, `gh run watch`, rebase + `merge --no-ff`, push `main`, and branch cleanup).
 - Custom **Pulse Cursor** brand identity across Mac, browser, and iPhone PWA from a single master SVG (`web/icon.svg`) with `scripts/generate_icons.py` + `scripts/svg_render.swift` generating `web/favicon.ico` (16/32/48px), `web/apple-touch-icon.png` (180px solid background, no pre-rounded corners), `web/icon-192.png`, `web/icon-512.png`, `web/icon-192-maskable.png`, `web/icon-512-maskable.png`, and `build/AppIcon.icns`.
 - Installed `MacRemote.app` into `/Applications/MacRemote.app` (signed with `"MacRemote Dev"`, fixed bundle ID `com.local.macremote`, `AppIcon.icns` registered for Finder, Dock, Spotlight, and System Settings Privacy & Security).
 - Monochrome menu bar status item (`NSStatusItem` template icon) and Dock/App menu (`LSUIElement=false`, `KeepAlive.SuccessfulExit=false`) in `daemon/launcher.swift` showing daemon/permission/Tailscale status, **Mở trang điều khiển**, **Khởi động lại daemon**, macOS permission check, logs folder shortcut, Dock click reopen, and clean Quit so users can start/stop MacRemote from `/Applications` or the Dock.

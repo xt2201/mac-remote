@@ -79,6 +79,11 @@ EOF
 fi
 
 echo "==> Setup complete."
+if git rev-parse --git-dir >/dev/null 2>&1 && [[ -d ".githooks" ]]; then
+  git config core.hooksPath .githooks
+  chmod +x .githooks/* 2>/dev/null || true
+  echo "==> Configured git hooks (.githooks)"
+fi
 echo "Run ./scripts/doctor.sh to check permissions & Tailscale."
 
 # Print QR pairing URL (uses fragment #token= so token is never sent in HTTP requests)
