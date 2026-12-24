@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import CoreImage
 import Foundation
 
 // MacRemote.app launcher & monochrome menu bar controller.
@@ -107,6 +108,287 @@ if let bid = Bundle.main.bundleIdentifier {
     }
 }
 
+final class PairingWindowController: NSWindowController {
+    private let runtimeURL: URL
+    private let getHostPort: () -> (host: String, port: Int)
+    private let getTailscaleURL: () -> URL?
+
+    private let pinStatusLabel = NSTextField(labelWithString: "Trạng thái PIN: đang kiểm tra…")
+    private let pinField = NSTextField()
+    private let qrView = NSImageView()
+    private let urlLabel = NSTextField(labelWithString: "")
+    private let statusLabel = NSTextField(labelWithString: "")
+
+    init(runtimeURL: URL, getHostPort: @escaping () -> (host: String, port: Int), getTailscaleURL: @escaping () -> URL?) {
+        self.runtimeURL = runtimeURL
+        self.getHostPort = getHostPort
+        self.getTailscaleURL = getTailscaleURL
+
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 520),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "Cài mã PIN 6 số — MacRemote"
+        win.isReleasedWhenClosed = false
+        win.appearance = NSAppearance(named: .darkAqua)
+        win.backgroundColor = NSColor(calibratedRed: 0.06, green: 0.08, blue: 0.11, alpha: 1.0)
+        win.center()
+        super.init(window: win)
+        setupUI()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not implemented")
+    }
+
+    private func setupUI() {
+        guard let contentView = window?.contentView else { return }
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 11
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 20),
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -24),
+        ])
+
+        let title = NSTextField(labelWithString: "Cài sẵn mã PIN 6 số để mở trên iPhone")
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        title.textColor = .white
+
+        let sub = NSTextField(wrappingLabelWithString: "Đặt mã 6 chữ số cố định của bạn. Khi mở MacRemote trên iPhone, chỉ cần nhập đúng 6 số này (đã lưu dạng băm an toàn trong daemon/.env).")
+        sub.font = .systemFont(ofSize: 12)
+        sub.textColor = .secondaryLabelColor
+        sub.alignment = .center
+
+        pinStatusLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        pinStatusLabel.textColor = .labelColor
+
+        pinField.placeholderString = "Nhập 6 chữ số (vd: 246810)"
+        pinField.font = .monospacedDigitSystemFont(ofSize: 22, weight: .bold)
+        pinField.alignment = .center
+        pinField.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            pinField.widthAnchor.constraint(equalToConstant: 240),
+            pinField.heightAnchor.constraint(equalToConstant: 36),
+        ])
+
+        let pinBtnRow = NSStackView()
+        pinBtnRow.orientation = .horizontal
+        pinBtnRow.spacing = 8
+        let btnSavePin = NSButton(title: "Lưu mã PIN 6 số", target: self, action: #selector(savePin))
+        btnSavePin.bezelStyle = .rounded
+        btnSavePin.keyEquivalent = "\r"
+        let btnClearPin = NSButton(title: "Tắt mã PIN", target: self, action: #selector(clearPin))
+        btnClearPin.bezelStyle = .rounded
+        pinBtnRow.addArrangedSubview(btnSavePin)
+        pinBtnRow.addArrangedSubview(btnClearPin)
+
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.widthAnchor.constraint(equalToConstant: 340).isActive = true
+
+        let qrHint = NSTextField(labelWithString: "Hoặc quét QR bằng Camera iPhone:")
+        qrHint.font = .systemFont(ofSize: 12)
+        qrHint.textColor = .secondaryLabelColor
+
+        qrView.imageScaling = .scaleProportionallyUpOrDown
+        qrView.wantsLayer = true
+        qrView.layer?.backgroundColor = NSColor.white.cgColor
+        qrView.layer?.cornerRadius = 12
+        qrView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            qrView.widthAnchor.constraint(equalToConstant: 164),
+            qrView.heightAnchor.constraint(equalToConstant: 164),
+        ])
+
+        urlLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        urlLabel.textColor = .secondaryLabelColor
+        urlLabel.lineBreakMode = .byTruncatingMiddle
+        urlLabel.alignment = .center
+
+        let btnRow = NSStackView()
+        btnRow.orientation = .horizontal
+        btnRow.spacing = 8
+        let btnCopyLink = NSButton(title: "Chép link ghép nối", target: self, action: #selector(copyPairingLink))
+        btnCopyLink.bezelStyle = .rounded
+        let btnCopyTok = NSButton(title: "Chép Token", target: self, action: #selector(copyToken))
+        btnCopyTok.bezelStyle = .rounded
+        let btnOpenMac = NSButton(title: "Mở trên Mac", target: self, action: #selector(openPairedOnMac))
+        btnOpenMac.bezelStyle = .rounded
+        btnRow.addArrangedSubview(btnCopyLink)
+        btnRow.addArrangedSubview(btnCopyTok)
+        btnRow.addArrangedSubview(btnOpenMac)
+
+        statusLabel.font = .systemFont(ofSize: 11.5)
+        statusLabel.textColor = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+        statusLabel.stringValue = ""
+
+        stack.addArrangedSubview(title)
+        stack.addArrangedSubview(sub)
+        stack.addArrangedSubview(pinStatusLabel)
+        stack.addArrangedSubview(pinField)
+        stack.addArrangedSubview(pinBtnRow)
+        stack.addArrangedSubview(divider)
+        stack.addArrangedSubview(qrHint)
+        stack.addArrangedSubview(qrView)
+        stack.addArrangedSubview(urlLabel)
+        stack.addArrangedSubview(btnRow)
+        stack.addArrangedSubview(statusLabel)
+    }
+
+    func present() {
+        showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+        refreshPairing()
+        window?.makeFirstResponder(pinField)
+    }
+
+    private func readToken() -> String? {
+        let envFile = runtimeURL.appendingPathComponent("daemon/.env")
+        return readEnvValue(key: "MAC_REMOTE_TOKEN", envFile: envFile)
+    }
+
+    private func hasPinConfigured() -> Bool {
+        let envFile = runtimeURL.appendingPathComponent("daemon/.env")
+        guard let h = readEnvValue(key: "MAC_REMOTE_PIN_HASH", envFile: envFile) else { return false }
+        return h.hasPrefix("scrypt$")
+    }
+
+    private func makePairingURL() -> String? {
+        guard let tok = readToken(), !tok.isEmpty else { return nil }
+        if let ts = getTailscaleURL() {
+            let base = ts.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            return "\(base)/#token=\(tok)"
+        }
+        let hp = getHostPort()
+        return "http://\(hp.host):\(hp.port)/#token=\(tok)"
+    }
+
+    private func makeQRImage(from text: String) -> NSImage? {
+        guard let data = text.data(using: .utf8),
+              let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let padded = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let rep = NSCIImageRep(ciImage: padded)
+        let img = NSImage(size: NSSize(width: 164, height: 164))
+        img.addRepresentation(rep)
+        return img
+    }
+
+    @objc func refreshPairing() {
+        statusLabel.stringValue = ""
+        updatePinStatusLabel(configured: hasPinConfigured())
+        if let ts = getTailscaleURL() {
+            urlLabel.stringValue = ts.absoluteString
+        } else {
+            let hp = getHostPort()
+            urlLabel.stringValue = "http://\(hp.host):\(hp.port)"
+        }
+        if let pairURL = makePairingURL() {
+            qrView.image = makeQRImage(from: pairURL)
+        }
+    }
+
+    private func updatePinStatusLabel(configured: Bool) {
+        if configured {
+            pinStatusLabel.stringValue = "● Đã cài mã PIN 6 số (nhập 6 số trên iPhone để vào ngay)"
+            pinStatusLabel.textColor = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+        } else {
+            pinStatusLabel.stringValue = "○ Chưa cài mã PIN 6 số"
+            pinStatusLabel.textColor = NSColor(calibratedRed: 1.0, green: 0.84, blue: 0.04, alpha: 1.0)
+        }
+    }
+
+    private func submitPin(_ pinValue: String) {
+        guard let tok = readToken(), !tok.isEmpty else {
+            statusLabel.textColor = .systemRed
+            statusLabel.stringValue = "Không tìm thấy MAC_REMOTE_TOKEN trong daemon/.env"
+            return
+        }
+        let hp = getHostPort()
+        guard let url = URL(string: "http://\(hp.host):\(hp.port)/api/pair/pin") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 4.0)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["pin": pinValue])
+
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard err == nil,
+                      let http = resp as? HTTPURLResponse,
+                      let data = data,
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                else {
+                    self.statusLabel.textColor = .systemRed
+                    self.statusLabel.stringValue = "Daemon chưa chạy — hãy kiểm tra trạng thái MacRemote"
+                    return
+                }
+                if http.statusCode != 200 {
+                    self.statusLabel.textColor = .systemRed
+                    self.statusLabel.stringValue = (obj["detail"] as? String) ?? "Lỗi lưu mã PIN"
+                    return
+                }
+                let configured = (obj["pin_configured"] as? Bool) ?? false
+                self.updatePinStatusLabel(configured: configured)
+                self.pinField.stringValue = ""
+                self.statusLabel.textColor = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+                self.statusLabel.stringValue = configured ? "Đã lưu mã PIN 6 số! Giờ bạn có thể nhập trực tiếp trên iPhone." : "Đã tắt mã PIN 6 số."
+            }
+        }.resume()
+    }
+
+    @objc private func savePin() {
+        let digits = pinField.stringValue.filter(\.isNumber)
+        if digits.count != 6 {
+            statusLabel.textColor = .systemRed
+            statusLabel.stringValue = "Vui lòng nhập đúng 6 chữ số (0–9)."
+            return
+        }
+        submitPin(digits)
+    }
+
+    @objc private func clearPin() {
+        submitPin("")
+    }
+
+    @objc private func copyPairingLink() {
+        guard let pairURL = makePairingURL() else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(pairURL, forType: .string)
+        statusLabel.textColor = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+        statusLabel.stringValue = "Đã chép link ghép nối (dán vào Safari iPhone)"
+    }
+
+    @objc private func copyToken() {
+        guard let tok = readToken(), !tok.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(tok, forType: .string)
+        statusLabel.textColor = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+        statusLabel.stringValue = "Đã chép Token (dùng cho Apple Shortcuts)"
+    }
+
+    @objc private func openPairedOnMac() {
+        guard let tok = readToken(), !tok.isEmpty else { return }
+        let hp = getHostPort()
+        if let url = URL(string: "http://\(hp.host):\(hp.port)/#token=\(tok)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let runtimeURL: URL
     private let logDirURL: URL
@@ -122,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let tailscaleInfoItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let openLocalItem = NSMenuItem(title: "Mở trang điều khiển", action: #selector(openLocalControlPage), keyEquivalent: "o")
     private let openTailscaleItem = NSMenuItem(title: "Mở qua Tailscale HTTPS", action: #selector(openTailscaleControlPage), keyEquivalent: "")
+    private let pairPhoneItem = NSMenuItem(title: "Cài mã PIN 6 số / Ghép nối…", action: #selector(openPairingWindow), keyEquivalent: "p")
     private let restartItem = NSMenuItem(title: "Khởi động lại daemon", action: #selector(restartDaemon), keyEquivalent: "r")
     private let permActionItem = NSMenuItem(title: "Kiểm tra / Cấp quyền macOS…", action: #selector(checkPermissions), keyEquivalent: "")
     private let logsItem = NSMenuItem(title: "Mở thư mục Log", action: #selector(openLogsFolder), keyEquivalent: "")
@@ -135,6 +418,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var tailscaleURL: URL?
     private var restartDelaySec: TimeInterval = 1.0
     private var healthTimer: Timer?
+    private var pairingWindow: PairingWindowController?
     private var sigTermSource: DispatchSourceSignal?
     private var sigIntSource: DispatchSourceSignal?
 
@@ -187,6 +471,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             dockMenu.addItem(tsItem)
         }
 
+        let pairDockItem = NSMenuItem(title: "Cài mã PIN 6 số / Ghép nối…", action: #selector(openPairingWindow), keyEquivalent: "")
+        pairDockItem.target = self
+        dockMenu.addItem(pairDockItem)
+
         let restartDockItem = NSMenuItem(title: "Khởi động lại daemon", action: #selector(restartDaemon), keyEquivalent: "")
         restartDockItem.target = self
         dockMenu.addItem(restartDockItem)
@@ -202,12 +490,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let openItem = NSMenuItem(title: "Mở trang điều khiển", action: #selector(openLocalControlPage), keyEquivalent: "o")
         openItem.target = self
+        let pairAppItem = NSMenuItem(title: "Cài mã PIN 6 số / Ghép nối…", action: #selector(openPairingWindow), keyEquivalent: "p")
+        pairAppItem.target = self
         let restartAppItem = NSMenuItem(title: "Khởi động lại daemon", action: #selector(restartDaemon), keyEquivalent: "r")
         restartAppItem.target = self
         let quitAppItem = NSMenuItem(title: "Thoát MacRemote", action: #selector(quitApp), keyEquivalent: "q")
         quitAppItem.target = self
 
         appMenu.addItem(openItem)
+        appMenu.addItem(pairAppItem)
         appMenu.addItem(restartAppItem)
         appMenu.addItem(.separator())
         appMenu.addItem(quitAppItem)
@@ -280,6 +571,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         openLocalItem.target = self
         openTailscaleItem.target = self
         openTailscaleItem.isHidden = true
+        pairPhoneItem.target = self
         restartItem.target = self
         permActionItem.target = self
         logsItem.target = self
@@ -292,6 +584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(openLocalItem)
         menu.addItem(openTailscaleItem)
+        menu.addItem(pairPhoneItem)
         menu.addItem(restartItem)
         menu.addItem(.separator())
         menu.addItem(permActionItem)
@@ -511,9 +804,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openLocalControlPage() {
         let hp = resolveHostAndPort(runtimeURL: runtimeURL)
+        let envFile = runtimeURL.appendingPathComponent("daemon/.env")
+        if let tok = readEnvValue(key: "MAC_REMOTE_TOKEN", envFile: envFile), !tok.isEmpty,
+           let url = URL(string: "http://\(hp.host):\(hp.port)/#token=\(tok)") {
+            NSWorkspace.shared.open(url)
+            return
+        }
         if let url = URL(string: "http://\(hp.host):\(hp.port)/") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    @objc private func openPairingWindow() {
+        if pairingWindow == nil {
+            pairingWindow = PairingWindowController(
+                runtimeURL: runtimeURL,
+                getHostPort: { [weak self] in
+                    guard let self = self else { return ("127.0.0.1", 8766) }
+                    return resolveHostAndPort(runtimeURL: self.runtimeURL)
+                },
+                getTailscaleURL: { [weak self] in self?.tailscaleURL }
+            )
+        }
+        pairingWindow?.present()
     }
 
     @objc private func openTailscaleControlPage() {

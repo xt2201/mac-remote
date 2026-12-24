@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import logging
+import secrets
 import socket
 import struct
 import subprocess
@@ -20,18 +22,23 @@ from pydantic import BaseModel, Field
 from daemon.auth import (
     SlidingWindowRateLimiter,
     extract_bearer_token,
+    hash_pin,
     is_origin_allowed,
+    verify_pin,
     verify_token,
 )
 from daemon.config import (
     AUTH_RATE_LIMIT_MAX,
     AUTH_RATE_LIMIT_WINDOW_SEC,
+    PIN_RATE_LIMIT_MAX,
+    PIN_RATE_LIMIT_WINDOW_SEC,
     UNLOCK_RATE_LIMIT_MAX,
     UNLOCK_RATE_LIMIT_WINDOW_SEC,
     WEB_DIR,
     WS_AUTH_TIMEOUT_SEC,
     Settings,
     load_settings,
+    save_pin_hash_to_env,
 )
 from daemon.input_ctrl import VALID_BUTTONS, VALID_GESTURES, InputController
 from daemon.logging_utils import configure_logging
@@ -83,6 +90,55 @@ class UnlockActionRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=256)
 
 
+class PairExchangeRequest(BaseModel):
+    code: str = Field(..., min_length=4, max_length=16)
+
+
+class PairPinRequest(BaseModel):
+    pin: str = Field(default="", max_length=16)
+
+
+PAIRING_CODE_TTL_SEC = 300.0
+
+
+class PairingCodeManager:
+    """Short-lived, single-use 6-digit pairing codes for effortless iPhone/PWA setup."""
+
+    def __init__(self, ttl_sec: float = PAIRING_CODE_TTL_SEC) -> None:
+        self.ttl_sec = ttl_sec
+        self._codes: dict[str, float] = {}
+
+    def _prune(self, now: float) -> None:
+        expired = [k for k, exp in self._codes.items() if exp <= now]
+        for k in expired:
+            del self._codes[k]
+
+    def issue(self) -> tuple[str, int]:
+        now = time.monotonic()
+        self._prune(now)
+        if len(self._codes) >= 5:
+            oldest = min(self._codes, key=self._codes.__getitem__)
+            del self._codes[oldest]
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        self._codes[code] = now + self.ttl_sec
+        return code, int(self.ttl_sec)
+
+    def consume(self, candidate: str) -> bool:
+        cleaned = "".join(ch for ch in candidate if ch.isdigit())
+        if len(cleaned) != 6:
+            return False
+        now = time.monotonic()
+        self._prune(now)
+        matched_key: str | None = None
+        for key in list(self._codes.keys()):
+            if hmac.compare_digest(cleaned.encode("utf-8"), key.encode("utf-8")):
+                matched_key = key
+        if matched_key is None:
+            return False
+        del self._codes[matched_key]
+        return True
+
+
 class AppState:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -104,9 +160,14 @@ class AppState:
         self.auth_limiter = SlidingWindowRateLimiter(
             AUTH_RATE_LIMIT_MAX, AUTH_RATE_LIMIT_WINDOW_SEC
         )
+        self.pin_limiter = SlidingWindowRateLimiter(PIN_RATE_LIMIT_MAX, PIN_RATE_LIMIT_WINDOW_SEC)
         self.unlock_limiter = SlidingWindowRateLimiter(
             UNLOCK_RATE_LIMIT_MAX, UNLOCK_RATE_LIMIT_WINDOW_SEC
         )
+        self.pin_hash: str = settings.pin_hash
+        self.pairing = PairingCodeManager()
+        self.control_clients: int = 0
+        self.last_remote_move_ts: float = 0.0
         self._ts_cache: tuple[float, dict[str, str]] = (0.0, {"path": "unknown"})
 
     def get_tailscale_path(self, client_ip: str) -> dict[str, str]:
@@ -201,16 +262,58 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict[str, bool]:
         return {"ok": True}
 
+    @app.post("/api/pair/exchange")
+    async def api_pair_exchange(request: Request, body: PairExchangeRequest) -> dict[str, str]:
+        ip = _client_ip(request)
+        if not state.pin_limiter.is_allowed(ip):
+            raise HTTPException(status_code=429, detail="Thử sai quá 5 lần, hãy đợi 5 phút")
+        cleaned = "".join(ch for ch in body.code if ch.isdigit())
+        pin_ok = bool(state.pin_hash and len(cleaned) == 6 and verify_pin(cleaned, state.pin_hash))
+        if not pin_ok and not state.pairing.consume(cleaned):
+            state.pin_limiter.record(ip)
+            logger.warning("Rejected invalid PIN/pairing code from %s", ip)
+            raise HTTPException(
+                status_code=401, detail="Mã PIN 6 số không đúng hoặc chưa cài trên Mac"
+            )
+        state.pin_limiter.reset(ip)
+        logger.info("Issued token via 6-digit PIN/pairing to %s", ip)
+        return {"token": cfg.token}
+
+    @app.post("/api/pair/pin", dependencies=[Depends(require_auth)])
+    async def api_pair_pin(body: PairPinRequest) -> dict[str, bool]:
+        cleaned = "".join(ch for ch in body.pin if ch.isdigit())
+        if body.pin.strip() == "":
+            state.pin_hash = ""
+            await asyncio.to_thread(save_pin_hash_to_env, cfg.env_path, "")
+            logger.info("Cleared persistent 6-digit PIN")
+            return {"ok": True, "pin_configured": False}
+        if len(cleaned) != 6 or cleaned != body.pin.strip():
+            raise HTTPException(status_code=400, detail="Mã PIN phải gồm đúng 6 chữ số")
+        new_hash = await asyncio.to_thread(hash_pin, cleaned)
+        state.pin_hash = new_hash
+        state.pin_limiter.reset()
+        await asyncio.to_thread(save_pin_hash_to_env, cfg.env_path, new_hash)
+        logger.info("Updated persistent 6-digit PIN")
+        return {"ok": True, "pin_configured": True}
+
+    @app.post("/api/pair/code", dependencies=[Depends(require_auth)])
+    async def api_pair_code() -> dict[str, int | str]:
+        code, expires_in = state.pairing.issue()
+        return {"code": code, "expires_in": expires_in}
+
     # --- Authenticated REST endpoints ---
 
     @app.get("/api/status", dependencies=[Depends(require_auth)])
     async def api_status() -> dict[str, Any]:
-        helper_perms = state.screen_ctrl.probe_helper_permissions()
-        ax_ok = check_accessibility_permission(dry_run=cfg.dry_run)
-        sr_ok = (
-            check_screen_recording_permission(dry_run=cfg.dry_run)
-            or helper_perms["screen_recording"]
+        helper_perms, ax_ok, sr_base, locked, battery, mac_addr = await asyncio.gather(
+            asyncio.to_thread(state.screen_ctrl.probe_helper_permissions),
+            asyncio.to_thread(check_accessibility_permission, dry_run=cfg.dry_run),
+            asyncio.to_thread(check_screen_recording_permission, dry_run=cfg.dry_run),
+            asyncio.to_thread(is_screen_locked, dry_run=cfg.dry_run),
+            asyncio.to_thread(read_battery_info, dry_run=cfg.dry_run),
+            asyncio.to_thread(read_primary_mac_address, dry_run=cfg.dry_run),
         )
+        sr_ok = sr_base or helper_perms["screen_recording"]
         return {
             "ok": True,
             "version": cfg.version,
@@ -220,12 +323,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "accessibility_granted": ax_ok,
             "screen_recording_granted": sr_ok,
             "helper_permissions": helper_perms,
-            "screen_locked": is_screen_locked(dry_run=cfg.dry_run),
-            "battery": read_battery_info(dry_run=cfg.dry_run),
-            "mac_address": read_primary_mac_address(dry_run=cfg.dry_run),
+            "screen_locked": locked,
+            "battery": battery,
+            "mac_address": mac_addr,
             "streaming_clients": state.screen_ctrl.streaming_clients,
             "privacy_dim_active": state.screen_ctrl.privacy_dim_active,
             "mute_mac_active": state.screen_ctrl.mute_mac_active,
+            "pin_configured": bool(state.pin_hash),
             "features": {
                 "unlock": cfg.enable_unlock,
                 "privacy_dim": cfg.enable_privacy_dim,
@@ -237,7 +341,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/displays", dependencies=[Depends(require_auth)])
     async def api_displays() -> dict[str, Any]:
-        return {"displays": state.screen_ctrl.list_displays()}
+        displays = await asyncio.to_thread(state.screen_ctrl.list_displays)
+        return {"displays": displays}
 
     @app.get("/api/trackpad-profile", dependencies=[Depends(require_auth)])
     async def api_trackpad_profile() -> dict[str, Any]:
@@ -245,7 +350,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/trackpad-profile/refresh", dependencies=[Depends(require_auth)])
     async def api_trackpad_profile_refresh() -> dict[str, Any]:
-        state.trackpad_profile = read_trackpad_profile(dry_run=cfg.dry_run)
+        state.trackpad_profile = await asyncio.to_thread(read_trackpad_profile, dry_run=cfg.dry_run)
         return state.trackpad_profile.to_dict()
 
     @app.get("/api/metrics", dependencies=[Depends(require_auth)])
@@ -274,25 +379,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             state.input_ctrl.move_rel(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
             cg_ms = (time.perf_counter() - t0) * 1000.0
             now = time.monotonic()
-            want_ack = "c" in msg
+            state.last_remote_move_ts = now
+            want_ack = ("c" in msg) or ("seq" in msg)
             should_cursor = last_cursor_sync is None or (now - last_cursor_sync[0] >= 0.05)
             if want_ack or should_cursor:
                 if last_cursor_sync is not None and should_cursor:
                     last_cursor_sync[0] = now
-                cur = state.input_ctrl.get_cursor_normalized()
+                did = msg.get("display_id")
+                target_did = int(did) if did is not None else state.screen_ctrl._display_id
+                cur = state.input_ctrl.get_cursor_normalized(target_did, prefer_virtual=True)
                 out: dict[str, Any] = {"t": "cursor", **cur, "cg_ms": round(cg_ms, 2)}
-                if want_ack:
+                if "c" in msg:
                     out["c"] = msg["c"]
+                if "seq" in msg:
+                    out["seq"] = msg["seq"]
                 return out
             return None
         if kind == "move_abs":
             did = msg.get("display_id")
+            target_did = int(did) if did is not None else state.screen_ctrl._display_id
             state.input_ctrl.move_abs(
                 float(msg.get("nx", 0)),
                 float(msg.get("ny", 0)),
-                int(did) if did is not None else None,
+                target_did,
             )
-            return None
+            state.last_remote_move_ts = time.monotonic()
+            cur = state.input_ctrl.get_cursor_normalized(target_did, prefer_virtual=True)
+            out = {"t": "cursor", **cur}
+            if "seq" in msg:
+                out["seq"] = msg["seq"]
+            return out
         if kind == "scroll":
             state.input_ctrl.scroll(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
             return None
@@ -307,10 +423,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             body.quality,
             body.audio,
         )
-        helper_perms = state.screen_ctrl.probe_helper_permissions()
-        if not cfg.dry_run and not (
-            check_screen_recording_permission(dry_run=False) or helper_perms["screen_recording"]
-        ):
+        helper_perms, sr_base = await asyncio.gather(
+            asyncio.to_thread(state.screen_ctrl.probe_helper_permissions),
+            asyncio.to_thread(check_screen_recording_permission, dry_run=False)
+            if not cfg.dry_run
+            else asyncio.sleep(0, result=True),
+        )
+        if not cfg.dry_run and not (sr_base or helper_perms["screen_recording"]):
             logger.warning("Refused WebRTC offer: Screen Recording permission missing")
             raise HTTPException(
                 status_code=403,
@@ -347,7 +466,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/action/shortcut", dependencies=[Depends(require_auth)])
     async def api_action_shortcut(body: ShortcutActionRequest) -> dict[str, Any]:
         try:
-            return state.shortcuts_ctrl.execute(body.id)
+            return await asyncio.to_thread(state.shortcuts_ctrl.execute, body.id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Shortcut not in whitelist") from exc
         except ValueError as exc:
@@ -357,7 +476,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def api_action_power(body: PowerActionRequest) -> dict[str, Any]:
         if body.action not in VALID_POWER_ACTIONS:
             raise HTTPException(status_code=400, detail="Unsupported power action")
-        return state.power_ctrl.execute(body.action)
+        return await asyncio.to_thread(state.power_ctrl.execute, body.action)
 
     @app.post("/api/action/unlock", dependencies=[Depends(require_auth)])
     async def api_action_unlock(request: Request, body: UnlockActionRequest) -> dict[str, Any]:
@@ -366,7 +485,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ip = _client_ip(request)
         if not state.unlock_limiter.record(ip):
             raise HTTPException(status_code=429, detail="Too many unlock attempts")
-        if not is_screen_locked(dry_run=cfg.dry_run):
+        locked = await asyncio.to_thread(is_screen_locked, dry_run=cfg.dry_run)
+        if not locked:
             logger.warning("Refused unlock from %s: screen is not verified locked", ip)
             raise HTTPException(
                 status_code=409,
@@ -391,30 +511,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             extra_allowed=cfg.allowed_origins,
         ):
             logger.warning("Rejected WebSocket with disallowed origin")
-            await ws.close(code=1008)
+            await ws.close(code=1008, reason="origin_rejected")
             return None
 
         ip = _client_ip(ws)
         if not state.auth_limiter.is_allowed(ip):
-            await ws.close(code=1008)
+            await ws.close(code=1008, reason="rate_limited")
             return None
 
         await ws.accept()
         try:
             raw = await asyncio.wait_for(ws.receive_json(), timeout=WS_AUTH_TIMEOUT_SEC)
         except Exception:
-            await ws.close(code=1008)
+            await ws.close(code=1008, reason="auth_timeout")
             return None
 
         if not isinstance(raw, dict) or raw.get("t") != "auth":
             state.auth_limiter.record(ip)
-            await ws.close(code=1008)
+            await ws.close(code=1008, reason="invalid_auth_frame")
             return None
 
         if not verify_token(str(raw.get("token", "")), cfg.token):
             state.auth_limiter.record(ip)
             logger.warning("Rejected WebSocket auth from %s", ip)
-            await ws.close(code=1008)
+            await ws.close(code=1008, reason="invalid_token")
             return None
 
         client_proto = raw.get("protocol")
@@ -427,7 +547,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "protocol": cfg.protocol,
                 }
             )
-            await ws.close(code=1008)
+            await ws.close(code=1008, reason="protocol_mismatch")
             return None
 
         return raw
@@ -439,8 +559,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth_msg = await _authenticate_ws(ws)
         if auth_msg is None:
             return
+        state.control_clients += 1
         await ws.send_json({"t": "auth_ok", "protocol": cfg.protocol, "version": cfg.version})
+        # Push initial authoritative Mac cursor position immediately on connect.
+        if not cfg.dry_run:
+            init_cur = state.input_ctrl.get_cursor_normalized(
+                state.screen_ctrl._display_id, prefer_virtual=False
+            )
+            await ws.send_json({"t": "cursor", **init_cur, "src": "mac"})
+
         last_cursor_sync = [0.0]
+
+        async def _cursor_watch_loop() -> None:
+            last_nx = -1.0
+            last_ny = -1.0
+            while True:
+                await asyncio.sleep(0.05)
+                if (time.monotonic() - state.last_remote_move_ts) < 0.2:
+                    continue
+                cur = state.input_ctrl.get_cursor_normalized(
+                    state.screen_ctrl._display_id, prefer_virtual=False
+                )
+                nx, ny = float(cur["nx"]), float(cur["ny"])
+                if abs(nx - last_nx) >= 0.0015 or abs(ny - last_ny) >= 0.0015:
+                    last_nx, last_ny = nx, ny
+                    await ws.send_json({"t": "cursor", **cur, "src": "mac"})
+
+        watch_task = asyncio.create_task(_cursor_watch_loop()) if not cfg.dry_run else None
         try:
             while True:
                 msg = await ws.receive_json()
@@ -508,7 +653,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             logger.warning("Control WS error: %s", type(exc).__name__)
         finally:
+            if watch_task is not None:
+                watch_task.cancel()
             state.input_ctrl.release_all()
+            state.control_clients = max(0, state.control_clients - 1)
+            if state.control_clients == 0 and state.screen_ctrl.streaming_clients == 0:
+                await state.screen_ctrl.restore_environment()
 
     # --- Binary JPEG Fallback WebSocket (/ws/screen) ---
 
@@ -521,10 +671,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         quality = auth_msg.get("quality")
         show_cursor = auth_msg.get("show_cursor")
         use_hdr = bool(auth_msg.get("frame_hdr", False))
-        helper_perms = state.screen_ctrl.probe_helper_permissions()
-        if not cfg.dry_run and not (
-            check_screen_recording_permission(dry_run=False) or helper_perms["screen_recording"]
-        ):
+        helper_perms, sr_base = await asyncio.gather(
+            asyncio.to_thread(state.screen_ctrl.probe_helper_permissions),
+            asyncio.to_thread(check_screen_recording_permission, dry_run=False)
+            if not cfg.dry_run
+            else asyncio.sleep(0, result=True),
+        )
+        if not cfg.dry_run and not (sr_base or helper_perms["screen_recording"]):
             await ws.send_json(
                 {
                     "t": "error",
@@ -532,7 +685,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "message": "Mac chưa cấp quyền Screen Recording cho MacRemote (launchd).",
                 }
             )
-            await ws.close(code=1008)
+            await ws.close(code=1008, reason="no_permission")
             return
 
         await ws.send_json(
@@ -601,6 +754,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     if latest is not None and latest[0] > last_sent_seq:
                         seq, jpeg, _pts_us, _rx_mono = latest
                         last_sent_seq = seq
+                        state.screen_ctrl.mark_jpeg_sent(seq)
                         if use_hdr:
                             ack_ev.clear()
                             enc_x10 = min(

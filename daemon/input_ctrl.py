@@ -31,6 +31,16 @@ VALID_GESTURES = frozenset(
 
 VALID_BUTTONS = frozenset({"left", "right", "middle"})
 
+# macOS HID media keys (IOKit/ev_keymap NX_KEYTYPE_*)
+MEDIA_KEYS: dict[str, int] = {
+    "sound_up": 0,
+    "sound_down": 1,
+    "mute": 7,
+    "play_pause": 16,
+    "next": 17,
+    "previous": 18,
+}
+
 # macOS virtual keycodes (ANSI US layout)
 KEYCODES: dict[str, int] = {
     "a": 0,
@@ -136,10 +146,13 @@ class InputBackend(Protocol):
     def mouse_up(self, btn: str) -> None: ...
     def scroll(self, dx: float, dy: float) -> None: ...
     def key(self, key: str, mods: list[str] | None = None) -> None: ...
+    def media_key(self, name: str) -> None: ...
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None: ...
     def type_text(self, value: str, enter: bool = False) -> None: ...
     def type_unlock_secret(self, password: str) -> None: ...
-    def get_cursor_normalized(self, display_id: int | None = None) -> dict[str, Any]: ...
+    def get_cursor_normalized(
+        self, display_id: int | None = None, *, prefer_virtual: bool = True
+    ) -> dict[str, Any]: ...
     def release_all(self) -> None: ...
 
 
@@ -181,6 +194,11 @@ class DryRunInputBackend:
     def key(self, key: str, mods: list[str] | None = None) -> None:
         self.events.append({"t": "key", "key": key, "mods": list(mods or [])})
 
+    def media_key(self, name: str) -> None:
+        if name not in MEDIA_KEYS:
+            raise ValueError(f"Unknown media key: {name}")
+        self.events.append({"t": "media_key", "key": name})
+
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None:
         self.events.append({"t": "gesture", "name": name})
 
@@ -195,7 +213,10 @@ class DryRunInputBackend:
         del password
         self.events.append({"t": "unlock", "length": length})
 
-    def get_cursor_normalized(self, display_id: int | None = None) -> dict[str, Any]:
+    def get_cursor_normalized(
+        self, display_id: int | None = None, *, prefer_virtual: bool = True
+    ) -> dict[str, Any]:
+        _ = prefer_virtual
         return {
             "nx": round(self._cursor_nx, 4),
             "ny": round(self._cursor_ny, 4),
@@ -211,6 +232,13 @@ class DryRunInputBackend:
 class NativeInputBackend:
     """Real macOS input injection using Quartz CGEvent and AppKit NSPasteboard."""
 
+    # Keep accumulating relative moves in floating point while remote input is active
+    # so macOS WindowServer's async CGEventPost never drops or resets rapid swipes.
+    _VIRTUAL_CURSOR_TTL_SEC = 0.18
+    _virt_x: float = 0.0
+    _virt_y: float = 0.0
+    _virt_ts: float = 0.0
+
     def __init__(self) -> None:
         import AppKit
         import Quartz
@@ -219,12 +247,26 @@ class NativeInputBackend:
         self._Quartz = Quartz
         self._held_buttons: set[str] = set()
         self._paste_lock = threading.Lock()
+        self._cursor_lock = threading.Lock()
+        self._virt_x = 0.0
+        self._virt_y = 0.0
+        self._virt_ts = 0.0
         self._source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
 
     def _mouse_pos(self) -> tuple[float, float]:
         ev = self._Quartz.CGEventCreate(None)
         loc = self._Quartz.CGEventGetLocation(ev)
         return float(loc.x), float(loc.y)
+
+    def _effective_mouse_pos(self) -> tuple[float, float]:
+        lock = getattr(self, "_cursor_lock", None)
+        if lock is not None:
+            with lock:
+                if (time.monotonic() - self._virt_ts) <= self._VIRTUAL_CURSOR_TTL_SEC:
+                    return self._virt_x, self._virt_y
+        elif (time.monotonic() - self._virt_ts) <= self._VIRTUAL_CURSOR_TTL_SEC:
+            return self._virt_x, self._virt_y
+        return self._mouse_pos()
 
     def _button_constants(self, btn: str) -> tuple[int, int, int]:
         Q = self._Quartz
@@ -273,8 +315,14 @@ class NativeInputBackend:
 
     def move_rel(self, dx: float, dy: float) -> None:
         Q = self._Quartz
-        cx, cy = self._mouse_pos()
-        nx, ny = self._clamp_to_displays(cx + dx, cy + dy)
+        with self._cursor_lock:
+            now = time.monotonic()
+            if (now - self._virt_ts) <= self._VIRTUAL_CURSOR_TTL_SEC:
+                cx, cy = self._virt_x, self._virt_y
+            else:
+                cx, cy = self._mouse_pos()
+            nx, ny = self._clamp_to_displays(cx + dx, cy + dy)
+            self._virt_x, self._virt_y, self._virt_ts = nx, ny, now
         ev_type = self._drag_event_type() or Q.kCGEventMouseMoved
         btn = (
             Q.kCGMouseButtonLeft
@@ -297,6 +345,8 @@ class NativeInputBackend:
         bounds = Q.CGDisplayBounds(int(target_id))
         x = bounds.origin.x + nx * bounds.size.width
         y = bounds.origin.y + ny * bounds.size.height
+        with self._cursor_lock:
+            self._virt_x, self._virt_y, self._virt_ts = float(x), float(y), time.monotonic()
         ev_type = self._drag_event_type() or Q.kCGEventMouseMoved
         btn = Q.kCGMouseButtonLeft
         ev = Q.CGEventCreateMouseEvent(self._source, ev_type, (x, y), btn)
@@ -305,21 +355,20 @@ class NativeInputBackend:
 
     def click(self, btn: str, count: int = 1) -> None:
         Q = self._Quartz
-        pos = self._mouse_pos()
+        pos = self._effective_mouse_pos()
         button, down_type, up_type = self._button_constants(btn)
-        click_count = max(1, min(3, int(count)))
-        for idx in range(1, click_count + 1):
-            down = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
-            up = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
-            if down is not None and up is not None:
-                Q.CGEventSetIntegerValueField(down, Q.kCGMouseEventClickState, idx)
-                Q.CGEventSetIntegerValueField(up, Q.kCGMouseEventClickState, idx)
-                Q.CGEventPost(Q.kCGHIDEventTap, down)
-                Q.CGEventPost(Q.kCGHIDEventTap, up)
+        click_state = max(1, min(3, int(count)))
+        down = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
+        up = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
+        if down is not None and up is not None:
+            Q.CGEventSetIntegerValueField(down, Q.kCGMouseEventClickState, click_state)
+            Q.CGEventSetIntegerValueField(up, Q.kCGMouseEventClickState, click_state)
+            Q.CGEventPost(Q.kCGHIDEventTap, down)
+            Q.CGEventPost(Q.kCGHIDEventTap, up)
 
     def mouse_down(self, btn: str) -> None:
         Q = self._Quartz
-        pos = self._mouse_pos()
+        pos = self._effective_mouse_pos()
         button, down_type, _ = self._button_constants(btn)
         ev = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
         if ev is not None:
@@ -328,7 +377,7 @@ class NativeInputBackend:
 
     def mouse_up(self, btn: str) -> None:
         Q = self._Quartz
-        pos = self._mouse_pos()
+        pos = self._effective_mouse_pos()
         button, _, up_type = self._button_constants(btn)
         ev = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
         if ev is not None:
@@ -370,6 +419,29 @@ class NativeInputBackend:
                 return
             raise ValueError(f"Unknown key: {key}")
         self._post_keycode(keycode, flags)
+
+    def media_key(self, name: str) -> None:
+        key_id = MEDIA_KEYS.get(name.strip().lower())
+        if key_id is None:
+            raise ValueError(f"Unknown media key: {name}")
+        Q = self._Quartz
+        AppKit = self._AppKit
+        for flags, state_byte in ((0xA00, 0xA), (0xB00, 0xB)):
+            ev = AppKit.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+                AppKit.NSEventTypeSystemDefined,
+                (0, 0),
+                flags,
+                0,
+                0,
+                None,
+                8,
+                (key_id << 16) | (state_byte << 8),
+                -1,
+            )
+            if ev is not None:
+                cgev = ev.CGEvent()
+                if cgev is not None:
+                    Q.CGEventPost(Q.kCGHIDEventTap, cgev)
 
     def _post_unicode(self, text: str, flags: int = 0) -> None:
         Q = self._Quartz
@@ -499,10 +571,17 @@ class NativeInputBackend:
         finally:
             del password
 
-    def get_cursor_normalized(self, display_id: int | None = None) -> dict[str, Any]:
+    def get_cursor_normalized(
+        self, display_id: int | None = None, *, prefer_virtual: bool = True
+    ) -> dict[str, Any]:
         Q = self._Quartz
-        cx, cy = self._mouse_pos()
+        cx, cy = self._effective_mouse_pos() if prefer_virtual else self._mouse_pos()
         target_id = int(display_id) if display_id is not None else int(Q.CGMainDisplayID())
+        err, ids, count = Q.CGGetActiveDisplayList(16, None, None)
+        if err == 0 and count:
+            active = {int(did) for did in ids[:count]}
+            if target_id not in active:
+                target_id = int(Q.CGMainDisplayID())
         bounds = Q.CGDisplayBounds(target_id)
         w = max(1.0, float(bounds.size.width))
         h = max(1.0, float(bounds.size.height))
@@ -552,6 +631,9 @@ class InputController:
     def key(self, key: str, mods: list[str] | None = None) -> None:
         self.backend.key(key, mods)
 
+    def media_key(self, name: str) -> None:
+        self.backend.media_key(name)
+
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None:
         if name not in VALID_GESTURES:
             raise ValueError(f"Invalid gesture: {name}")
@@ -563,8 +645,10 @@ class InputController:
     def type_unlock_secret(self, password: str) -> None:
         self.backend.type_unlock_secret(password)
 
-    def get_cursor_normalized(self, display_id: int | None = None) -> dict[str, Any]:
-        return self.backend.get_cursor_normalized(display_id)
+    def get_cursor_normalized(
+        self, display_id: int | None = None, *, prefer_virtual: bool = True
+    ) -> dict[str, Any]:
+        return self.backend.get_cursor_normalized(display_id, prefer_virtual=prefer_virtual)
 
     def release_all(self) -> None:
         self.backend.release_all()

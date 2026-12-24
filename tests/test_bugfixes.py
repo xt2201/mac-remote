@@ -1,0 +1,274 @@
+"""Reproducing tests for reported backend & frontend logic/UX bugs."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+os.environ["MACREMOTE_DRY_RUN"] = "1"
+
+from daemon.config import SHORTCUTS_FILE, Settings
+from daemon.input_ctrl import NativeInputBackend
+from daemon.screen_ctrl import PKT_H264_DELTA, PKT_JPEG, ScreenController
+from daemon.server import create_app
+
+TOKEN = "0123456789abcdef0123456789abcdef0123456789abcdef"
+
+
+def _auth() -> dict[str, str]:
+    return {"Authorization": f"Bearer {TOKEN}"}
+
+
+def test_native_click_posts_single_pair_with_click_state():
+    """Bug: click(count=2) previously looped range(1, count+1) and caused 3 clicks."""
+    posted: list[tuple[int, int]] = []
+
+    class FakeQuartz:
+        kCGMouseButtonLeft = 0
+        kCGMouseButtonRight = 1
+        kCGMouseButtonCenter = 2
+        kCGEventLeftMouseDown = 1
+        kCGEventLeftMouseUp = 2
+        kCGEventRightMouseDown = 3
+        kCGEventRightMouseUp = 4
+        kCGEventOtherMouseDown = 25
+        kCGEventOtherMouseUp = 26
+        kCGMouseEventClickState = 1
+        kCGHIDEventTap = 0
+
+        @staticmethod
+        def CGEventCreate(_):
+            return object()
+
+        @staticmethod
+        def CGEventGetLocation(_):
+            return SimpleNamespace(x=100.0, y=200.0)
+
+        @staticmethod
+        def CGEventCreateMouseEvent(_src, ev_type, _pos, _btn):
+            return {"type": ev_type, "click_state": 0}
+
+        @staticmethod
+        def CGEventSetIntegerValueField(ev, _field, val):
+            ev["click_state"] = val
+
+        @staticmethod
+        def CGEventPost(_tap, ev):
+            posted.append((ev["type"], ev["click_state"]))
+
+    backend = NativeInputBackend.__new__(NativeInputBackend)
+    backend._Quartz = FakeQuartz
+    backend._source = None
+    backend._held_buttons = set()
+
+    backend.click("left", 2)
+    assert posted == [(1, 2), (2, 2)]
+
+
+def test_shortcuts_play_pause_uses_media_key_not_key_code_16():
+    """Bug: shortcuts.json previously sent System Events key code 16 ('y')."""
+    raw = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8"))
+    by_id = {item["id"]: item for item in raw["shortcuts"]}
+    play = by_id["play_pause"]
+    assert play["type"] == "media_key"
+    assert play["key"] == "play_pause"
+
+
+def test_jpeg_dropped_only_increments_when_unconsumed_frame_overwritten():
+    """Bug: _jpeg_dropped previously incremented on every JPEG frame because _latest_jpeg was never marked consumed."""
+    ctrl = ScreenController(Path("/nonexistent"), dry_run=True)
+    ev = asyncio.Event()
+    ctrl._jpeg_subscribers.add(ev)
+
+    ctrl._dispatch_packet(PKT_JPEG, 1000, b"frame1")
+    assert ctrl.jpeg_dropped == 0
+    ctrl.mark_jpeg_sent(ctrl.latest_jpeg[0])
+
+    ctrl._dispatch_packet(PKT_JPEG, 2000, b"frame2")
+    assert ctrl.jpeg_dropped == 0
+
+    # Without consuming frame2, frame3 overwrites it -> 1 real drop
+    ctrl._dispatch_packet(PKT_JPEG, 3000, b"frame3")
+    assert ctrl.jpeg_dropped == 1
+
+
+def test_h264_queue_full_requests_keyframe_when_dropping_delta(monkeypatch: pytest.MonkeyPatch):
+    """Bug: dropping a delta frame from full H.264 queue did not request keyframe."""
+    ctrl = ScreenController(Path("/nonexistent"), dry_run=False)
+    q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=1)
+    q.put_nowait((b"old_delta", 100, False))
+    ctrl._h264_queues.add(q)
+
+    cmds: list[dict] = []
+
+    async def fake_send(payload: dict) -> bool:
+        cmds.append(payload)
+        return True
+
+    monkeypatch.setattr(ctrl, "_send_cmd", fake_send)
+
+    async def run() -> None:
+        ctrl._dispatch_packet(PKT_H264_DELTA, 200, b"new_delta")
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert any(c.get("cmd") == "request_keyframe" for c in cmds)
+
+
+def test_privacy_dim_refused_if_initial_brightness_unreadable(monkeypatch: pytest.MonkeyPatch):
+    """Bug: enabling Privacy Dim when brightness is None dimmed display to 0 with nothing to restore."""
+    ctrl = ScreenController(Path("/nonexistent"), dry_run=False, enable_privacy_dim=True)
+    monkeypatch.setattr(
+        ctrl,
+        "list_displays",
+        lambda: [{"id": 1, "name": "Built-in", "can_dim": True, "brightness": None}],
+    )
+    sent: list[dict] = []
+
+    async def fake_ensure() -> bool:
+        return True
+
+    async def fake_send(payload: dict) -> bool:
+        sent.append(payload)
+        return True
+
+    monkeypatch.setattr(ctrl, "_ensure_helper_running", fake_ensure)
+    monkeypatch.setattr(ctrl, "_send_cmd", fake_send)
+
+    res = asyncio.run(ctrl.update_options(display_id=1, privacy_dim=True))
+    assert res["privacy_dim"] is False
+    assert sent == []
+
+
+def test_control_ws_disconnect_restores_dim_and_quiet():
+    """Bug: enabling Dim/Quiet while not streaming was not restored when control WS closed."""
+    app = create_app(Settings(host="127.0.0.1", port=8765, token=TOKEN, dry_run=True))
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"t": "auth", "token": TOKEN, "protocol": 1})
+            assert ws.receive_json()["t"] == "auth_ok"
+            r = client.post(
+                "/api/stream/options",
+                headers=_auth(),
+                json={"display_id": 1, "privacy_dim": True, "mute_mac": True},
+            )
+            assert r.status_code == 200
+            assert r.json()["privacy_dim"] is True
+            assert r.json()["mute_mac"] is True
+        st = client.get("/api/status", headers=_auth()).json()
+        assert st["privacy_dim_active"] is False
+        assert st["mute_mac_active"] is False
+
+
+def test_ws_auth_timeout_sends_structured_error_code(monkeypatch: pytest.MonkeyPatch):
+    """Bug: WS 1008 on timeout did not send error code so client always popped Token modal."""
+    import daemon.server as srv
+
+    monkeypatch.setattr(srv, "WS_AUTH_TIMEOUT_SEC", 0.1)
+    app = create_app(Settings(host="127.0.0.1", port=8765, token=TOKEN, dry_run=True))
+    with (
+        TestClient(app) as client,
+        pytest.raises(WebSocketDisconnect) as exc,
+        client.websocket_connect("/ws") as ws,
+    ):
+        ws.receive_json()
+    assert exc.value.code == 1008
+    assert exc.value.reason == "auth_timeout"
+
+
+def test_cursor_sync_uses_requested_display_id():
+    """Bug: _handle_fast_control ignored active display_id when reading cursor coordinates."""
+    app = create_app(Settings(host="127.0.0.1", port=8765, token=TOKEN, dry_run=True))
+    with TestClient(app) as client:
+        client.post("/api/stream/options", headers=_auth(), json={"display_id": 2})
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"t": "auth", "token": TOKEN, "protocol": 1})
+            assert ws.receive_json()["t"] == "auth_ok"
+            ws.send_json({"t": "move", "dx": 10, "dy": 5, "c": 123, "display_id": 2})
+            reply = ws.receive_json()
+            assert reply["t"] == "cursor"
+            assert reply["display_id"] == 2
+
+
+def test_frontend_contained_box_and_gesture_fixes():
+    """Verify object-fit:contain math, no 2-finger Cmd+[, no 380ms click, touchcancel safety."""
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parent.parent
+    js_test = r"""
+import assert from 'node:assert/strict';
+import { computeContainedBox } from './web/screen.js';
+import { TrackpadGestureEngine } from './web/gestures.js';
+
+// 1. Contained box on 390x844 vertical screen with 1512x982 Mac display
+const box = computeContainedBox(390, 844, 1512, 982);
+assert.ok(box);
+assert.equal(Math.round(box.drawW), 390);
+assert.ok(box.offY > 280 && box.offY < 310);
+
+// 2. TrackpadGestureEngine: 2-finger horizontal scroll must NOT fire nav_back/nav_forward
+globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+globalThis.performance = globalThis.performance || { now: () => Date.now() };
+const listeners = {};
+const fakeEl = {
+  addEventListener(name, fn) { listeners[name] = fn; },
+  removeEventListener() {},
+};
+const sent = [];
+const engine = new TrackpadGestureEngine(fakeEl, {
+  send: (p) => { sent.push(p); return true; },
+  onHud: () => {},
+  getProfile: () => ({ natural_scroll: true, tap_to_click: true, two_finger_right_click: true }),
+  getSettings: () => ({ sensitivity: 1.0, naturalScroll: true }),
+});
+const ev = (touches) => ({ touches, preventDefault() {} });
+listeners.touchstart(ev([{ clientX: 50, clientY: 100 }, { clientX: 80, clientY: 100 }]));
+listeners.touchmove(ev([{ clientX: 200, clientY: 100 }, { clientX: 230, clientY: 100 }]));
+listeners.touchend(ev([]));
+assert.ok(!sent.some((p) => p.t === 'gesture' && (p.name === 'nav_back' || p.name === 'nav_forward')));
+
+// 3. touchcancel must NOT emit tap click
+sent.length = 0;
+listeners.touchstart(ev([{ clientX: 50, clientY: 50 }]));
+listeners.touchcancel(ev([]));
+assert.equal(sent.length, 0);
+"""
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", js_test],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_frontend_ui_and_logic_contracts():
+    """Verify key UX/logic fixes remain in web/index.html, web/style.css, web/app.js, web/sw.js."""
+    repo_root = Path(__file__).resolve().parent.parent
+    app_js = (repo_root / "web" / "app.js").read_text(encoding="utf-8")
+    screen_js = (repo_root / "web" / "screen.js").read_text(encoding="utf-8")
+    index_html = (repo_root / "web" / "index.html").read_text(encoding="utf-8")
+    style_css = (repo_root / "web" / "style.css").read_text(encoding="utf-8")
+    sw_js = (repo_root / "web" / "sw.js").read_text(encoding="utf-8")
+
+    assert "if (state.ws !== ws) return;" in app_js
+    assert 'reason === "invalid_token"' in app_js
+    assert "this.showStats = false;" in screen_js
+    assert 'data-combo="a:cmd"' in index_html
+    assert 'data-combo="q:cmd"' in index_html
+    assert "min-width: 0;" in style_css
+    assert "flex-wrap: wrap;" in style_css
+    assert "grid-template-columns: 52% 48%;" in style_css
+    import re
+
+    m = re.search(r"macremote-shell-0\.9\.0-r(\d+)", sw_js)
+    assert m is not None and int(m.group(1)) >= 7

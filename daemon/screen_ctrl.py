@@ -117,9 +117,12 @@ class ScreenController:
         self._jpeg_seq = 0
         self._jpeg_dropped = 0
         self._latest_jpeg: tuple[int, bytes, int, float] | None = None
+        self._latest_jpeg_sent = True
         self._jpeg_subscribers: set[asyncio.Event] = set()
 
         self._h264_queues: set[asyncio.Queue[tuple[bytes, int, bool]]] = set()
+        self._h264_wait_kf: set[asyncio.Queue[tuple[bytes, int, bool]]] = set()
+        self._last_kf_req_at: float = 0.0
         self._audio_queues: set[asyncio.Queue[tuple[bytes, int]]] = set()
         self._peer_connections: set[Any] = set()
         self._event_listeners: list[Callable[[dict[str, Any]], None]] = []
@@ -141,6 +144,10 @@ class ScreenController:
     @property
     def latest_jpeg(self) -> tuple[int, bytes, int, float] | None:
         return self._latest_jpeg
+
+    def mark_jpeg_sent(self, seq: int) -> None:
+        if self._latest_jpeg is not None and self._latest_jpeg[0] == seq:
+            self._latest_jpeg_sent = True
 
     @property
     def helper_stats(self) -> dict[str, Any]:
@@ -293,29 +300,53 @@ class ScreenController:
         except Exception as exc:
             logger.warning("Capture helper reader exited: %s", exc)
 
+    def _request_keyframe_soon(self) -> None:
+        now = time.monotonic()
+        if now - self._last_kf_req_at < 0.5:
+            return
+        self._last_kf_req_at = now
+        with contextlib.suppress(RuntimeError):
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._send_cmd({"cmd": "request_keyframe"}))
+
     def _dispatch_packet(self, pkt_type: int, pts_us: int, payload: bytes) -> None:
         if pkt_type == PKT_JPEG:
             self._jpeg_seq += 1
-            if self._latest_jpeg is not None:
+            if (
+                self._jpeg_subscribers
+                and self._latest_jpeg is not None
+                and not self._latest_jpeg_sent
+            ):
                 self._jpeg_dropped += 1
             self._latest_jpeg = (self._jpeg_seq, payload, pts_us, time.monotonic())
+            self._latest_jpeg_sent = False
             for ev in list(self._jpeg_subscribers):
                 ev.set()
         elif pkt_type in (PKT_H264_DELTA, PKT_H264_KEYFRAME):
             is_kf = pkt_type == PKT_H264_KEYFRAME
+            need_kf = False
             for q in list(self._h264_queues):
+                if q in self._h264_wait_kf:
+                    if not is_kf:
+                        continue
+                    self._h264_wait_kf.discard(q)
                 if q.full():
                     if is_kf:
                         while not q.empty():
-                            try:
+                            with contextlib.suppress(asyncio.QueueEmpty):
                                 q.get_nowait()
-                            except asyncio.QueueEmpty:
-                                break
                     else:
-                        with contextlib.suppress(asyncio.QueueEmpty):
-                            q.get_nowait()
+                        # Dropping a delta corrupts P-frame references; flush and wait for IDR.
+                        while not q.empty():
+                            with contextlib.suppress(asyncio.QueueEmpty):
+                                q.get_nowait()
+                        self._h264_wait_kf.add(q)
+                        need_kf = True
+                        continue
                 with contextlib.suppress(asyncio.QueueFull):
                     q.put_nowait((payload, pts_us, is_kf))
+            if need_kf:
+                self._request_keyframe_soon()
         elif pkt_type == PKT_AUDIO_PCM:
             for q in list(self._audio_queues):
                 if q.full():
@@ -486,17 +517,21 @@ class ScreenController:
             return
 
         if enable:
-            displays = self.list_displays()
+            displays = await asyncio.to_thread(self.list_displays)
             target = next((d for d in displays if int(d.get("id", -1)) == display_id), None)
-            if target and not target.get("can_dim", False):
+            if target is None or not target.get("can_dim", False):
                 return
-            if target and target.get("brightness") is not None:
-                self._saved_brightness.setdefault(display_id, float(target["brightness"]))
+            orig_brightness = target.get("brightness")
+            if orig_brightness is None:
+                logger.warning("Refusing Privacy Dim: initial brightness unavailable")
+                return
+            self._saved_brightness.setdefault(display_id, float(orig_brightness))
             if await self._ensure_helper_running():
-                await self._send_cmd(
+                ok = await self._send_cmd(
                     {"cmd": "set_brightness", "display_id": display_id, "value": 0.0}
                 )
-                self._privacy_dim_active = True
+                if ok:
+                    self._privacy_dim_active = True
         else:
             await self.restore_privacy_dim()
 
@@ -641,13 +676,34 @@ class ScreenController:
             async with self._lock:
                 self._peer_connections.discard(pc)
                 self._h264_queues.discard(h264_q)
+                self._h264_wait_kf.discard(h264_q)
                 self._audio_queues.discard(audio_q)
                 if self.streaming_clients == 0:
                     await self._schedule_idle_stop_if_empty()
 
+        disconnect_task: asyncio.Task[None] | None = None
+
         @pc.on("connectionstatechange")
         async def _on_state_change() -> None:
-            if pc.connectionState in ("failed", "closed", "disconnected"):
+            nonlocal disconnect_task
+            if pc.connectionState == "connected":
+                if disconnect_task and not disconnect_task.done():
+                    disconnect_task.cancel()
+                    disconnect_task = None
+            elif pc.connectionState == "disconnected":
+                if disconnect_task is None or disconnect_task.done():
+
+                    async def _grace_cleanup() -> None:
+                        await asyncio.sleep(3.0)
+                        if pc.connectionState in ("disconnected", "failed", "closed"):
+                            with contextlib.suppress(Exception):
+                                await pc.close()
+                            await _cleanup_pc()
+
+                    disconnect_task = asyncio.create_task(_grace_cleanup())
+            elif pc.connectionState in ("failed", "closed"):
+                if disconnect_task and not disconnect_task.done():
+                    disconnect_task.cancel()
                 await _cleanup_pc()
 
         # Reap stale PCs that never finish ICE negotiation (avoid leaking clients).

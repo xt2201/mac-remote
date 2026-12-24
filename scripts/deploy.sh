@@ -116,7 +116,8 @@ HELPER_TMP="$RUNTIME_DIR/build/macremote-capture.new"
 HELPER_DST="$RUNTIME_DIR/build/macremote-capture"
 LEGACY_USER_APP="$HOME/Applications/MacRemote.app"
 LEGACY_RT_APP="$RUNTIME_DIR/MacRemote.app"
-APP_TMP="${APP_DST}.new"
+APP_STAGE="$RUNTIME_DIR/build/app_stage"
+APP_TMP="$APP_STAGE/MacRemote.app"
 
 MATCH_HASHES="$(security find-identity -p codesigning 2>/dev/null | awk -v name="\"${SIGN_ID}\"" 'index($0, name) {print $2}' || true)"
 if [[ -z "$MATCH_HASHES" ]]; then
@@ -141,7 +142,7 @@ fi
 echo "    Using identity hash: $SIGN_REF"
 
 cleanup_build_tmp() {
-  rm -rf "$HELPER_TMP" "$APP_TMP"
+  rm -rf "$HELPER_TMP" "$APP_STAGE"
 }
 trap cleanup_build_tmp EXIT
 
@@ -153,7 +154,7 @@ codesign -v "$HELPER_TMP"
 mv "$HELPER_TMP" "$HELPER_DST"
 
 APP_VERSION="$(tr -d '[:space:]' < "$RUNTIME_DIR/VERSION")"
-rm -rf "$APP_TMP"
+rm -rf "$APP_STAGE"
 mkdir -p "$APP_TMP/Contents/MacOS" "$APP_TMP/Contents/Resources"
 cp -p "$RUNTIME_DIR/build/AppIcon.icns" "$APP_TMP/Contents/Resources/AppIcon.icns"
 cat > "$APP_TMP/Contents/Info.plist" <<PLIST
@@ -190,7 +191,9 @@ swiftc -O -target "$SWIFT_TARGET" "$RUNTIME_DIR/daemon/launcher.swift" -o "$APP_
 codesign --force --sign "$SIGN_REF" "$APP_TMP"
 codesign -v "$APP_TMP"
 rm -rf "$APP_DST"
-mv "$APP_TMP" "$APP_DST"
+ditto "$APP_TMP" "$APP_DST"
+codesign -v "$APP_DST"
+rm -rf "$APP_STAGE"
 trap - EXIT
 
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"

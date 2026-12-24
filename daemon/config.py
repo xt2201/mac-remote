@@ -30,6 +30,8 @@ CAPTURE_IDLE_SHUTDOWN_SEC = 2.0
 # Rate limits
 AUTH_RATE_LIMIT_MAX = 10
 AUTH_RATE_LIMIT_WINDOW_SEC = 60.0
+PIN_RATE_LIMIT_MAX = 5
+PIN_RATE_LIMIT_WINDOW_SEC = 300.0
 UNLOCK_RATE_LIMIT_MAX = 5
 UNLOCK_RATE_LIMIT_WINDOW_SEC = 60.0
 
@@ -97,11 +99,45 @@ def _parse_bool(value: str | None, default: bool = False) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def read_pin_hash_from_env(env_path: Path) -> str:
+    """Read MAC_REMOTE_PIN_HASH from a .env file without mutating os.environ."""
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == "MAC_REMOTE_PIN_HASH":
+                return v.strip()
+    except OSError:
+        pass
+    return ""
+
+
+def save_pin_hash_to_env(env_path: Path, pin_hash: str) -> None:
+    """Persist or clear MAC_REMOTE_PIN_HASH in a .env file while preserving mode 600."""
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = []
+    if env_path.exists():
+        lines = [
+            line
+            for line in env_path.read_text(encoding="utf-8").splitlines()
+            if not line.strip().startswith("MAC_REMOTE_PIN_HASH=")
+        ]
+    if pin_hash:
+        lines.append(f"MAC_REMOTE_PIN_HASH={pin_hash}")
+    tmp_path = env_path.with_suffix(".env.tmp")
+    tmp_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    os.chmod(tmp_path, 0o600)
+    tmp_path.replace(env_path)
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
     token: str = ""
+    pin_hash: str = ""
     dry_run: bool = False
     allowed_origins: tuple[str, ...] = ()
     enable_unlock: bool = False
@@ -111,6 +147,7 @@ class Settings:
     enable_watch: bool = False
     helper_path: Path = HELPER_BINARY
     shortcuts_path: Path = SHORTCUTS_FILE
+    env_path: Path = ENV_FILE
     version: str = field(default_factory=read_version)
     protocol: int = PROTOCOL_VERSION
 
@@ -139,6 +176,7 @@ def load_settings(*, load_env_file: bool = True) -> Settings:
         host=os.getenv("HOST", DEFAULT_HOST).strip() or DEFAULT_HOST,
         port=int(os.getenv("PORT", str(DEFAULT_PORT))),
         token=os.getenv("MAC_REMOTE_TOKEN", "").strip(),
+        pin_hash=os.getenv("MAC_REMOTE_PIN_HASH", "").strip(),
         dry_run=_parse_bool(os.getenv("MACREMOTE_DRY_RUN"), default=False),
         allowed_origins=origins,
         enable_unlock=_parse_bool(os.getenv("ENABLE_UNLOCK"), default=False),
@@ -148,6 +186,7 @@ def load_settings(*, load_env_file: bool = True) -> Settings:
         enable_watch=_parse_bool(os.getenv("ENABLE_WATCH"), default=False),
         helper_path=Path(helper_override) if helper_override else HELPER_BINARY,
         shortcuts_path=Path(shortcuts_override) if shortcuts_override else SHORTCUTS_FILE,
+        env_path=ENV_FILE,
     )
     settings.validate()
     return settings
