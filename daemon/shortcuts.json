@@ -55,8 +55,8 @@
       "label": "Play/Pause",
       "icon": "play",
       "group": "Media",
-      "type": "command",
-      "argv": ["/usr/bin/osascript", "-e", "tell application \"System Events\" to key code 16"]
+      "type": "media_key",
+      "key": "play_pause"
     },
     {
       "id": "vol_mute_toggle",

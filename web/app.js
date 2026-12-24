@@ -25,11 +25,12 @@ const state = {
   dragLock: false,
   keepAwake: false,
   audioEnabled: false,
+  recognition: null,
+  dictating: false,
 };
 
 const $ = (id) => document.getElementById(id);
 
-// Extract `#token=...` from QR fragment immediately and strip from URL bar.
 function consumeFragmentToken() {
   if (!location.hash || !location.hash.includes("token=")) return;
   const params = new URLSearchParams(location.hash.slice(1));
@@ -42,12 +43,13 @@ function consumeFragmentToken() {
 }
 
 let hudTimer = null;
-function showHud(text) {
+function showHud(text, { isError = false } = {}) {
   const el = $("gesture-hud");
   el.textContent = text;
+  el.classList.toggle("error", Boolean(isError));
   el.classList.add("show");
   if (hudTimer) clearTimeout(hudTimer);
-  hudTimer = setTimeout(() => el.classList.remove("show"), 650);
+  hudTimer = setTimeout(() => el.classList.remove("show"), isError ? 2600 : 1000);
 }
 
 function setConnStatus(mode, meta = "") {
@@ -78,45 +80,60 @@ async function apiFetch(path, options = {}) {
   const resp = await fetch(path, { ...options, headers });
   if (resp.status === 401) {
     openPairModal();
-    throw new Error("Unauthorized");
+    throw new Error("Token không hợp lệ");
   }
   if (!resp.ok) {
+    let detail = "";
     const errText = await resp.text().catch(() => "");
-    throw new Error(`HTTP ${resp.status}: ${errText}`);
+    try {
+      const parsed = JSON.parse(errText);
+      detail = parsed.detail || "";
+    } catch {
+      detail = errText;
+    }
+    throw new Error(detail || `Lỗi HTTP ${resp.status}`);
   }
   return resp.json();
 }
 
 function connectWS() {
   if (!state.token) {
-    setConnStatus("offline", "Need token");
+    setConnStatus("offline", "Cần token");
     openPairModal();
     return;
   }
   if (state.ws) {
+    const prev = state.ws;
+    state.ws = null;
+    prev.onopen = null;
+    prev.onmessage = null;
+    prev.onclose = null;
+    prev.onerror = null;
     try {
-      state.ws.close();
+      prev.close();
     } catch {
       // ignore
     }
-    state.ws = null;
   }
   if (state.reconnectTimer) {
     clearTimeout(state.reconnectTimer);
     state.reconnectTimer = null;
   }
 
-  setConnStatus("connecting", "Connecting…");
+  setConnStatus("connecting", "Đang kết nối…");
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${location.host}/ws`);
   state.ws = ws;
   state.wsConnected = false;
+  let lastErrorCode = "";
 
   ws.onopen = () => {
+    if (state.ws !== ws) return;
     ws.send(JSON.stringify({ t: "auth", token: state.token, protocol: PROTOCOL_VERSION }));
   };
 
   ws.onmessage = (event) => {
+    if (state.ws !== ws) return;
     let msg;
     try {
       msg = JSON.parse(event.data);
@@ -129,33 +146,56 @@ function connectWS() {
       if (msg.protocol && msg.protocol !== PROTOCOL_VERSION) {
         $("banner-reload").classList.remove("hidden");
       }
-      setConnStatus("online", "Connected");
+      setConnStatus("online", "Đã kết nối");
       refreshAll();
     } else if (msg.t === "cursor") {
       screenClient.applyCursorSync(msg);
     } else if (msg.t === "pong" && typeof msg.c === "number") {
       screenClient.metrics.moveRttMs = Math.max(0, Math.round(performance.now() - msg.c));
     } else if (msg.t === "error") {
+      lastErrorCode = msg.code || "";
       if (msg.code === "protocol_mismatch") {
         $("banner-reload").classList.remove("hidden");
       } else {
-        showHud(msg.message || msg.code || "Error");
+        showHud(msg.message || msg.code || "Lỗi kết nối", { isError: true });
       }
     }
   };
 
   ws.onclose = (ev) => {
+    if (state.ws !== ws) return;
+    state.ws = null;
     state.wsConnected = false;
+
+    const reason = ev.reason || lastErrorCode || "";
     if (ev.code === 1008) {
-      setConnStatus("offline", "Auth rejected");
-      openPairModal();
-      return;
+      if (reason === "protocol_mismatch") {
+        setConnStatus("offline", "Cần tải lại ứng dụng");
+        $("banner-reload").classList.remove("hidden");
+        return;
+      }
+      if (reason === "invalid_token") {
+        setConnStatus("offline", "Sai token");
+        openPairModal();
+        return;
+      }
+      if (reason === "rate_limited") {
+        setConnStatus("offline", "Quá nhiều lần thử — đợi 5 giây…");
+        state.reconnectTimer = setTimeout(connectWS, 5000);
+        return;
+      }
     }
-    setConnStatus("offline", "Offline — retrying…");
+
+    setConnStatus("offline", "Ngoại tuyến — đang thử lại…");
     const delay = state.reconnectDelay;
     state.reconnectDelay = Math.min(8000, state.reconnectDelay * 1.6);
     state.reconnectTimer = setTimeout(connectWS, delay);
   };
+}
+
+function syncHardwareButtons() {
+  $("btn-privacy-dim").classList.toggle("active", state.privacyDim);
+  $("btn-keep-quiet").classList.toggle("active", state.muteMac);
 }
 
 async function refreshAll() {
@@ -184,28 +224,31 @@ function renderStatus() {
 
   $("host-name").textContent = s.hostname || "MacRemote";
   const batt = s.battery?.percent != null ? `${s.battery.percent}%${s.battery.charging ? " ⚡" : ""}` : "";
-  $("host-meta").textContent = [state.wsConnected ? "Online" : "Offline", batt].filter(Boolean).join(" · ");
+  $("host-meta").textContent = [state.wsConnected ? "Trực tuyến" : "Ngoại tuyến", batt].filter(Boolean).join(" · ");
 
   if (s.protocol && s.protocol !== PROTOCOL_VERSION) {
     $("banner-reload").classList.remove("hidden");
   }
 
   const missing = [];
-  if (s.accessibility_granted === false) missing.push("Accessibility");
-  if (s.screen_recording_granted === false) missing.push("Screen Recording");
+  if (s.accessibility_granted === false) missing.push("Trợ năng (Accessibility)");
+  if (s.screen_recording_granted === false) missing.push("Ghi màn hình (Screen Recording)");
   const permBanner = $("banner-perm");
   if (missing.length > 0) {
     permBanner.classList.remove("hidden");
-    $("banner-perm-text").textContent = `Thiếu quyền macOS: ${missing.join(", ")}. Mở System Settings → Privacy & Security để bật.`;
+    $("banner-perm-text").textContent = `Thiếu quyền macOS: ${missing.join(", ")}. Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật để bật.`;
   } else {
     permBanner.classList.add("hidden");
   }
 
   state.keepAwake = Boolean(s.keep_awake);
-  $("btn-keep-awake").textContent = `Keep Awake: ${state.keepAwake ? "On" : "Off"}`;
+  $("btn-keep-awake").textContent = `Giữ máy thức: ${state.keepAwake ? "Bật" : "Tắt"}`;
   $("btn-keep-awake").classList.toggle("primary", state.keepAwake);
 
-  // Feature flags from server (hide disabled features per spike decisions)
+  state.privacyDim = Boolean(s.privacy_dim_active);
+  state.muteMac = Boolean(s.mute_mac_active);
+  syncHardwareButtons();
+
   const feat = s.features || {};
   $("btn-unlock-open").classList.toggle("hidden", !feat.unlock);
   $("btn-keep-quiet").classList.toggle("hidden", !feat.keep_quiet);
@@ -214,12 +257,10 @@ function renderStatus() {
   const canDim = Boolean(feat.privacy_dim && (selectedDisp ? selectedDisp.can_dim !== false : true));
   $("btn-privacy-dim").classList.toggle("hidden", !canDim);
 
-  // Launchpad vs Apps label on macOS 26+
   if (state.profile?.launchpad_label) {
     $("btn-launchpad-chip").textContent = state.profile.launchpad_label;
   }
 
-  // Natural scrolling default matches Mac unless overridden
   if (state.profile) {
     const chk = $("chk-natural-override");
     if (state.naturalScroll === null) {
@@ -231,14 +272,14 @@ function renderStatus() {
   $("sc-url-power").textContent = `${location.origin}/api/action/power`;
 
   const rows = [
-    ["Version", `v${s.version} (proto ${s.protocol})`],
-    ["Battery", batt || "—"],
-    ["Accessibility", s.accessibility_granted ? "Granted" : "Missing"],
-    ["Screen Recording", s.screen_recording_granted ? "Granted" : "Missing"],
-    ["Streaming Clients", String(s.streaming_clients ?? 0)],
-    ["Natural Scroll", state.profile ? String(state.profile.natural_scroll) : "—"],
-    ["Three-Finger Drag", state.profile ? String(state.profile.three_finger_drag) : "—"],
-    ["Swipe Fingers", state.profile ? `${state.profile.gesture_finger_count} ngón` : "—"],
+    ["Phiên bản", `v${s.version} (giao thức ${s.protocol})`],
+    ["Pin", batt || "—"],
+    ["Quyền Trợ năng", s.accessibility_granted ? "Đã cấp" : "Thiếu"],
+    ["Quyền Ghi màn hình", s.screen_recording_granted ? "Đã cấp" : "Thiếu"],
+    ["Máy đang xem", String(s.streaming_clients ?? 0)],
+    ["Cuộn tự nhiên", state.profile ? (state.profile.natural_scroll ? "Bật" : "Tắt") : "—"],
+    ["Kéo 3 ngón", state.profile ? (state.profile.three_finger_drag ? "Bật" : "Tắt") : "—"],
+    ["Vuốt đổi màn", state.profile ? `${state.profile.gesture_finger_count} ngón` : "—"],
   ];
   $("status-kv").innerHTML = rows
     .map(([k, v]) => `<div class="kv-item"><span class="kv-key">${k}</span><span>${v}</span></div>`)
@@ -272,7 +313,7 @@ function makeShortcutTile(sc) {
   btn.innerHTML = `
     <span class="sc-group">${sc.group || ""}</span>
     <span class="sc-label">${sc.label}</span>
-    <span class="pin-btn ${isPinned ? "pinned" : ""}" data-pin="${sc.id}" title="Pin">${isPinned ? "★" : "☆"}</span>
+    <span class="pin-btn ${isPinned ? "pinned" : ""}" data-pin="${sc.id}" title="Ghim">${isPinned ? "★" : "☆"}</span>
   `;
   btn.addEventListener("click", async (ev) => {
     const pinEl = ev.target.closest("[data-pin]");
@@ -291,8 +332,8 @@ function makeShortcutTile(sc) {
         body: JSON.stringify({ id: sc.id }),
       });
       showHud(sc.label);
-    } catch {
-      showHud("Shortcut error");
+    } catch (err) {
+      showHud(err?.message || "Không chạy được phím tắt", { isError: true });
     }
   });
   return btn;
@@ -323,7 +364,6 @@ function closePairModal() {
   $("modal-pair").classList.add("hidden");
 }
 
-// Initialize ScreenClient
 const screenClient = new ScreenClient({
   stage: $("screen-stage"),
   viewport: $("screen-viewport"),
@@ -341,19 +381,29 @@ const screenClient = new ScreenClient({
   onProtocolMismatch: () => $("banner-reload").classList.remove("hidden"),
   onStateChange: (active) => {
     $("btn-stream-toggle").classList.toggle("active", active);
-    $("btn-stream-toggle").textContent = active ? "Stop" : "Stream";
+    $("btn-stream-toggle").textContent = active ? "Dừng" : "Bắt đầu";
+    if (!active) {
+      $("ft-drag")?.classList.remove("active");
+      if (state.privacyDim || state.muteMac) {
+        state.privacyDim = false;
+        state.muteMac = false;
+        syncHardwareButtons();
+      }
+    }
   },
 });
 
-// Initialize TrackpadGestureEngine (route `move` via DataChannel / predicted cursor!)
 const trackpad = new TrackpadGestureEngine($("trackpad"), {
   send: (payload) => {
     if (payload && payload.t === "move") {
-      return screenClient.sendFastMove({ ...payload, c: Math.round(performance.now()) });
+      return screenClient.sendFastMove(
+        { ...payload, c: Math.round(performance.now()) },
+        { reliable: Boolean(payload._reliable) }
+      );
     }
     return sendWS(payload);
   },
-  onHud: showHud,
+  onHud: (msg) => showHud(msg),
   getProfile: () => state.profile,
   getSettings: () => ({
     sensitivity: state.sensitivity,
@@ -362,7 +412,6 @@ const trackpad = new TrackpadGestureEngine($("trackpad"), {
 });
 
 function wireUI() {
-  // Tabs
   for (const tabBtn of document.querySelectorAll(".tab-btn")) {
     tabBtn.addEventListener("click", () => {
       const target = tabBtn.dataset.tab;
@@ -371,7 +420,6 @@ function wireUI() {
     });
   }
 
-  // Pairing modal
   $("btn-pair-open").addEventListener("click", openPairModal);
   $("btn-pair-cancel").addEventListener("click", closePairModal);
   $("form-pair").addEventListener("submit", (e) => {
@@ -400,7 +448,6 @@ function wireUI() {
     location.reload();
   });
 
-  // Stream controls
   const toggleStream = () => (screenClient.active ? screenClient.stop() : screenClient.start());
   $("btn-stream-toggle").addEventListener("click", toggleStream);
   $("btn-stream-cta").addEventListener("click", toggleStream);
@@ -429,39 +476,44 @@ function wireUI() {
   });
 
   $("btn-keep-quiet").addEventListener("click", async () => {
-    state.muteMac = !state.muteMac;
-    $("btn-keep-quiet").classList.toggle("active", state.muteMac);
+    const desired = !state.muteMac;
     try {
-      await apiFetch("/api/stream/options", {
+      const res = await apiFetch("/api/stream/options", {
         method: "POST",
-        body: JSON.stringify({ mute_mac: state.muteMac }),
+        body: JSON.stringify({ mute_mac: desired }),
       });
-      showHud(state.muteMac ? "Mac Muted" : "Mac Unmuted");
-    } catch {
-      state.muteMac = !state.muteMac;
-      $("btn-keep-quiet").classList.toggle("active", state.muteMac);
+      state.muteMac = Boolean(res.mute_mac);
+      syncHardwareButtons();
+      showHud(state.muteMac ? "Đã tắt tiếng Mac" : "Đã mở lại tiếng Mac");
+    } catch (err) {
+      syncHardwareButtons();
+      showHud(err?.message || "Không đổi được trạng thái âm thanh", { isError: true });
     }
   });
 
   $("btn-privacy-dim").addEventListener("click", async () => {
-    state.privacyDim = !state.privacyDim;
-    $("btn-privacy-dim").classList.toggle("active", state.privacyDim);
+    const desired = !state.privacyDim;
     try {
-      await apiFetch("/api/stream/options", {
+      const res = await apiFetch("/api/stream/options", {
         method: "POST",
         body: JSON.stringify({
           display_id: Number($("select-display").value) || 1,
-          privacy_dim: state.privacyDim,
+          privacy_dim: desired,
         }),
       });
-      showHud(state.privacyDim ? "Privacy Dim On" : "Privacy Dim Off");
-    } catch {
-      state.privacyDim = !state.privacyDim;
-      $("btn-privacy-dim").classList.toggle("active", state.privacyDim);
+      state.privacyDim = Boolean(res.privacy_dim);
+      syncHardwareButtons();
+      if (desired && !state.privacyDim) {
+        showHud("Màn hình này không hỗ trợ che độ sáng", { isError: true });
+      } else {
+        showHud(state.privacyDim ? "Đã che màn hình Mac" : "Đã khôi phục độ sáng");
+      }
+    } catch (err) {
+      syncHardwareButtons();
+      showHud(err?.message || "Không đổi được độ sáng màn hình", { isError: true });
     }
   });
 
-  // Fullscreen Screen-as-Trackpad
   const enterFullscreen = () => {
     screenClient.setFullscreen(true);
     $("floating-toolbar").classList.remove("hidden");
@@ -474,44 +526,145 @@ function wireUI() {
   $("ft-exit").addEventListener("click", exitFullscreen);
   $("ft-collapse").addEventListener("click", () => $("floating-toolbar").classList.toggle("collapsed"));
   $("ft-kb").addEventListener("click", () => $("keyboard-drawer").classList.toggle("hidden"));
+  $("ft-right").addEventListener("click", () => {
+    if (!sendWS({ t: "click", btn: "right", count: 1 })) {
+      showHud("Chưa kết nối tới Mac", { isError: true });
+    }
+  });
+  $("ft-drag").addEventListener("click", () => {
+    const next = !screenClient.dragActive;
+    if (!screenClient.setDragActive(next)) {
+      screenClient.dragActive = !next;
+      showHud("Chưa kết nối tới Mac", { isError: true });
+      return;
+    }
+    $("ft-drag").classList.toggle("active", next);
+    showHud(next ? "Đang giữ kéo thả" : "Đã thả chuột");
+  });
   $("ft-click-mode").addEventListener("click", () => {
     const next = !screenClient.screenAsTrackpad;
     screenClient.setScreenAsTrackpad(next);
-    $("ft-click-mode").textContent = next ? "Trackpad" : "Direct";
+    $("ft-click-mode").textContent = next ? "Trackpad" : "Chạm thẳng";
+    $("ft-click-mode").classList.toggle("active", next);
   });
 
-  // Quick gesture buttons
   $("quick-gestures").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-gesture]");
     if (!btn) return;
-    const g = btn.dataset.gesture;
-    sendWS({ t: "gesture", name: g });
-    showHud(btn.textContent);
+    if (sendWS({ t: "gesture", name: btn.dataset.gesture })) {
+      showHud(btn.textContent);
+    } else {
+      showHud("Chưa kết nối tới Mac", { isError: true });
+    }
   });
 
-  // Trackpad buttons
-  $("btn-left-click").addEventListener("click", () => sendWS({ t: "click", btn: "left", count: 1 }));
-  $("btn-right-click").addEventListener("click", () => sendWS({ t: "click", btn: "right", count: 1 }));
-  $("btn-drag-lock").addEventListener("click", () => {
-    state.dragLock = !state.dragLock;
-    $("btn-drag-lock").classList.toggle("active", state.dragLock);
-    trackpad.setDragLock(state.dragLock);
-    showHud(state.dragLock ? "Drag Hold" : "Drop");
+  $("btn-left-click").addEventListener("click", () => {
+    if (!sendWS({ t: "click", btn: "left", count: 1 })) {
+      showHud("Chưa kết nối tới Mac", { isError: true });
+    }
   });
+  $("btn-right-click").addEventListener("click", () => {
+    if (!sendWS({ t: "click", btn: "right", count: 1 })) {
+      showHud("Chưa kết nối tới Mac", { isError: true });
+    }
+  });
+  $("btn-drag-lock").addEventListener("click", () => {
+    const next = !state.dragLock;
+    if (!trackpad.setDragLock(next)) {
+      trackpad.dragLock = state.dragLock;
+      showHud("Chưa kết nối tới Mac", { isError: true });
+      return;
+    }
+    state.dragLock = next;
+    $("btn-drag-lock").classList.toggle("active", state.dragLock);
+    showHud(state.dragLock ? "Đang giữ kéo thả" : "Đã thả chuột");
+  });
+
   $("btn-dictation").addEventListener("click", () => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRec) {
+      if (state.dictating && state.recognition) {
+        state.recognition.stop();
+        return;
+      }
+      try {
+        const rec = new SpeechRec();
+        rec.lang = "vi-VN";
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        state.recognition = rec;
+        state.dictating = true;
+        $("btn-dictation").classList.add("active");
+        $("btn-dictation").textContent = "Đang nghe…";
+        rec.onresult = (ev) => {
+          const text = ev.results?.[0]?.[0]?.transcript || "";
+          if (text) {
+            if (!sendWS({ t: "text", value: text, enter: false })) {
+              $("keyboard-drawer").classList.remove("hidden");
+              $("kb-text-input").value = text;
+              showHud("Chưa kết nối — đã giữ chữ trong ô nhập", { isError: true });
+            } else {
+              showHud("Đã gửi giọng nói");
+            }
+          }
+        };
+        rec.onerror = () => {
+          $("keyboard-drawer").classList.remove("hidden");
+          $("kb-text-input").focus();
+          showHud("Chạm phím micro trên bàn phím iPhone để đọc");
+        };
+        rec.onend = () => {
+          state.dictating = false;
+          state.recognition = null;
+          $("btn-dictation").classList.remove("active");
+          $("btn-dictation").textContent = "Đọc";
+        };
+        rec.start();
+        return;
+      } catch {
+        state.dictating = false;
+      }
+    }
     $("keyboard-drawer").classList.remove("hidden");
     $("kb-text-input").focus();
+    showHud("Chạm phím micro trên bàn phím iPhone để đọc");
   });
 
-  // Floating Keyboard Drawer
   $("btn-kb-toggle").addEventListener("click", () => $("keyboard-drawer").classList.toggle("hidden"));
   $("kb-close-btn").addEventListener("click", () => $("keyboard-drawer").classList.add("hidden"));
+
+  const clearMods = () => {
+    state.mods.clear();
+    document.querySelectorAll("[data-mod]").forEach((b) => b.classList.remove("active"));
+    updateKbPlaceholder();
+  };
+
+  const updateKbPlaceholder = () => {
+    const input = $("kb-text-input");
+    if (state.mods.size > 0) {
+      input.placeholder = `Đang giữ ${[...state.mods].join("+").toUpperCase()} — gõ 1 phím (vd: a, s, f, q)…`;
+    } else {
+      input.placeholder = "Gõ tiếng Việt (Telex/VNI) hoặc bấm micro…";
+    }
+  };
 
   const sendInputText = (enter) => {
     const input = $("kb-text-input");
     const val = input.value;
     if (!val && !enter) return;
-    sendWS({ t: "text", value: val, enter });
+    if (state.mods.size > 0 && val.length === 1 && !enter) {
+      if (!sendWS({ t: "key", key: val, mods: [...state.mods] })) {
+        showHud("Chưa kết nối tới Mac", { isError: true });
+        return;
+      }
+      input.value = "";
+      clearMods();
+      return;
+    }
+    if (!sendWS({ t: "text", value: val, enter })) {
+      showHud("Chưa kết nối tới Mac", { isError: true });
+      return;
+    }
     input.value = "";
   };
   $("kb-send-btn").addEventListener("click", () => sendInputText(false));
@@ -523,11 +676,6 @@ function wireUI() {
     }
   });
 
-  const clearMods = () => {
-    state.mods.clear();
-    document.querySelectorAll("[data-mod]").forEach((b) => b.classList.remove("active"));
-  };
-
   $("keyboard-drawer").addEventListener("click", (e) => {
     const modBtn = e.target.closest("[data-mod]");
     if (modBtn) {
@@ -535,26 +683,32 @@ function wireUI() {
       if (state.mods.has(m)) state.mods.delete(m);
       else state.mods.add(m);
       modBtn.classList.toggle("active", state.mods.has(m));
+      updateKbPlaceholder();
       return;
     }
     const keyBtn = e.target.closest("[data-key]");
     if (keyBtn) {
-      sendWS({ t: "key", key: keyBtn.dataset.key, mods: [...state.mods] });
+      if (!sendWS({ t: "key", key: keyBtn.dataset.key, mods: [...state.mods] })) {
+        showHud("Chưa kết nối tới Mac", { isError: true });
+        return;
+      }
       clearMods();
       return;
     }
     const comboBtn = e.target.closest("[data-combo]");
     if (comboBtn) {
       const [key, modStr] = comboBtn.dataset.combo.split(":");
-      sendWS({ t: "key", key, mods: modStr.split(",").filter(Boolean) });
+      const mergedMods = [...new Set([...state.mods, ...modStr.split(",").filter(Boolean)])];
+      if (!sendWS({ t: "key", key, mods: mergedMods })) {
+        showHud("Chưa kết nối tới Mac", { isError: true });
+        return;
+      }
       clearMods();
     }
   });
 
-  // Shortcuts refresh
   $("btn-refresh-shortcuts").addEventListener("click", refreshAll);
 
-  // Trackpad settings
   $("range-sensitivity").value = String(state.sensitivity);
   $("lbl-sensitivity").textContent = state.sensitivity.toFixed(1);
   $("range-sensitivity").addEventListener("input", (e) => {
@@ -571,12 +725,11 @@ function wireUI() {
       state.naturalScroll = null;
       renderStatus();
       showHud("Đã đồng bộ Trackpad");
-    } catch {
-      showHud("Sync error");
+    } catch (err) {
+      showHud(err?.message || "Lỗi đồng bộ Trackpad", { isError: true });
     }
   });
 
-  // Power actions
   for (const btn of document.querySelectorAll("[data-power]")) {
     btn.addEventListener("click", async () => {
       try {
@@ -585,8 +738,8 @@ function wireUI() {
           body: JSON.stringify({ action: btn.dataset.power }),
         });
         showHud(btn.textContent);
-      } catch {
-        showHud("Power error");
+      } catch (err) {
+        showHud(err?.message || "Lỗi điều khiển nguồn", { isError: true });
       }
     });
   }
@@ -598,10 +751,10 @@ function wireUI() {
         body: JSON.stringify({ action }),
       });
       state.keepAwake = Boolean(res.keep_awake);
-      $("btn-keep-awake").textContent = `Keep Awake: ${state.keepAwake ? "On" : "Off"}`;
+      $("btn-keep-awake").textContent = `Giữ máy thức: ${state.keepAwake ? "Bật" : "Tắt"}`;
       $("btn-keep-awake").classList.toggle("primary", state.keepAwake);
-    } catch {
-      showHud("Power error");
+    } catch (err) {
+      showHud(err?.message || "Lỗi giữ máy thức", { isError: true });
     }
   });
   $("btn-mac-sleep").addEventListener("click", async () => {
@@ -611,13 +764,12 @@ function wireUI() {
         method: "POST",
         body: JSON.stringify({ action: "sleep" }),
       });
-      showHud("Sleeping Mac");
-    } catch {
-      showHud("Sleep error");
+      showHud("Đang cho Mac ngủ");
+    } catch (err) {
+      showHud(err?.message || "Lỗi cho Mac ngủ", { isError: true });
     }
   });
 
-  // Unlock modal (Face ID / iCloud Keychain)
   $("btn-unlock-open").addEventListener("click", () => {
     $("input-unlock-pw").value = "";
     $("modal-unlock").classList.remove("hidden");
@@ -638,12 +790,11 @@ function wireUI() {
         body: JSON.stringify({ password: pw }),
       });
       showHud("Đã gửi lệnh mở khóa");
-    } catch {
-      showHud("Unlock failed");
+    } catch (err) {
+      showHud(err?.message || "Mở khóa thất bại", { isError: true });
     }
   });
 
-  // Apple Shortcuts copy helpers
   for (const btn of document.querySelectorAll("[data-copy-shortcut]")) {
     btn.addEventListener("click", async () => {
       const kind = btn.dataset.copyShortcut;
@@ -657,9 +808,9 @@ function wireUI() {
       }
       try {
         await navigator.clipboard.writeText(text);
-        showHud("Copied!");
+        showHud("Đã sao chép");
       } catch {
-        showHud("Copy blocked");
+        showHud("Trình duyệt chặn sao chép", { isError: true });
       }
     });
   }
@@ -688,7 +839,6 @@ wireUI();
 registerSW();
 connectWS();
 
-// Reconnect immediately when returning to the PWA on iPhone or network recovers.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && state.token && !state.wsConnected) {
     state.reconnectDelay = 500;
@@ -702,5 +852,5 @@ window.addEventListener("online", () => {
   }
 });
 window.addEventListener("offline", () => {
-  setConnStatus("offline", "Network offline");
+  setConnStatus("offline", "Mất mạng");
 });

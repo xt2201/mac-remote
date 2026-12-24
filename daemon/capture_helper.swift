@@ -348,6 +348,8 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     // Per-second pipeline telemetry
     private var statsStartTime: TimeInterval = CACurrentMediaTime()
     private var statsCapFrames: Int = 0
+    private var savedBrightness: [CGDirectDisplayID: Float] = [:]
+    private let brightnessLock = NSLock()
     private var statsH264Bytes: Int = 0
     private var statsJpegFrames: Int = 0
     private var statsJpegBytes: Int = 0
@@ -399,6 +401,23 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     func setBrightness(displayID: CGDirectDisplayID, value: Float) -> [String: Any] {
+        guard brightness.canChange(displayID: displayID) else {
+            return ["event": "brightness_set", "display_id": Int(displayID), "ok": false, "error": "cannot_dim"]
+        }
+        if value < 0.05 {
+            guard let current = brightness.get(displayID: displayID) else {
+                return ["event": "brightness_set", "display_id": Int(displayID), "ok": false, "error": "cannot_read_brightness"]
+            }
+            brightnessLock.withLock {
+                if savedBrightness[displayID] == nil {
+                    savedBrightness[displayID] = current
+                }
+            }
+        } else {
+            _ = brightnessLock.withLock {
+                savedBrightness.removeValue(forKey: displayID)
+            }
+        }
         let ok = brightness.set(displayID: displayID, value: value)
         return [
             "event": "brightness_set",
@@ -406,6 +425,17 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             "ok": ok,
             "value": value,
         ]
+    }
+
+    func restoreAllBrightness() {
+        let toRestore: [CGDirectDisplayID: Float] = brightnessLock.withLock {
+            let copy = savedBrightness
+            savedBrightness.removeAll()
+            return copy
+        }
+        for (did, val) in toRestore {
+            _ = brightness.set(displayID: did, value: val)
+        }
     }
 
     func requestKeyframe() {
@@ -502,6 +532,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     func stop() async {
+        restoreAllBrightness()
         let active = configLock.withLock {
             let current = stream
             stream = nil

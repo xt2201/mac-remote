@@ -22,11 +22,11 @@
         <span id="conn-dot" class="status-dot"></span>
         <div>
           <div id="host-name" class="brand-title">MacRemote</div>
-          <div id="host-meta" class="status-meta">Disconnected</div>
+          <div id="host-meta" class="status-meta">Chưa kết nối</div>
         </div>
       </div>
       <div class="topbar-actions">
-        <button id="btn-kb-toggle" class="pill-btn" type="button">Keyboard</button>
+        <button id="btn-kb-toggle" class="pill-btn" type="button">Bàn phím</button>
         <button id="btn-pair-open" class="pill-btn" type="button">Token</button>
       </div>
     </header>
@@ -39,50 +39,52 @@
       <span id="banner-perm-text">Thiếu quyền macOS.</span>
     </div>
     <div id="banner-offline" class="banner warn hidden">
-      <span>Mac offline hoặc không kết nối được WebSocket. Đang thử lại…</span>
+      <span>Mac ngoại tuyến hoặc chưa kết nối WebSocket. Đang thử lại…</span>
     </div>
 
     <main class="views">
-      <!-- Tab 1: Control (Live Screen + Trackpad) -->
+      <!-- Tab 1: Điều khiển (Màn hình trực tiếp + Trackpad) -->
       <section id="view-control" class="view active">
-        <div id="screen-stage" class="screen-stage">
-          <div id="screen-viewport" class="screen-viewport">
-            <video id="screen-video" autoplay playsinline muted class="hidden"></video>
-            <img id="screen-jpeg" alt="Mac screen" class="hidden" />
-            <div id="local-cursor" class="local-cursor hidden" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="18" height="18">
-                <path d="M4 2 L4 20 L9 15 L12.5 22 L15 20.8 L11.6 13.9 L18 13.5 Z" fill="#fff" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/>
-              </svg>
+        <div class="control-left">
+          <div id="screen-stage" class="screen-stage">
+            <div id="screen-viewport" class="screen-viewport">
+              <video id="screen-video" autoplay playsinline muted class="hidden"></video>
+              <img id="screen-jpeg" alt="Màn hình Mac" class="hidden" />
+              <div id="local-cursor" class="local-cursor hidden" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18">
+                  <path d="M4 2 L4 20 L9 15 L12.5 22 L15 20.8 L11.6 13.9 L18 13.5 Z" fill="#fff" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/>
+                </svg>
+              </div>
             </div>
-          </div>
-          <div id="screen-placeholder" class="screen-placeholder">
-            <div id="screen-placeholder-text">Nhấn Stream để xem màn hình Mac trực tiếp</div>
-            <button id="btn-stream-cta" class="btn primary" type="button">Start Stream</button>
-          </div>
-          <div class="screen-overlay-top">
-            <span id="stream-badge" class="badge">Idle</span>
-            <div style="display:flex;gap:5px;">
-              <button id="btn-stats-toggle" class="pill-btn active" type="button">Stats</button>
-              <button id="btn-cursor-toggle" class="pill-btn active" type="button">Cursor</button>
-              <button id="btn-fullscreen-screen" class="pill-btn" type="button">Full</button>
-              <button id="btn-zoom-reset" class="pill-btn hidden" type="button">1x</button>
+            <div id="screen-placeholder" class="screen-placeholder">
+              <div id="screen-placeholder-text">Nhấn Bắt đầu để xem màn hình Mac trực tiếp</div>
+              <button id="btn-stream-cta" class="btn primary" type="button">Bắt đầu</button>
             </div>
+            <div class="screen-overlay-top">
+              <span id="stream-badge" class="badge">Đang chờ</span>
+              <div class="overlay-btn-group">
+                <button id="btn-stats-toggle" class="pill-btn overlay-pill" type="button">Thông số</button>
+                <button id="btn-cursor-toggle" class="pill-btn overlay-pill active" type="button">Con trỏ</button>
+                <button id="btn-fullscreen-screen" class="pill-btn overlay-pill" type="button">Toàn màn</button>
+                <button id="btn-zoom-reset" class="pill-btn overlay-pill hidden" type="button">1x</button>
+              </div>
+            </div>
+            <pre id="stats-overlay" class="stats-overlay hidden"></pre>
           </div>
-          <pre id="stats-overlay" class="stats-overlay hidden"></pre>
-        </div>
 
-        <div class="screen-controls-row">
-          <button id="btn-stream-toggle" class="pill-btn" type="button">Stream</button>
-          <select id="select-display" aria-label="Display"></select>
-          <select id="select-quality" aria-label="Quality">
-            <option value="auto">Auto</option>
-            <option value="sharp">Sharp Text</option>
-            <option value="smooth">Smooth</option>
-            <option value="low">Low BW</option>
-          </select>
-          <button id="btn-audio-toggle" class="pill-btn" type="button">Audio</button>
-          <button id="btn-keep-quiet" class="pill-btn hidden" type="button">Quiet Mac</button>
-          <button id="btn-privacy-dim" class="pill-btn hidden" type="button">Privacy Dim</button>
+          <div class="screen-controls-row">
+            <button id="btn-stream-toggle" class="pill-btn" type="button">Bắt đầu</button>
+            <select id="select-display" aria-label="Màn hình"></select>
+            <select id="select-quality" aria-label="Chất lượng">
+              <option value="auto">Tự động</option>
+              <option value="sharp">Chữ nét</option>
+              <option value="smooth">Mượt</option>
+              <option value="low">Tiết kiệm</option>
+            </select>
+            <button id="btn-audio-toggle" class="pill-btn" type="button">Âm thanh</button>
+            <button id="btn-keep-quiet" class="pill-btn hidden" type="button">Tắt tiếng Mac</button>
+            <button id="btn-privacy-dim" class="pill-btn hidden" type="button">Che màn hình</button>
+          </div>
         </div>
 
         <div class="trackpad-wrap">
@@ -91,31 +93,30 @@
             <button class="chip-btn" type="button" data-gesture="app_expose">App Exposé</button>
             <button class="chip-btn" type="button" data-gesture="space_left">Space ←</button>
             <button class="chip-btn" type="button" data-gesture="space_right">Space →</button>
-            <button class="chip-btn" type="button" data-gesture="show_desktop">Desktop</button>
-            <button id="btn-launchpad-chip" class="chip-btn" type="button" data-gesture="launchpad">Launchpad</button>
-            <button class="chip-btn" type="button" data-gesture="lookup">Look Up</button>
-            <button class="chip-btn" type="button" data-gesture="nav_back">Back</button>
-            <button class="chip-btn" type="button" data-gesture="nav_forward">Forward</button>
+            <button class="chip-btn" type="button" data-gesture="show_desktop">Màn hình nền</button>
+            <button id="btn-launchpad-chip" class="chip-btn" type="button" data-gesture="launchpad">Ứng dụng</button>
+            <button class="chip-btn" type="button" data-gesture="lookup">Tra cứu</button>
+            <button class="chip-btn" type="button" data-gesture="nav_back">Quay lại</button>
+            <button class="chip-btn" type="button" data-gesture="nav_forward">Đi tới</button>
           </div>
 
-          <div id="trackpad" role="application" aria-label="Mac Trackpad">
+          <div id="trackpad" role="application" aria-label="Bàn di chuột Mac">
             <div id="trackpad-hint" class="trackpad-hint">
-              1 ngón: di chuyển / tap<br />
-              2 ngón: cuộn / chuột phải / zoom<br />
+              1 ngón: di chuyển / chạm · 2 ngón: cuộn / chuột phải<br />
               3–4 ngón: đồng bộ theo cài đặt Mac
             </div>
           </div>
 
           <div class="trackpad-buttons">
-            <button id="btn-left-click" class="pad-btn" type="button">Left</button>
-            <button id="btn-right-click" class="pad-btn" type="button">Right</button>
-            <button id="btn-drag-lock" class="pad-btn" type="button">Drag</button>
-            <button id="btn-dictation" class="pad-btn" type="button">Mic</button>
+            <button id="btn-left-click" class="pad-btn" type="button">Chuột trái</button>
+            <button id="btn-right-click" class="pad-btn" type="button">Chuột phải</button>
+            <button id="btn-drag-lock" class="pad-btn" type="button">Kéo thả</button>
+            <button id="btn-dictation" class="pad-btn" type="button">Đọc</button>
           </div>
         </div>
       </section>
 
-      <!-- Tab 2: Shortcuts -->
+      <!-- Tab 2: Phím tắt -->
       <section id="view-shortcuts" class="view">
         <div class="scroll-content">
           <div id="pinned-shortcuts-card" class="card hidden">
@@ -124,31 +125,31 @@
           </div>
           <div class="card">
             <div class="card-title">
-              <span>Shortcuts (Whitelist)</span>
-              <button id="btn-refresh-shortcuts" class="pill-btn" type="button">Refresh</button>
+              <span>Phím tắt an toàn (Whitelist)</span>
+              <button id="btn-refresh-shortcuts" class="pill-btn" type="button">Làm mới</button>
             </div>
             <div id="shortcuts-grid" class="grid-2"></div>
           </div>
         </div>
       </section>
 
-      <!-- Tab 3: Power & Settings -->
+      <!-- Tab 3: Nguồn & Cài đặt -->
       <section id="view-settings" class="view">
         <div class="scroll-content">
           <div class="card">
-            <div class="card-title"><span>Power Controls</span></div>
+            <div class="card-title"><span>Điều khiển nguồn</span></div>
             <div class="grid-2">
-              <button class="btn" type="button" data-power="lock">Lock Screen</button>
-              <button class="btn" type="button" data-power="display_sleep">Display Sleep</button>
-              <button id="btn-keep-awake" class="btn" type="button">Keep Awake: Off</button>
-              <button id="btn-mac-sleep" class="btn danger" type="button">Mac Sleep</button>
+              <button class="btn" type="button" data-power="lock">Khóa màn hình</button>
+              <button class="btn" type="button" data-power="display_sleep">Tắt màn hình</button>
+              <button id="btn-keep-awake" class="btn" type="button">Giữ máy thức: Tắt</button>
+              <button id="btn-mac-sleep" class="btn danger" type="button">Cho Mac ngủ</button>
             </div>
-            <button id="btn-unlock-open" class="btn primary hidden" type="button">Unlock Mac (Face ID Keychain)</button>
+            <button id="btn-unlock-open" class="btn primary hidden" type="button">Mở khóa Mac (Face ID Keychain)</button>
           </div>
 
           <div class="card">
             <div class="card-title">
-              <span>Mac Status & Trackpad Sync</span>
+              <span>Trạng thái Mac &amp; Đồng bộ Trackpad</span>
               <button id="btn-sync-trackpad" class="pill-btn" type="button">Đồng bộ lại</button>
             </div>
             <div id="status-kv" class="kv-list"></div>
@@ -156,19 +157,19 @@
               <label for="range-sensitivity">Độ nhạy con trỏ (<span id="lbl-sensitivity">1.3</span>x)</label>
               <input id="range-sensitivity" type="range" min="0.5" max="3.0" step="0.1" value="1.3" />
             </div>
-            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-muted);">
+            <label style="display:flex;align-items:center;gap:8px;min-height:44px;font-size:12.5px;color:var(--text-muted);">
               <input id="chk-natural-override" type="checkbox" checked />
-              Natural Scrolling (theo cài đặt Mac)
+              Cuộn tự nhiên (theo cài đặt Mac)
             </label>
           </div>
 
           <div class="card">
             <div class="card-title"><span>Apple Shortcuts / Widget / Siri</span></div>
             <p style="margin:0;font-size:12px;color:var(--text-muted);">
-              Sao chép URL và JSON body để dán vào hành động <strong>Get Contents of URL</strong> (POST) trong app Shortcuts trên iPhone (Home Screen Widget, Lock Screen, Siri).
+              Sao chép URL và JSON để dán vào hành động <strong>Get Contents of URL</strong> (POST) trong ứng dụng Phím tắt trên iPhone.
             </p>
             <div class="form-row">
-              <label>Lock Mac URL</label>
+              <label>URL Khóa Mac</label>
               <div id="sc-url-power" class="mono"></div>
             </div>
             <div class="form-row">
@@ -176,18 +177,18 @@
               <div class="mono">Authorization: Bearer &lt;YOUR_TOKEN&gt;</div>
             </div>
             <div class="grid-3">
-              <button class="chip-btn" type="button" data-copy-shortcut="lock">Copy Lock</button>
-              <button class="chip-btn" type="button" data-copy-shortcut="keep_awake">Copy Awake</button>
-              <button class="chip-btn" type="button" data-copy-shortcut="status">Copy Status</button>
+              <button class="chip-btn" type="button" data-copy-shortcut="lock">Chép Khóa</button>
+              <button class="chip-btn" type="button" data-copy-shortcut="keep_awake">Chép Giữ thức</button>
+              <button class="chip-btn" type="button" data-copy-shortcut="status">Chép Trạng thái</button>
             </div>
             <div class="form-row">
-              <label>Wake-on-LAN MAC Address</label>
+              <label>Địa chỉ MAC Wake-on-LAN</label>
               <div id="wol-mac" class="mono">—</div>
             </div>
           </div>
 
           <div class="card">
-            <div class="card-title"><span>Connection</span></div>
+            <div class="card-title"><span>Kết nối</span></div>
             <button id="btn-logout-token" class="btn danger" type="button">Xoá token trên máy này</button>
           </div>
         </div>
@@ -195,30 +196,32 @@
     </main>
 
     <nav class="tabbar">
-      <button class="tab-btn active" type="button" data-tab="control">Control</button>
-      <button class="tab-btn" type="button" data-tab="shortcuts">Shortcuts</button>
-      <button class="tab-btn" type="button" data-tab="settings">Power &amp; Cài đặt</button>
+      <button class="tab-btn active" type="button" data-tab="control">Điều khiển</button>
+      <button class="tab-btn" type="button" data-tab="shortcuts">Phím tắt</button>
+      <button class="tab-btn" type="button" data-tab="settings">Nguồn &amp; Cài đặt</button>
     </nav>
   </div>
 
-  <!-- Floating toolbar for Full-screen Screen-as-Trackpad -->
+  <!-- Thanh công cụ nổi ở chế độ Toàn màn hình -->
   <div id="floating-toolbar" class="floating-toolbar hidden">
-    <button id="ft-collapse" class="pill-btn" type="button">•••</button>
-    <button id="ft-kb" class="pill-btn ft-item" type="button">KB</button>
+    <button id="ft-collapse" class="pill-btn" type="button" aria-label="Thu gọn">•••</button>
+    <button id="ft-right" class="pill-btn ft-item" type="button">Phải</button>
+    <button id="ft-drag" class="pill-btn ft-item" type="button">Kéo</button>
+    <button id="ft-kb" class="pill-btn ft-item" type="button">Phím</button>
     <button id="ft-click-mode" class="pill-btn ft-item active" type="button">Trackpad</button>
-    <button id="ft-exit" class="pill-btn ft-item" type="button">Exit</button>
+    <button id="ft-exit" class="pill-btn ft-item" type="button">Thoát</button>
   </div>
 
-  <!-- Gesture HUD -->
+  <!-- HUD phản hồi cử chỉ & lỗi -->
   <div id="gesture-hud" class="gesture-hud"></div>
 
-  <!-- Floating Keyboard Drawer -->
+  <!-- Ngăn bàn phím nổi -->
   <div id="keyboard-drawer" class="keyboard-drawer hidden">
     <div class="kb-input-row">
       <input id="kb-text-input" type="text" placeholder="Gõ tiếng Việt (Telex/VNI) hoặc bấm micro…" autocomplete="off" autocorrect="on" />
-      <button id="kb-send-btn" class="btn primary" type="button">Send</button>
-      <button id="kb-send-enter-btn" class="btn" type="button">↵</button>
-      <button id="kb-close-btn" class="btn" type="button">✕</button>
+      <button id="kb-send-btn" class="btn primary" type="button">Gửi</button>
+      <button id="kb-send-enter-btn" class="btn" type="button" aria-label="Gửi kèm Enter">↵</button>
+      <button id="kb-close-btn" class="btn" type="button" aria-label="Đóng bàn phím">✕</button>
     </div>
     <div class="kb-row" id="kb-mods-row">
       <button class="kb-key" type="button" data-mod="cmd">Cmd</button>
@@ -232,12 +235,16 @@
       <button class="kb-key" type="button" data-key="space">Space</button>
     </div>
     <div class="kb-row">
+      <button class="kb-key" type="button" data-combo="a:cmd">⌘A</button>
+      <button class="kb-key" type="button" data-combo="s:cmd">⌘S</button>
+      <button class="kb-key" type="button" data-combo="f:cmd">⌘F</button>
       <button class="kb-key" type="button" data-combo="c:cmd">⌘C</button>
       <button class="kb-key" type="button" data-combo="v:cmd">⌘V</button>
       <button class="kb-key" type="button" data-combo="x:cmd">⌘X</button>
       <button class="kb-key" type="button" data-combo="z:cmd">⌘Z</button>
-      <button class="kb-key" type="button" data-combo="tab:cmd">⌘Tab</button>
       <button class="kb-key" type="button" data-combo="w:cmd">⌘W</button>
+      <button class="kb-key" type="button" data-combo="q:cmd">⌘Q</button>
+      <button class="kb-key" type="button" data-combo="tab:cmd">⌘Tab</button>
       <button class="kb-key" type="button" data-combo="space:cmd">⌘Space</button>
       <button class="kb-key" type="button" data-key="left">←</button>
       <button class="kb-key" type="button" data-key="up">↑</button>
@@ -260,7 +267,7 @@
     </div>
   </div>
 
-  <!-- Token Pairing Modal -->
+  <!-- Hộp thoại ghép nối Token -->
   <div id="modal-pair" class="modal-backdrop hidden">
     <form id="form-pair" class="modal">
       <h2>Ghép nối MacRemote</h2>
@@ -276,7 +283,7 @@
     </form>
   </div>
 
-  <!-- Unlock Modal (Face ID / iCloud Keychain) -->
+  <!-- Hộp thoại mở khóa Mac -->
   <div id="modal-unlock" class="modal-backdrop hidden">
     <form id="form-unlock" class="modal" autocomplete="on">
       <h2>Mở khóa Mac</h2>

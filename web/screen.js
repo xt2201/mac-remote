@@ -4,6 +4,20 @@
  * local predicted cursor overlay, jitter-buffer tuning, and live telemetry HUD.
  */
 
+export function computeContainedBox(boxW, boxH, natW, natH) {
+  if (boxW <= 0 || boxH <= 0 || natW <= 0 || natH <= 0) return null;
+  const imgAspect = natW / natH;
+  const boxAspect = boxW / Math.max(1, boxH);
+  if (imgAspect > boxAspect) {
+    const drawW = boxW;
+    const drawH = boxW / imgAspect;
+    return { drawW, drawH, offX: 0, offY: (boxH - drawH) / 2 };
+  }
+  const drawH = boxH;
+  const drawW = boxH * imgAspect;
+  return { drawW, drawH, offX: (boxW - drawW) / 2, offY: 0 };
+}
+
 export class ScreenClient {
   constructor({
     stage,
@@ -46,12 +60,16 @@ export class ScreenClient {
     this.quality = "auto";
     this.audio = false;
     this.showLocalCursor = true;
-    this.showStats = true;
+    this.showStats = false; // Default OFF per UX audit
+    this.dragActive = false;
 
     this.pc = null;
     this.dc = null;
     this.ws = null;
     this.webrtcTimer = null;
+    this.disconnectTimer = null;
+    this.jpegReconnectTimer = null;
+    this.jpegRetryCount = 0;
     this.statsTimer = null;
     this.jpegObjectUrl = null;
     this.framesReceived = 0;
@@ -86,7 +104,6 @@ export class ScreenClient {
     this._jpegBytesWindow = 0;
     this._jpegFramesWindow = 0;
     this._jpegWindowStart = 0;
-    this._decoding = false;
 
     // Zoom & pan state
     this.scale = 1;
@@ -97,7 +114,11 @@ export class ScreenClient {
     this.touchState = null;
 
     this._bindStageTouch();
-    window.addEventListener("resize", () => this._renderCursor());
+    window.addEventListener("resize", () => {
+      this._clampTransform();
+      this._applyTransform();
+      this._renderCursor();
+    });
   }
 
   setDisplay(displayId, width = null, height = null) {
@@ -129,17 +150,28 @@ export class ScreenClient {
   setStatsVisible(enabled) {
     this.showStats = Boolean(enabled);
     this.statsEl?.classList.toggle("hidden", !this.showStats || !this.active);
+    if (this.showStats && this.active) this._renderStats();
   }
 
   setFullscreen(enabled) {
     this.fullscreen = Boolean(enabled);
     document.body.classList.toggle("fullscreen-screen", this.fullscreen);
-    if (!this.fullscreen) this.resetZoom();
+    if (!this.fullscreen) {
+      this.resetZoom();
+      if (this.dragActive) this.setDragActive(false);
+    }
     requestAnimationFrame(() => this._renderCursor());
   }
 
   setScreenAsTrackpad(enabled) {
     this.screenAsTrackpad = Boolean(enabled);
+  }
+
+  setDragActive(enabled) {
+    const next = Boolean(enabled);
+    if (this.dragActive === next) return true;
+    this.dragActive = next;
+    return this.sendControl({ t: next ? "down" : "up", btn: "left" });
   }
 
   resetZoom() {
@@ -149,18 +181,20 @@ export class ScreenClient {
     this._applyTransform();
   }
 
-  // Send move over unordered WebRTC DataChannel when open, else WS fallback.
-  sendFastMove(payload) {
-    if (this.showLocalCursor && payload.t === "move") {
-      this.cursorNx = Math.max(0, Math.min(1, this.cursorNx + payload.dx / Math.max(1, this.displayWidth)));
-      this.cursorNy = Math.max(0, Math.min(1, this.cursorNy + payload.dy / Math.max(1, this.displayHeight)));
+  // Send move over unordered WebRTC DataChannel when open and not dragging; else reliable WS.
+  sendFastMove(payload, { reliable = false } = {}) {
+    const msg = { ...payload, display_id: this.displayId };
+    delete msg._reliable;
+    if (this.showLocalCursor && msg.t === "move") {
+      this.cursorNx = Math.max(0, Math.min(1, this.cursorNx + msg.dx / Math.max(1, this.displayWidth)));
+      this.cursorNy = Math.max(0, Math.min(1, this.cursorNy + msg.dy / Math.max(1, this.displayHeight)));
       this._renderCursor();
     }
-    if (this.dc && this.dc.readyState === "open") {
-      this.dc.send(JSON.stringify(payload));
+    if (!reliable && !this.dragActive && this.dc && this.dc.readyState === "open") {
+      this.dc.send(JSON.stringify(msg));
       return true;
     }
-    return this.sendControl(payload);
+    return this.sendControl(msg);
   }
 
   applyCursorSync(msg) {
@@ -177,34 +211,27 @@ export class ScreenClient {
     }
   }
 
-  _renderCursor() {
-    if (!this.cursorEl || !this.showLocalCursor || !this.active) return;
+  _getMediaDimensions() {
     const media = this.mode === "webrtc" ? this.videoEl : this.jpegEl;
-    if (media.classList.contains("hidden")) return;
-    const vpRect = this.viewport.getBoundingClientRect();
+    if (!media || media.classList.contains("hidden")) return null;
     const natW = media.videoWidth || media.naturalWidth || this.displayWidth;
     const natH = media.videoHeight || media.naturalHeight || this.displayHeight;
-    if (vpRect.width <= 0 || vpRect.height <= 0 || natW <= 0 || natH <= 0) return;
+    return { media, natW, natH };
+  }
 
-    // Account for `object-fit: contain` letterboxing inside viewport.
-    const boxW = this.viewport.clientWidth;
-    const boxH = this.viewport.clientHeight;
-    const imgAspect = natW / natH;
-    const boxAspect = boxW / Math.max(1, boxH);
-    let drawW, drawH, offX, offY;
-    if (imgAspect > boxAspect) {
-      drawW = boxW;
-      drawH = boxW / imgAspect;
-      offX = 0;
-      offY = (boxH - drawH) / 2;
-    } else {
-      drawH = boxH;
-      drawW = boxH * imgAspect;
-      offX = (boxW - drawW) / 2;
-      offY = 0;
-    }
-    const px = offX + this.cursorNx * drawW;
-    const py = offY + this.cursorNy * drawH;
+  _renderCursor() {
+    if (!this.cursorEl || !this.showLocalCursor || !this.active) return;
+    const info = this._getMediaDimensions();
+    if (!info) return;
+    const box = computeContainedBox(
+      this.viewport.clientWidth,
+      this.viewport.clientHeight,
+      info.natW,
+      info.natH
+    );
+    if (!box) return;
+    const px = box.offX + this.cursorNx * box.drawW;
+    const py = box.offY + this.cursorNy * box.drawH;
     this.cursorEl.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
   }
 
@@ -216,18 +243,34 @@ export class ScreenClient {
         ? `WebRTC H.264 (dc:${m.dcState})`
         : this.mode === "jpeg"
           ? "JPEG WS (ack)"
-          : `connecting (ice:${m.iceState})`;
+          : `đang nối (ice:${m.iceState})`;
     const drift = m.baseLagMs != null ? `${m.driftMs >= 0 ? "+" : ""}${m.driftMs}ms` : "—";
     this.statsEl.textContent = [
       `${transport} | ${m.path}`,
-      `${m.res} ${m.fps}fps ${m.kbps}kbps drop:${m.dropped}`,
+      `${m.res} ${m.fps}fps ${m.kbps}kbps rớt:${m.dropped}`,
       `enc:${m.encMs}ms jit:${m.jitterMs}ms lag:${m.frameLagMs}ms drift:${drift}`,
-      `move RTT:${m.moveRttMs}ms CG:${m.cgMs}ms`,
+      `RTT:${m.moveRttMs}ms CG:${m.cgMs}ms`,
     ].join("\n");
   }
 
+  _clampTransform() {
+    if (this.scale <= 1.01) {
+      this.scale = 1;
+      this.tx = 0;
+      this.ty = 0;
+      return;
+    }
+    const rect = this.stage.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const minTx = rect.width * (1 - this.scale);
+    const minTy = rect.height * (1 - this.scale);
+    this.tx = Math.max(minTx, Math.min(0, this.tx));
+    this.ty = Math.max(minTy, Math.min(0, this.ty));
+  }
+
   _applyTransform() {
-    this.viewport.style.transform = `translate3d(${this.tx}px, ${this.ty}px, 0) scale(${this.scale})`;
+    this._clampTransform();
+    this.viewport.style.transform = `translate3d(${this.tx.toFixed(1)}px, ${this.ty.toFixed(1)}px, 0) scale(${this.scale.toFixed(4)})`;
     this.zoomResetBtn.classList.toggle("hidden", this.scale <= 1.02);
   }
 
@@ -263,6 +306,31 @@ export class ScreenClient {
     }
   }
 
+  _clearTimers() {
+    if (this.webrtcTimer) {
+      clearTimeout(this.webrtcTimer);
+      this.webrtcTimer = null;
+    }
+    if (this.disconnectTimer) {
+      clearTimeout(this.disconnectTimer);
+      this.disconnectTimer = null;
+    }
+    if (this.jpegReconnectTimer) {
+      clearTimeout(this.jpegReconnectTimer);
+      this.jpegReconnectTimer = null;
+    }
+    if (this.statsTimer) {
+      clearInterval(this.statsTimer);
+      this.statsTimer = null;
+    }
+  }
+
+  _markStopped(badgeText = "Đang chờ", placeholderText = "Nhấn Bắt đầu để xem màn hình Mac trực tiếp") {
+    this.stop();
+    this._updateBadge(badgeText);
+    this._setPlaceholder(true, placeholderText, true);
+  }
+
   async start() {
     this.stop();
     const token = this.getToken();
@@ -273,23 +341,23 @@ export class ScreenClient {
 
     this.active = true;
     this.framesReceived = 0;
+    this.jpegRetryCount = 0;
     this.metrics.baseLagMs = null;
     this.metrics.iceState = "new";
     this.metrics.dcState = "closed";
     this._jpegBytesWindow = 0;
     this._jpegFramesWindow = 0;
     this._jpegWindowStart = performance.now();
-    this._updateBadge("Connecting…");
+    this._updateBadge("Đang kết nối…");
     this._setPlaceholder(true, "Đang mở luồng WebRTC H.264…", false);
     this.statsEl?.classList.toggle("hidden", !this.showStats);
     this.cursorEl?.classList.toggle("hidden", !this.showLocalCursor);
     this._renderStats();
     this.onStateChange?.(true, "connecting");
 
-    // 8s timeout lets ICE negotiate even over DERP relay before falling back to JPEG.
     this.webrtcTimer = setTimeout(() => {
       if (this.active && this.mode !== "webrtc") {
-        this._startJpegFallback("WebRTC timeout → JPEG");
+        this._startJpegFallback("WebRTC quá hạn → JPEG");
       }
     }, 8000);
 
@@ -297,13 +365,11 @@ export class ScreenClient {
       await this._startWebRTC(token);
     } catch (err) {
       if (err && err.fatal) {
-        this.stop();
-        this._updateBadge("Permission required");
-        this._setPlaceholder(true, err.message, true);
+        this._markStopped("Cần cấp quyền", err.message);
         return;
       }
       if (this.active && this.mode !== "webrtc") {
-        this._startJpegFallback("Fallback JPEG");
+        this._startJpegFallback("Chuyển sang JPEG");
       }
     }
   }
@@ -312,18 +378,20 @@ export class ScreenClient {
     const pc = new RTCPeerConnection({ iceServers: [] });
     this.pc = pc;
 
-    // Unordered, unreliable DataChannel for lowest-latency mouse moves.
     const dc = pc.createDataChannel("control", { ordered: false, maxRetransmits: 0 });
     this.dc = dc;
     dc.onopen = () => {
+      if (this.pc !== pc) return;
       this.metrics.dcState = "open";
       this._renderStats();
     };
     dc.onclose = () => {
+      if (this.pc !== pc) return;
       this.metrics.dcState = "closed";
       this._renderStats();
     };
     dc.onmessage = (ev) => {
+      if (this.pc !== pc) return;
       try {
         const msg = JSON.parse(ev.data);
         if (msg.t === "cursor") {
@@ -341,8 +409,7 @@ export class ScreenClient {
     }
 
     pc.ontrack = (event) => {
-      if (!this.active) return;
-      // Minimize jitter buffer on Safari / WebKit where supported.
+      if (!this.active || this.pc !== pc) return;
       const recv = event.receiver;
       if (recv) {
         try {
@@ -359,26 +426,46 @@ export class ScreenClient {
     };
 
     pc.oniceconnectionstatechange = () => {
+      if (this.pc !== pc) return;
       this.metrics.iceState = pc.iceConnectionState;
       this._renderStats();
     };
 
     pc.onconnectionstatechange = () => {
-      if (!this.active) return;
+      if (!this.active || this.pc !== pc) return;
       if (pc.connectionState === "connected") {
         if (this.webrtcTimer) {
           clearTimeout(this.webrtcTimer);
           this.webrtcTimer = null;
         }
+        if (this.disconnectTimer) {
+          clearTimeout(this.disconnectTimer);
+          this.disconnectTimer = null;
+        }
         this.mode = "webrtc";
         this.jpegEl.classList.add("hidden");
         this.videoEl.classList.remove("hidden");
         this._setPlaceholder(false);
-        this._updateBadge(this.audio ? "WebRTC + Audio" : "WebRTC H.264");
+        this._updateBadge(this.audio ? "WebRTC + Âm thanh" : "WebRTC H.264");
         this._startStatsPoller(pc, token);
         this.onStateChange?.(true, "webrtc");
-      } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-        if (this.active) this._startJpegFallback("WebRTC lost → JPEG");
+      } else if (pc.connectionState === "disconnected") {
+        // Allow brief network hiccups to recover before falling back to JPEG.
+        if (!this.disconnectTimer) {
+          this._updateBadge("Đang phục hồi WebRTC…");
+          this.disconnectTimer = setTimeout(() => {
+            this.disconnectTimer = null;
+            if (this.active && this.pc === pc && pc.connectionState !== "connected") {
+              this._startJpegFallback("Mất WebRTC → JPEG");
+            }
+          }, 2500);
+        }
+      } else if (pc.connectionState === "failed") {
+        if (this.disconnectTimer) {
+          clearTimeout(this.disconnectTimer);
+          this.disconnectTimer = null;
+        }
+        if (this.active) this._startJpegFallback("WebRTC lỗi → JPEG");
       }
     };
 
@@ -409,7 +496,7 @@ export class ScreenClient {
       } catch {
         // ignore
       }
-      const err = new Error(detail || `webrtc offer failed: ${resp.status}`);
+      const err = new Error(detail || `Lỗi WebRTC: ${resp.status}`);
       if (resp.status === 403 || resp.status === 401) err.fatal = true;
       throw err;
     }
@@ -469,7 +556,6 @@ export class ScreenClient {
           const ct = r?.candidateType || l?.candidateType || "?";
           this.metrics.path = ct === "relay" ? "webrtc-relay" : `webrtc-${ct}`;
         }
-        // Pull Mac-side capture/encode stats once per second.
         const mr = await fetch("/api/metrics", {
           headers: { Authorization: `Bearer ${token}` },
         });
@@ -487,14 +573,7 @@ export class ScreenClient {
 
   _startJpegFallback(reasonLabel) {
     if (!this.active) return;
-    if (this.webrtcTimer) {
-      clearTimeout(this.webrtcTimer);
-      this.webrtcTimer = null;
-    }
-    if (this.statsTimer) {
-      clearInterval(this.statsTimer);
-      this.statsTimer = null;
-    }
+    this._clearTimers();
     if (this.dc) {
       try {
         this.dc.close();
@@ -504,11 +583,22 @@ export class ScreenClient {
       this.dc = null;
     }
     if (this.pc) {
-      this.pc.close();
+      try {
+        this.pc.close();
+      } catch {
+        // ignore
+      }
       this.pc = null;
     }
     if (this.ws) {
-      this.ws.close();
+      this.ws.onopen = null;
+      this.ws.onmessage = null;
+      this.ws.onclose = null;
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
       this.ws = null;
     }
 
@@ -527,18 +617,18 @@ export class ScreenClient {
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     let lastErrorMsg = "";
+    let fatalError = false;
     const noFrameTimer = setTimeout(() => {
-      if (this.active && this.mode === "jpeg" && this.framesReceived === 0) {
-        this._updateBadge("No frames");
-        this._setPlaceholder(
-          true,
-          lastErrorMsg || "Không nhận được khung hình từ Mac. Kiểm tra quyền Screen Recording.",
-          true
+      if (this.active && this.ws === ws && this.mode === "jpeg" && this.framesReceived === 0) {
+        this._markStopped(
+          "Không có hình",
+          lastErrorMsg || "Không nhận được khung hình từ Mac. Kiểm tra quyền Screen Recording."
         );
       }
     }, 6000);
 
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       ws.send(
         JSON.stringify({
           t: "auth",
@@ -553,16 +643,16 @@ export class ScreenClient {
     };
 
     ws.onmessage = (event) => {
-      if (!this.active) return;
+      if (!this.active || this.ws !== ws) return;
       if (typeof event.data === "string") {
         try {
           const msg = JSON.parse(event.data);
           if (msg.t === "error" && msg.code === "protocol_mismatch") {
+            fatalError = true;
             this.onProtocolMismatch?.();
           } else if (msg.t === "error") {
             lastErrorMsg = msg.message || "Lỗi capture màn hình";
-            this._updateBadge("Error");
-            this._setPlaceholder(true, lastErrorMsg, true);
+            if (msg.code === "no_screen_recording_permission") fatalError = true;
           } else if (msg.t === "stats") {
             if (msg.tailscale_path) this.metrics.path = msg.tailscale_path;
             if (msg.jpeg_dropped != null) this.metrics.dropped = msg.jpeg_dropped;
@@ -582,6 +672,7 @@ export class ScreenClient {
       }
 
       clearTimeout(noFrameTimer);
+      this.jpegRetryCount = 0;
       const buf = event.data;
       let seq = 0;
       let jpegSlice = buf;
@@ -595,7 +686,6 @@ export class ScreenClient {
         jpegSlice = buf.slice(12);
       }
 
-      // Compute rolling fps & kbps
       const nowPerf = performance.now();
       this._jpegBytesWindow += buf.byteLength;
       this._jpegFramesWindow += 1;
@@ -611,7 +701,6 @@ export class ScreenClient {
       if (serverMs > 0) {
         const clientNow = Date.now() >>> 0;
         const rawDiff = (clientNow - serverMs) | 0;
-        // Only display one-way diff if clocks look reasonably aligned (<10s).
         if (Math.abs(rawDiff) < 10000) {
           this.metrics.frameLagMs = Math.max(0, rawDiff);
           if (this.metrics.baseLagMs == null) this.metrics.baseLagMs = this.metrics.frameLagMs;
@@ -644,34 +733,41 @@ export class ScreenClient {
       this.framesReceived += 1;
       if (this.framesReceived === 1) {
         this._setPlaceholder(false);
-        this._updateBadge("JPEG Live");
+        this._updateBadge("JPEG Trực tiếp");
       }
       this._renderStats();
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       clearTimeout(noFrameTimer);
-      if (this.active && this.mode === "jpeg") {
-        this._updateBadge(lastErrorMsg ? "Error" : "Stream closed");
-        this._setPlaceholder(
-          true,
-          lastErrorMsg || "Luồng màn hình đã đóng. Nhấn Stream để thử lại.",
-          true
-        );
+      if (this.ws !== ws || !this.active) return;
+      const isAuthFatal =
+        fatalError ||
+        (ev.code === 1008 &&
+          (ev.reason === "invalid_token" || ev.reason === "no_permission" || ev.reason === "protocol_mismatch"));
+      if (!isAuthFatal && this.jpegRetryCount < 5) {
+        this.jpegRetryCount += 1;
+        const waitMs = Math.min(4000, 800 * Math.pow(1.6, this.jpegRetryCount - 1));
+        this._updateBadge(`Đang nối lại (${this.jpegRetryCount})…`);
+        this.jpegReconnectTimer = setTimeout(() => {
+          if (this.active) this._startJpegFallback("Đang nối lại JPEG…");
+        }, waitMs);
+        return;
       }
+      this._markStopped(
+        lastErrorMsg ? "Lỗi" : "Đã ngắt luồng",
+        lastErrorMsg || "Luồng màn hình đã đóng. Nhấn Bắt đầu để thử lại."
+      );
     };
   }
 
   stop() {
     this.active = false;
     this.mode = "idle";
-    if (this.webrtcTimer) {
-      clearTimeout(this.webrtcTimer);
-      this.webrtcTimer = null;
-    }
-    if (this.statsTimer) {
-      clearInterval(this.statsTimer);
-      this.statsTimer = null;
+    this._clearTimers();
+    if (this.dragActive) {
+      this.dragActive = false;
+      this.sendControl({ t: "up", btn: "left" });
     }
     if (this.dc) {
       try {
@@ -690,6 +786,9 @@ export class ScreenClient {
       this.pc = null;
     }
     if (this.ws) {
+      this.ws.onopen = null;
+      this.ws.onmessage = null;
+      this.ws.onclose = null;
       try {
         this.ws.close();
       } catch {
@@ -706,18 +805,22 @@ export class ScreenClient {
     this.jpegEl.classList.add("hidden");
     this.cursorEl?.classList.add("hidden");
     this.statsEl?.classList.add("hidden");
-    this._setPlaceholder(true, "Nhấn Stream để xem màn hình Mac trực tiếp", true);
-    this._updateBadge("Idle");
+    this._setPlaceholder(true, "Nhấn Bắt đầu để xem màn hình Mac trực tiếp", true);
+    this._updateBadge("Đang chờ");
     this.onStateChange?.(false, "idle");
   }
 
   _normalizedCoord(clientX, clientY) {
-    const media = this.mode === "webrtc" ? this.videoEl : this.jpegEl;
-    const rect = media.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
+    const info = this._getMediaDimensions();
+    if (!info) return null;
+    const vpRect = this.viewport.getBoundingClientRect();
+    const box = computeContainedBox(vpRect.width, vpRect.height, info.natW, info.natH);
+    if (!box || box.drawW <= 0 || box.drawH <= 0) return null;
+    const imgLeft = vpRect.left + box.offX;
+    const imgTop = vpRect.top + box.offY;
     return {
-      nx: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
-      ny: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
+      nx: Math.max(0, Math.min(1, (clientX - imgLeft) / box.drawW)),
+      ny: Math.max(0, Math.min(1, (clientY - imgTop) / box.drawH)),
     };
   }
 
@@ -741,13 +844,19 @@ export class ScreenClient {
         } else if (e.touches.length === 2) {
           const [a, b] = e.touches;
           this.touchState = {
-            kind: "pinch",
+            kind: "two",
             startDist: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY),
             startScale: this.scale,
             startMidX: (a.clientX + b.clientX) / 2,
             startMidY: (a.clientY + b.clientY) / 2,
+            lastMidX: (a.clientX + b.clientX) / 2,
+            lastMidY: (a.clientY + b.clientY) / 2,
             startTx: this.tx,
             startTy: this.ty,
+            startTime: performance.now(),
+            moved: 0,
+            pinched: false,
+            scrolled: false,
           };
         }
       },
@@ -759,21 +868,54 @@ export class ScreenClient {
       (e) => {
         if (!this.touchState) return;
         e.preventDefault();
-        if (this.touchState.kind === "pinch" && e.touches.length === 2) {
+        if (this.touchState.kind === "two" && e.touches.length === 2) {
           const [a, b] = e.touches;
           const dist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
           const midX = (a.clientX + b.clientX) / 2;
           const midY = (a.clientY + b.clientY) / 2;
-          this.scale = Math.max(
+          const dMidX = midX - this.touchState.lastMidX;
+          const dMidY = midY - this.touchState.lastMidY;
+          this.touchState.lastMidX = midX;
+          this.touchState.lastMidY = midY;
+          this.touchState.moved += Math.hypot(dMidX, dMidY);
+
+          const spreadDelta = Math.abs(dist - this.touchState.startDist);
+          if (spreadDelta > 28) this.touchState.pinched = true;
+
+          // In fullscreen Trackpad mode at 1x, parallel 2-finger drag scrolls the Mac.
+          if (
+            this.fullscreen &&
+            this.screenAsTrackpad &&
+            this.scale <= 1.02 &&
+            !this.touchState.pinched
+          ) {
+            if (this.touchState.moved > 6) this.touchState.scrolled = true;
+            if (this.touchState.scrolled) {
+              this.sendControl({
+                t: "scroll",
+                dx: Math.round(dMidX * 1.4),
+                dy: Math.round(dMidY * 1.4),
+              });
+            }
+            return;
+          }
+
+          // Focal-point pinch zoom & pan around current finger midpoint
+          const stageRect = this.stage.getBoundingClientRect();
+          const newScale = Math.max(
             1,
             Math.min(4, this.touchState.startScale * (dist / Math.max(10, this.touchState.startDist)))
           );
-          this.tx = this.touchState.startTx + (midX - this.touchState.startMidX);
-          this.ty = this.touchState.startTy + (midY - this.touchState.startMidY);
-          if (this.scale <= 1.01) {
-            this.tx = 0;
-            this.ty = 0;
-          }
+          const startLocalX = this.touchState.startMidX - stageRect.left;
+          const startLocalY = this.touchState.startMidY - stageRect.top;
+          const curLocalX = midX - stageRect.left;
+          const curLocalY = midY - stageRect.top;
+          const contentX = (startLocalX - this.touchState.startTx) / this.touchState.startScale;
+          const contentY = (startLocalY - this.touchState.startTy) / this.touchState.startScale;
+
+          this.scale = newScale;
+          this.tx = curLocalX - contentX * newScale;
+          this.ty = curLocalY - contentY * newScale;
           this._applyTransform();
         } else if (this.touchState.kind === "single" && e.touches.length === 1) {
           const t = e.touches[0];
@@ -784,12 +926,15 @@ export class ScreenClient {
           this.touchState.moved += Math.hypot(dx, dy);
 
           if (this.fullscreen && this.screenAsTrackpad) {
-            this.sendFastMove({
-              t: "move",
-              dx: Number((dx * 1.4).toFixed(2)),
-              dy: Number((dy * 1.4).toFixed(2)),
-              c: Math.round(performance.now()),
-            });
+            this.sendFastMove(
+              {
+                t: "move",
+                dx: Number((dx * 1.4).toFixed(2)),
+                dy: Number((dy * 1.4).toFixed(2)),
+                c: Math.round(performance.now()),
+              },
+              { reliable: this.dragActive }
+            );
           } else if (this.scale > 1.02) {
             this.tx += dx;
             this.ty += dy;
@@ -801,13 +946,34 @@ export class ScreenClient {
     );
 
     this.stage.addEventListener(
+      "touchcancel",
+      () => {
+        this.touchState = null;
+      },
+      { passive: false }
+    );
+
+    this.stage.addEventListener(
       "touchend",
       (e) => {
         if (!this.touchState) return;
         const st = this.touchState;
         if (e.touches.length === 0) {
           this.touchState = null;
-          if (st.kind === "single" && st.moved < 10 && performance.now() - st.startTime < 280) {
+          const elapsed = performance.now() - st.startTime;
+          if (
+            st.kind === "two" &&
+            this.fullscreen &&
+            this.screenAsTrackpad &&
+            !st.pinched &&
+            !st.scrolled &&
+            st.moved < 12 &&
+            elapsed < 260
+          ) {
+            this.sendControl({ t: "click", btn: "right", count: 1 });
+            return;
+          }
+          if (st.kind === "single" && st.moved < 10 && elapsed < 280) {
             if (this.fullscreen && this.screenAsTrackpad) {
               this.sendControl({ t: "click", btn: "left", count: 1 });
             } else {

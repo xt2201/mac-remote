@@ -13,7 +13,7 @@ from daemon.input_ctrl import InputController
 
 logger = logging.getLogger("macremote.shortcuts")
 
-VALID_TYPES = frozenset({"app", "shortcut", "hotkey", "command"})
+VALID_TYPES = frozenset({"app", "shortcut", "hotkey", "media_key", "command"})
 
 
 @dataclass(frozen=True)
@@ -127,6 +127,10 @@ class ShortcutsController:
             if not entry.key:
                 raise ValueError(f"Shortcut {entry.id} missing key")
             self.input_ctrl.key(entry.key, list(entry.mods))
+        elif entry.type == "media_key":
+            if not entry.key:
+                raise ValueError(f"Shortcut {entry.id} missing media key")
+            self.input_ctrl.media_key(entry.key)
         elif entry.type == "command":
             subprocess.Popen(
                 list(entry.argv),

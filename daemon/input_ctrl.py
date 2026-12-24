@@ -31,6 +31,16 @@ VALID_GESTURES = frozenset(
 
 VALID_BUTTONS = frozenset({"left", "right", "middle"})
 
+# macOS HID media keys (IOKit/ev_keymap NX_KEYTYPE_*)
+MEDIA_KEYS: dict[str, int] = {
+    "sound_up": 0,
+    "sound_down": 1,
+    "mute": 7,
+    "play_pause": 16,
+    "next": 17,
+    "previous": 18,
+}
+
 # macOS virtual keycodes (ANSI US layout)
 KEYCODES: dict[str, int] = {
     "a": 0,
@@ -136,6 +146,7 @@ class InputBackend(Protocol):
     def mouse_up(self, btn: str) -> None: ...
     def scroll(self, dx: float, dy: float) -> None: ...
     def key(self, key: str, mods: list[str] | None = None) -> None: ...
+    def media_key(self, name: str) -> None: ...
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None: ...
     def type_text(self, value: str, enter: bool = False) -> None: ...
     def type_unlock_secret(self, password: str) -> None: ...
@@ -180,6 +191,11 @@ class DryRunInputBackend:
 
     def key(self, key: str, mods: list[str] | None = None) -> None:
         self.events.append({"t": "key", "key": key, "mods": list(mods or [])})
+
+    def media_key(self, name: str) -> None:
+        if name not in MEDIA_KEYS:
+            raise ValueError(f"Unknown media key: {name}")
+        self.events.append({"t": "media_key", "key": name})
 
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None:
         self.events.append({"t": "gesture", "name": name})
@@ -307,15 +323,14 @@ class NativeInputBackend:
         Q = self._Quartz
         pos = self._mouse_pos()
         button, down_type, up_type = self._button_constants(btn)
-        click_count = max(1, min(3, int(count)))
-        for idx in range(1, click_count + 1):
-            down = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
-            up = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
-            if down is not None and up is not None:
-                Q.CGEventSetIntegerValueField(down, Q.kCGMouseEventClickState, idx)
-                Q.CGEventSetIntegerValueField(up, Q.kCGMouseEventClickState, idx)
-                Q.CGEventPost(Q.kCGHIDEventTap, down)
-                Q.CGEventPost(Q.kCGHIDEventTap, up)
+        click_state = max(1, min(3, int(count)))
+        down = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
+        up = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
+        if down is not None and up is not None:
+            Q.CGEventSetIntegerValueField(down, Q.kCGMouseEventClickState, click_state)
+            Q.CGEventSetIntegerValueField(up, Q.kCGMouseEventClickState, click_state)
+            Q.CGEventPost(Q.kCGHIDEventTap, down)
+            Q.CGEventPost(Q.kCGHIDEventTap, up)
 
     def mouse_down(self, btn: str) -> None:
         Q = self._Quartz
@@ -370,6 +385,29 @@ class NativeInputBackend:
                 return
             raise ValueError(f"Unknown key: {key}")
         self._post_keycode(keycode, flags)
+
+    def media_key(self, name: str) -> None:
+        key_id = MEDIA_KEYS.get(name.strip().lower())
+        if key_id is None:
+            raise ValueError(f"Unknown media key: {name}")
+        Q = self._Quartz
+        AppKit = self._AppKit
+        for flags, state_byte in ((0xA00, 0xA), (0xB00, 0xB)):
+            ev = AppKit.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+                AppKit.NSEventTypeSystemDefined,
+                (0, 0),
+                flags,
+                0,
+                0,
+                None,
+                8,
+                (key_id << 16) | (state_byte << 8),
+                -1,
+            )
+            if ev is not None:
+                cgev = ev.CGEvent()
+                if cgev is not None:
+                    Q.CGEventPost(Q.kCGHIDEventTap, cgev)
 
     def _post_unicode(self, text: str, flags: int = 0) -> None:
         Q = self._Quartz
@@ -503,6 +541,11 @@ class NativeInputBackend:
         Q = self._Quartz
         cx, cy = self._mouse_pos()
         target_id = int(display_id) if display_id is not None else int(Q.CGMainDisplayID())
+        err, ids, count = Q.CGGetActiveDisplayList(16, None, None)
+        if err == 0 and count:
+            active = {int(did) for did in ids[:count]}
+            if target_id not in active:
+                target_id = int(Q.CGMainDisplayID())
         bounds = Q.CGDisplayBounds(target_id)
         w = max(1.0, float(bounds.size.width))
         h = max(1.0, float(bounds.size.height))
@@ -551,6 +594,9 @@ class InputController:
 
     def key(self, key: str, mods: list[str] | None = None) -> None:
         self.backend.key(key, mods)
+
+    def media_key(self, name: str) -> None:
+        self.backend.media_key(name)
 
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None:
         if name not in VALID_GESTURES:

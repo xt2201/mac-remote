@@ -1,7 +1,7 @@
 /**
  * Multi-touch trackpad gesture recognizer (1-4 fingers) synced to macOS profile.
  * Supports macOS-like pointer acceleration, natural scrolling, inertia/momentum,
- * three-finger drag with grace period, and gesture HUD feedback.
+ * three-finger drag with grace period, reliable ordered drag moves, and HUD feedback.
  */
 
 const GESTURE_LABELS = {
@@ -9,22 +9,21 @@ const GESTURE_LABELS = {
   app_expose: "App Exposé",
   space_left: "Space ←",
   space_right: "Space →",
-  show_desktop: "Show Desktop",
-  launchpad: "Launchpad",
-  lookup: "Look Up",
-  nav_back: "Back",
-  nav_forward: "Forward",
-  zoom_in: "Zoom In",
-  zoom_out: "Zoom Out",
-  drag_start: "3-Finger Drag",
-  drag_end: "Drop",
-  right_click: "Right Click",
+  show_desktop: "Màn hình nền",
+  launchpad: "Ứng dụng",
+  lookup: "Tra cứu",
+  nav_back: "Quay lại",
+  nav_forward: "Đi tới",
+  zoom_in: "Phóng to",
+  zoom_out: "Thu nhỏ",
+  drag_start: "Kéo 3 ngón",
+  drag_end: "Thả",
+  right_click: "Chuột phải",
 };
 
 function accelerate(delta, sensitivity) {
   const mag = Math.hypot(delta.dx, delta.dy);
   if (mag < 0.01) return { dx: 0, dy: 0 };
-  // Mild macOS-style non-linear gain curve: slow precision, fast cross-screen sweeps.
   const gain = sensitivity * (0.85 + Math.min(2.4, Math.pow(mag, 0.55) * 0.28));
   return { dx: delta.dx * gain, dy: delta.dy * gain };
 }
@@ -65,8 +64,6 @@ export class TrackpadGestureEngine {
     this.gestureFired = false;
 
     this.lastTapTime = 0;
-    this.holdDragTimer = null;
-    this.isHoldingDrag = false;
     this.threeFingerDragging = false;
     this.dragGraceTimer = null;
     this.dragLock = false;
@@ -87,31 +84,31 @@ export class TrackpadGestureEngine {
     this._onStart = this.onTouchStart.bind(this);
     this._onMove = this.onTouchMove.bind(this);
     this._onEnd = this.onTouchEnd.bind(this);
+    this._onCancel = this.onTouchCancel.bind(this);
 
     this.el.addEventListener("touchstart", this._onStart, { passive: false });
     this.el.addEventListener("touchmove", this._onMove, { passive: false });
     this.el.addEventListener("touchend", this._onEnd, { passive: false });
-    this.el.addEventListener("touchcancel", this._onEnd, { passive: false });
+    this.el.addEventListener("touchcancel", this._onCancel, { passive: false });
   }
 
   destroy() {
     this.stopInertia();
     if (this.flushRaf) cancelAnimationFrame(this.flushRaf);
     if (this.dragGraceTimer) clearTimeout(this.dragGraceTimer);
-    if (this.holdDragTimer) clearTimeout(this.holdDragTimer);
     this.el.removeEventListener("touchstart", this._onStart);
     this.el.removeEventListener("touchmove", this._onMove);
     this.el.removeEventListener("touchend", this._onEnd);
-    this.el.removeEventListener("touchcancel", this._onEnd);
+    this.el.removeEventListener("touchcancel", this._onCancel);
   }
 
   setDragLock(enabled) {
+    this.flushPendingMoves({ reliable: true });
     this.dragLock = enabled;
     if (enabled) {
-      this.send({ t: "down", btn: "left" });
-    } else {
-      this.send({ t: "up", btn: "left" });
+      return this.send({ t: "down", btn: "left" });
     }
+    return this.send({ t: "up", btn: "left" });
   }
 
   hud(key) {
@@ -133,28 +130,39 @@ export class TrackpadGestureEngine {
     this.scrollVelY = 0;
   }
 
+  flushPendingMoves({ reliable = false } = {}) {
+    if (this.flushRaf) {
+      cancelAnimationFrame(this.flushRaf);
+      this.flushRaf = null;
+    }
+    if (Math.abs(this.pendingMoveX) >= 0.1 || Math.abs(this.pendingMoveY) >= 0.1) {
+      this.send({
+        t: "move",
+        dx: Number(this.pendingMoveX.toFixed(2)),
+        dy: Number(this.pendingMoveY.toFixed(2)),
+        _reliable: reliable || this.threeFingerDragging || this.dragLock,
+      });
+      this.pendingMoveX = 0;
+      this.pendingMoveY = 0;
+    }
+    if (Math.abs(this.pendingScrollX) >= 0.5 || Math.abs(this.pendingScrollY) >= 0.5) {
+      this.send({
+        t: "scroll",
+        dx: Math.round(this.pendingScrollX),
+        dy: Math.round(this.pendingScrollY),
+      });
+      this.pendingScrollX = 0;
+      this.pendingScrollY = 0;
+    }
+  }
+
   scheduleFlush() {
     if (this.flushRaf) return;
     this.flushRaf = requestAnimationFrame(() => {
       this.flushRaf = null;
-      if (Math.abs(this.pendingMoveX) >= 0.1 || Math.abs(this.pendingMoveY) >= 0.1) {
-        this.send({
-          t: "move",
-          dx: Number(this.pendingMoveX.toFixed(2)),
-          dy: Number(this.pendingMoveY.toFixed(2)),
-        });
-        this.pendingMoveX = 0;
-        this.pendingMoveY = 0;
-      }
-      if (Math.abs(this.pendingScrollX) >= 0.5 || Math.abs(this.pendingScrollY) >= 0.5) {
-        this.send({
-          t: "scroll",
-          dx: Math.round(this.pendingScrollX),
-          dy: Math.round(this.pendingScrollY),
-        });
-        this.pendingScrollX = 0;
-        this.pendingScrollY = 0;
-      }
+      this.flushPendingMoves({
+        reliable: this.threeFingerDragging || this.dragLock,
+      });
     });
   }
 
@@ -184,8 +192,9 @@ export class TrackpadGestureEngine {
     const profile = this.getProfile();
     const mapped = profile?.gesture_map?.[slot];
     if (!mapped || mapped === "none" || mapped === "drag") return false;
-    this.send({ t: "gesture", name: mapped });
-    this.hud(mapped);
+    if (this.send({ t: "gesture", name: mapped })) {
+      this.hud(mapped);
+    }
     return true;
   }
 
@@ -215,21 +224,7 @@ export class TrackpadGestureEngine {
       this.startTime = now;
       this.movedDist = 0;
       this.gestureFired = false;
-
-      if (this.holdDragTimer) clearTimeout(this.holdDragTimer);
-      // Long-press drag for 1 finger if user stays still ~380ms.
-      this.holdDragTimer = setTimeout(() => {
-        if (this.maxFingers === 1 && this.movedDist < 8 && !this.isHoldingDrag && !this.dragLock) {
-          this.isHoldingDrag = true;
-          this.send({ t: "down", btn: "left" });
-          this.hud("drag_start");
-        }
-      }, 380);
     } else {
-      if (this.holdDragTimer) {
-        clearTimeout(this.holdDragTimer);
-        this.holdDragTimer = null;
-      }
       this.startSpread = avgSpread(touches, pos);
       this.lastSpread = this.startSpread;
       if (count >= 2) {
@@ -270,21 +265,21 @@ export class TrackpadGestureEngine {
       const spread = avgSpread(touches, pos);
       const spreadDelta = spread - this.startSpread;
 
-      if (!this.gestureFired && Math.abs(spreadDelta) > 42) {
+      if (!this.gestureFired && Math.abs(spreadDelta) > 48) {
         this.gestureFired = true;
         const g = spreadDelta > 0 ? "zoom_in" : "zoom_out";
-        this.send({ t: "gesture", name: g });
-        this.hud(g);
+        if (this.send({ t: "gesture", name: g })) {
+          this.hud(g);
+        }
         return;
       }
 
-      // Natural scroll direction matches macOS setting (or user override)
+      // Natural scroll direction matches macOS setting (or user override); never auto-trigger Cmd+[ / Cmd+]
       const natural = settings.naturalScroll ?? (profile ? profile.natural_scroll : true);
       const sign = natural ? 1 : -1;
       const sx = rawDx * 1.45 * sign;
       const sy = rawDy * 1.45 * sign;
 
-      // Track recent scroll velocity for inertia
       const scaleToFrame = 16.0 / dt;
       this.scrollVelX = sx * scaleToFrame * 0.65 + this.scrollVelX * 0.35;
       this.scrollVelY = sy * scaleToFrame * 0.65 + this.scrollVelY * 0.35;
@@ -292,20 +287,13 @@ export class TrackpadGestureEngine {
       this.pendingScrollX += sx;
       this.pendingScrollY += sy;
       this.scheduleFlush();
-
-      // Decisive horizontal 2-finger swipe -> Back/Forward
-      if (!this.gestureFired && Math.abs(totalDx) > 85 && Math.abs(totalDy) < 28) {
-        this.gestureFired = true;
-        const g = totalDx > 0 ? "nav_back" : "nav_forward";
-        this.send({ t: "gesture", name: g });
-        this.hud(g);
-      }
       return;
     }
 
     if (count === 3 && profile?.three_finger_drag) {
       if (!this.threeFingerDragging && this.movedDist > 4) {
         this.threeFingerDragging = true;
+        this.flushPendingMoves({ reliable: true });
         this.send({ t: "down", btn: "left" });
         this.hud("drag_start");
       }
@@ -344,27 +332,38 @@ export class TrackpadGestureEngine {
     }
   }
 
+  onTouchCancel(e) {
+    e.preventDefault();
+    this.stopInertia();
+    if (this.dragGraceTimer) {
+      clearTimeout(this.dragGraceTimer);
+      this.dragGraceTimer = null;
+    }
+    this.flushPendingMoves({ reliable: true });
+    if (this.threeFingerDragging) {
+      this.threeFingerDragging = false;
+      this.send({ t: "up", btn: "left" });
+      this.hud("drag_end");
+    }
+    this.maxFingers = 0;
+    this.lastPos = null;
+    this.gestureFired = false;
+  }
+
   onTouchEnd(e) {
     e.preventDefault();
-    if (this.holdDragTimer) {
-      clearTimeout(this.holdDragTimer);
-      this.holdDragTimer = null;
-    }
-
     const remaining = e.touches.length;
     const elapsed = performance.now() - this.startTime;
     const profile = this.getProfile();
 
     if (remaining === 0) {
-      if (this.isHoldingDrag && !this.dragLock) {
-        this.isHoldingDrag = false;
-        this.send({ t: "up", btn: "left" });
-        this.hud("drag_end");
-      } else if (this.threeFingerDragging) {
+      this.flushPendingMoves({ reliable: true });
+      if (this.threeFingerDragging) {
         // Grace period (~250ms) matching macOS three-finger drag lift/re-touch.
         this.dragGraceTimer = setTimeout(() => {
           this.threeFingerDragging = false;
           this.dragGraceTimer = null;
+          this.flushPendingMoves({ reliable: true });
           this.send({ t: "up", btn: "left" });
           this.hud("drag_end");
         }, 250);
@@ -375,8 +374,9 @@ export class TrackpadGestureEngine {
           this.lastTapTime = isDouble ? 0 : now;
           this.send({ t: "click", btn: "left", count: isDouble ? 2 : 1 });
         } else if (this.maxFingers === 2 && (profile?.two_finger_right_click ?? true)) {
-          this.send({ t: "click", btn: "right", count: 1 });
-          this.hud("right_click");
+          if (this.send({ t: "click", btn: "right", count: 1 })) {
+            this.hud("right_click");
+          }
         } else if (this.maxFingers === 3) {
           this.emitMappedGesture("3_tap");
         }

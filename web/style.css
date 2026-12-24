@@ -131,10 +131,23 @@ select {
   background: var(--surface);
   color: var(--text);
   border-radius: 999px;
-  padding: 5px 10px;
-  font-size: 12px;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pill-btn.overlay-pill {
+  min-height: 36px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  background: var(--surface-glass);
+  backdrop-filter: blur(10px);
 }
 
 .pill-btn.active {
@@ -200,16 +213,31 @@ select {
   overflow: hidden;
 }
 
+.control-left {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
 .screen-stage {
   position: relative;
-  flex: 0 0 42%;
-  min-height: 180px;
+  height: 34dvh;
+  min-height: 170px;
+  max-height: 320px;
   background: #050608;
   border-bottom: 1px solid var(--border);
   overflow: hidden;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.overlay-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
 }
 
 .screen-viewport {
@@ -314,21 +342,23 @@ select {
 
 .screen-controls-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  overflow-x: auto;
   flex-shrink: 0;
 }
 
 .screen-controls-row select {
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 4px 8px;
-  font-size: 12px;
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  max-width: 165px;
   flex-shrink: 0;
 }
 
@@ -354,13 +384,17 @@ select {
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-muted);
-  border-radius: 9px;
-  padding: 5px 10px;
-  font-size: 11.5px;
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .chip-btn:active,
@@ -418,6 +452,12 @@ select {
   transform: translateX(-50%) scale(1);
 }
 
+.gesture-hud.error {
+  border-color: rgba(255, 69, 58, 0.7);
+  background: rgba(65, 16, 16, 0.94);
+  color: #ffd5d2;
+}
+
 .trackpad-buttons {
   display: grid;
   grid-template-columns: 1fr 1fr auto auto;
@@ -430,10 +470,17 @@ select {
   background: var(--surface);
   color: var(--text);
   border-radius: 10px;
-  padding: 10px 12px;
+  min-height: 44px;
+  padding: 0 12px;
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
+}
+
+.pad-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: #64b5ff;
 }
 
 .pad-btn:active {
@@ -453,8 +500,21 @@ body.fullscreen-screen .screen-stage {
   inset: 0;
   flex: none;
   height: 100dvh;
+  max-height: none;
   z-index: 50;
   border: none;
+}
+
+body.fullscreen-screen .screen-overlay-top {
+  top: calc(var(--safe-top) + 8px);
+  left: calc(var(--safe-left) + 10px);
+  right: calc(var(--safe-right) + 10px);
+}
+
+body.fullscreen-screen .stats-overlay {
+  top: calc(var(--safe-top) + 52px);
+  left: calc(var(--safe-left) + 10px);
+  bottom: auto;
 }
 
 .floating-toolbar {
@@ -462,6 +522,8 @@ body.fullscreen-screen .screen-stage {
   bottom: calc(var(--safe-bottom) + 14px);
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -495,16 +557,26 @@ body.fullscreen-screen .screen-stage {
 
 .kb-input-row {
   display: flex;
+  align-items: center;
   gap: 6px;
+  width: 100%;
 }
 
 .kb-input-row input {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  padding: 9px 12px;
+  min-height: 44px;
+  padding: 0 10px;
   font-size: 14px;
+}
+
+.kb-input-row .btn {
+  flex-shrink: 0;
+  min-width: 44px;
+  padding: 0 12px;
 }
 
 .kb-row {
@@ -514,13 +586,14 @@ body.fullscreen-screen .screen-stage {
 }
 
 .kb-key {
-  min-width: 40px;
+  min-width: 44px;
+  min-height: 44px;
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text);
   border-radius: 8px;
-  padding: 8px 10px;
-  font-size: 12px;
+  padding: 0 10px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
@@ -601,14 +674,18 @@ body.fullscreen-screen .screen-stage {
 
 .pin-btn {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 2px;
+  right: 2px;
   background: transparent;
   border: none;
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 15px;
   cursor: pointer;
-  padding: 2px 6px;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .pin-btn.pinned {
@@ -631,7 +708,8 @@ body.fullscreen-screen .screen-stage {
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  padding: 9px 12px;
+  min-height: 44px;
+  padding: 8px 12px;
   font-size: 13.5px;
 }
 
@@ -640,10 +718,14 @@ body.fullscreen-screen .screen-stage {
   background: var(--surface-2);
   color: var(--text);
   border-radius: 10px;
-  padding: 9px 14px;
+  min-height: 44px;
+  padding: 0 14px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .btn.primary {
@@ -711,8 +793,9 @@ body.fullscreen-screen .screen-stage {
   background: transparent;
   color: var(--text-muted);
   border-radius: 10px;
-  padding: 7px 6px;
-  font-size: 12px;
+  min-height: 44px;
+  padding: 6px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -765,7 +848,35 @@ body.fullscreen-screen .screen-stage {
 }
 
 @media (orientation: landscape) and (max-height: 520px) {
+  #view-control.active {
+    display: grid;
+    grid-template-columns: 52% 48%;
+    overflow: hidden;
+  }
+
+  .control-left {
+    height: 100%;
+    border-right: 1px solid var(--border);
+  }
+
   .screen-stage {
-    flex: 0 0 60%;
+    flex: 1;
+    height: auto;
+    max-height: none;
+    min-height: 0;
+  }
+
+  .screen-controls-row {
+    border-bottom: none;
+  }
+
+  .trackpad-wrap {
+    height: 100%;
+    min-height: 0;
+    padding: 6px 8px;
+  }
+
+  #trackpad {
+    min-height: 90px;
   }
 }
