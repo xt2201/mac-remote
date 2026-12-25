@@ -325,6 +325,8 @@ def test_p0_secure_focus_hint_switches_password_even_when_auto_kb_off(
 def test_p0_drag_lock_left_click_sends_up_and_clears_ui(
     app_page: Any, mock_server: MockServerHandle
 ) -> None:
+    app_page.locator("#btn-mode-trackpad").click()
+    app_page.wait_for_timeout(120)
     drag_btn = app_page.locator("#btn-drag-lock")
     drag_btn.click()
     _wait_for_ws_msg(mock_server, lambda m: m.get("t") == "down")
@@ -381,12 +383,14 @@ def test_p0_cmd_q_requires_hold_in_quick_sheet(
 
 
 def _enable_direct_screen_mode(page: Any) -> None:
-    page.locator("#btn-stream-toggle").click()
+    page.locator("#btn-mode-screen").click()
+    page.wait_for_timeout(120)
+    page.locator("#btn-stream-cta").click()
     page.wait_for_function(
         "() => { const img = document.getElementById('screen-jpeg'); return img && !img.classList.contains('hidden') && img.naturalWidth > 0; }",
-        timeout=5000,
+        timeout=8000,
     )
-    # Enter fullscreen or click direct mode toggle
+    # Enter fullscreen and ensure direct mode is active
     page.locator("#btn-fullscreen-screen").click()
     page.wait_for_timeout(150)
     ft_mode = page.locator("#ft-click-mode")
@@ -501,6 +505,7 @@ def test_p1_confirm_logout_clears_token_stops_reconnect_keeps_pin_input(
 ) -> None:
     page = make_page(allow_console_errors=True)
     page.locator(".tab-btn[data-tab='settings']").click()
+    page.locator("#settings-subnav [data-settings-tab='diagnostics']").click()
     page.locator("#btn-logout-token").click()
 
     confirm_modal = page.locator("#modal-confirm-logout")
@@ -529,6 +534,7 @@ def test_p2_natural_scroll_persists_and_matches_direction(
 ) -> None:
     page = make_page()
     page.locator(".tab-btn[data-tab='settings']").click()
+    page.locator("#settings-subnav [data-settings-tab='trackpad']").click()
     chk = page.locator("#chk-natural-override")
     # Toggle natural scroll off and verify persistence across reload
     before = chk.is_checked()
@@ -540,10 +546,13 @@ def test_p2_natural_scroll_persists_and_matches_direction(
         timeout=8000,
     )
     page.locator(".tab-btn[data-tab='settings']").click()
+    page.locator("#settings-subnav [data-settings-tab='trackpad']").click()
     assert page.locator("#chk-natural-override").is_checked() is (not before)
 
-    # Return to control and verify scroll works on trackpad & screen
+    # Return to control (trackpad mode) and verify scroll works on trackpad
     page.locator(".tab-btn[data-tab='control']").click()
+    page.locator("#btn-mode-trackpad").click()
+    page.wait_for_timeout(120)
     mock_server.clear()
     page.evaluate(
         """() => {
@@ -564,6 +573,8 @@ def test_p2_natural_scroll_persists_and_matches_direction(
 def test_p2_cmd_plus_left_click_sends_mods_and_auto_releases(
     app_page: Any, mock_server: MockServerHandle
 ) -> None:
+    app_page.locator("#btn-mode-trackpad").click()
+    app_page.wait_for_timeout(120)
     app_page.locator("#btn-kb-toggle").click()
     cmd_btn = app_page.locator("#keyboard-drawer [data-mod='cmd']")
     cmd_btn.click()
