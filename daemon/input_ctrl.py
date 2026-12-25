@@ -515,9 +515,10 @@ class NativeInputBackend:
         down = Q.CGEventCreateKeyboardEvent(self._source, keycode, True)
         up = Q.CGEventCreateKeyboardEvent(self._source, keycode, False)
         if down is not None and up is not None:
-            if flags:
-                Q.CGEventSetFlags(down, flags)
-                Q.CGEventSetFlags(up, flags)
+            # Always reset flags explicitly so a prior Cmd/Shift chord (e.g. Cmd+V paste)
+            # cannot leak onto a subsequent plain key like Return.
+            Q.CGEventSetFlags(down, flags)
+            Q.CGEventSetFlags(up, flags)
             Q.CGEventPost(tap, down)
             Q.CGEventPost(tap, up)
 

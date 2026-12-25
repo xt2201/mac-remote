@@ -248,6 +248,31 @@ def test_post_unicode_utf16_lengths_vietnamese_and_emoji_and_tap():
     assert all(tap == 0 for tap, _, _, _ in posted)
 
 
+def test_post_keycode_always_clears_modifier_flags_when_zero():
+    backend = _make_mock_native_backend()
+    flag_calls: list[tuple[int, bool, int]] = []
+
+    def fake_create(_source: object, keycode: int, is_down: bool) -> dict[str, object]:
+        return {"kc": keycode, "down": is_down, "flags": 0x100000}
+
+    def fake_set_flags(ev: dict[str, object], flags: int) -> None:
+        ev["flags"] = flags
+        flag_calls.append((int(ev["kc"]), bool(ev["down"]), flags))
+
+    backend._Quartz = SimpleNamespace(
+        kCGHIDEventTap=0,
+        CGEventCreateKeyboardEvent=fake_create,
+        CGEventSetFlags=fake_set_flags,
+        CGEventPost=lambda _tap, _ev: None,
+    )
+
+    backend._post_keycode(KEYCODES["return"], 0)
+    assert flag_calls == [
+        (KEYCODES["return"], True, 0),
+        (KEYCODES["return"], False, 0),
+    ]
+
+
 def test_ws_control_preserves_realtime_fields_and_never_logs_text(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
