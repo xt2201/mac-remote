@@ -180,6 +180,10 @@
               <input id="chk-natural-override" type="checkbox" checked />
               Cuộn tự nhiên (theo cài đặt Mac)
             </label>
+            <label style="display:flex;align-items:center;gap:8px;min-height:44px;font-size:12.5px;color:var(--text-muted);">
+              <input id="chk-auto-keyboard" type="checkbox" checked />
+              Tự mở bàn phím khi click ô nhập chữ (IBeam / AX)
+            </label>
             <div class="form-row">
               <label for="select-gesture-fingers">Số ngón vuốt Spaces / Mission Ctrl</label>
               <select id="select-gesture-fingers">
@@ -245,10 +249,10 @@
   <!-- Ngăn bàn phím nổi -->
   <div id="keyboard-drawer" class="keyboard-drawer hidden">
     <div class="kb-input-row">
-      <input id="kb-text-input" type="text" placeholder="Gõ trực tiếp sang Mac (hỗ trợ Telex/pass)…" autocomplete="off" autocapitalize="off" spellcheck="false" />
-      <button id="kb-live-toggle" class="pill-btn active" type="button" title="Đồng bộ từng phím ngay khi gõ">Live</button>
-      <button id="kb-send-btn" class="btn primary" type="button">Gửi</button>
-      <button id="kb-send-enter-btn" class="btn" type="button" aria-label="Gửi kèm Enter">↵</button>
+      <input id="kb-text-input" type="text" placeholder="Soạn văn bản tiếng Việt rồi bấm Gửi (kèm Enter)…" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <button id="kb-live-toggle" class="pill-btn" type="button" title="Đang ở chế độ Soạn — bấm để chuyển sang Live">Soạn</button>
+      <button id="kb-send-btn" class="btn primary" type="button" aria-label="Gửi kèm Enter" title="Gửi văn bản kèm phím Enter">Gửi</button>
+      <button id="kb-send-enter-btn" class="btn" type="button" aria-label="Chỉ gửi chữ (không Enter)" title="Chỉ gửi chữ (không Enter)">Chữ</button>
       <button id="kb-close-btn" class="btn" type="button" aria-label="Đóng bàn phím">✕</button>
     </div>
     <div class="kb-row" id="kb-mods-row">

@@ -238,19 +238,70 @@ const sendEnterBtn = getEl('kb-send-enter-btn');
 const liveToggle = getEl('kb-live-toggle');
 const hud = getEl('gesture-hud');
 
-// 1. pointerdown & mousedown prevent blur on send/enter/live buttons
+// 1. pointerdown & mousedown prevent blur on send/text-only/live buttons
 for (const btn of [sendBtn, sendEnterBtn, liveToggle]) {
   assert.equal(btn.dispatch('pointerdown').defaultPrevented, true, `${btn.id} pointerdown must preventDefault`);
   assert.equal(btn.dispatch('mousedown').defaultPrevented, true, `${btn.id} mousedown must preventDefault`);
 }
 
-// 2. Live mode: empty input -> HUD feedback (no silent no-op)
-input.value = '';
-sendBtn.dispatch('click');
-assert.equal(hud.textContent, 'Ô nhập đang trống');
+// 2. Default mode is Soạn (not Live); typing does NOT auto-send
+assert.equal(liveToggle.textContent, 'Soạn');
+input.value = 'tie\u0302\u0301p tục';
+input.dispatch('input', { isComposing: false });
+await new Promise((r) => setTimeout(r, 80));
 assert.equal(sent.length, 0);
 
-// 3. Live mode: rapid Vietnamese Telex input is debounced, Send flushes immediately
+// 3. Soạn mode: Send button (#kb-send-btn) sends whole NFC string + Enter
+sendBtn.dispatch('click');
+assert.deepEqual(sent, [{ t: 'text', value: 'tiếp tục', enter: true, direct: false }]);
+assert.equal(input.value, '');
+assert.equal(hud.textContent, 'Đã gửi + Enter');
+
+// 4. Soạn mode: empty Send sends Return + HUD
+sent.length = 0;
+sendBtn.dispatch('click');
+assert.deepEqual(sent, [{ t: 'key', key: 'return', mods: [] }]);
+assert.equal(hud.textContent, 'Đã gửi Enter');
+
+// 5. Soạn mode: Chữ button (#kb-send-enter-btn) sends text only (no Enter) and warns if empty
+sent.length = 0;
+sendEnterBtn.dispatch('click');
+assert.equal(sent.length, 0);
+assert.equal(hud.textContent, 'Ô nhập đang trống');
+input.value = 'chỉ chữ';
+sendEnterBtn.dispatch('click');
+assert.deepEqual(sent, [{ t: 'text', value: 'chỉ chữ', enter: false, direct: false }]);
+assert.equal(input.value, '');
+assert.equal(hud.textContent, 'Đã gửi');
+
+// 6. Secure focus_hint opens drawer, switches input to password, and sends direct:true
+const drawer = getEl('keyboard-drawer');
+drawer.classList.add('hidden');
+activeWS.onmessage({ data: JSON.stringify({ t: 'focus_hint', is_text: true, secure: true, locked: false }) });
+assert.equal(drawer.classList.contains('hidden'), false);
+assert.equal(input.type, 'password');
+sent.length = 0;
+input.value = 'pw123';
+sendBtn.dispatch('click');
+assert.deepEqual(sent, [{ t: 'text', value: 'pw123', enter: true, direct: true }]);
+assert.equal(input.type, 'text');
+
+// 7. Modifier held + 1 char + Chữ button
+sent.length = 0;
+getEl('keyboard-drawer').dispatch('click', { target: modBtnCmd });
+input.value = 's';
+sendEnterBtn.dispatch('click');
+assert.deepEqual(sent, [{ t: 'key', key: 's', mods: ['cmd'] }]);
+assert.equal(input.value, '');
+assert.equal(hud.textContent, 'Đã gửi phím tắt');
+
+// 8. Switch to Live mode
+sent.length = 0;
+liveToggle.dispatch('click');
+assert.equal(liveToggle.textContent, 'Live');
+assert.equal(input.value, '');
+
+// 9. Live mode: rapid Vietnamese Telex input is debounced; Chữ button flushes immediately without Enter
 input.value = 'tie';
 input.dispatch('input', { isComposing: false });
 input.value = 'tiê';
@@ -258,14 +309,14 @@ input.dispatch('input', { isComposing: false });
 input.value = 'tiếp';
 input.dispatch('input', { isComposing: false });
 assert.equal(sent.length, 0, 'Rapid Telex bursts should be debounced');
-sendBtn.dispatch('click');
+sendEnterBtn.dispatch('click');
 assert.deepEqual(sent, [
   { t: 'text', value: 'tiếp', backspaces: 0, enter: false, direct: false },
 ]);
 assert.equal(input.value, '');
 assert.equal(hud.textContent, 'Đã gửi');
 
-// 4. Live mode: already synced text -> Send clears buffer & shows "Đã đồng bộ sang Mac"
+// 10. Live mode: already synced text -> Chữ clears buffer & shows "Đã đồng bộ sang Mac"
 sent.length = 0;
 input.value = 'tie ';
 input.dispatch('input', { isComposing: false });
@@ -273,12 +324,12 @@ assert.deepEqual(sent, [
   { t: 'text', value: 'tie ', backspaces: 0, enter: false, direct: true },
 ]);
 sent.length = 0;
-sendBtn.dispatch('click');
+sendEnterBtn.dispatch('click');
 assert.equal(sent.length, 0);
 assert.equal(input.value, '');
 assert.equal(hud.textContent, 'Đã đồng bộ sang Mac');
 
-// 5. Live mode: composing Telex flushed on Enter button (↵)
+// 11. Live mode: composing Telex flushed on Send (Gửi = + Enter)
 sent.length = 0;
 input.dispatch('compositionstart');
 input.value = 'tuc';
@@ -287,7 +338,7 @@ assert.equal(sent.length, 0);
 input.value = 'tục';
 input.dispatch('input', { isComposing: true });
 assert.equal(sent.length, 0);
-sendEnterBtn.dispatch('click');
+sendBtn.dispatch('click');
 assert.deepEqual(sent, [
   { t: 'text', value: 'tục', backspaces: 0, enter: false, direct: false },
   { t: 'key', key: 'return', mods: [] },
@@ -295,13 +346,7 @@ assert.deepEqual(sent, [
 assert.equal(input.value, '');
 assert.equal(hud.textContent, 'Đã gửi + Enter');
 
-// 6. Live mode: Enter button on empty input sends Return + HUD
-sent.length = 0;
-sendEnterBtn.dispatch('click');
-assert.deepEqual(sent, [{ t: 'key', key: 'return', mods: [] }]);
-assert.equal(hud.textContent, 'Đã gửi Enter');
-
-// 7. Live mode: debounced sync fires after debounce window
+// 12. Live mode: debounced sync fires after debounce window
 sent.length = 0;
 input.value = 'ok';
 input.dispatch('input', { isComposing: false });
@@ -316,49 +361,8 @@ assert.equal(sent.length, 2);
 assert.equal(sent[1].backspaces, 2);
 assert.equal(sent[1].value, 'ôk');
 
-// 8. Switch to Soạn mode
-sent.length = 0;
-liveToggle.dispatch('click');
-assert.equal(liveToggle.textContent, 'Soạn');
-assert.equal(input.value, '');
-
-// 9. Soạn mode: typing does NOT auto-send; Send transmits whole NFC string
-input.value = 'tie\u0302\u0301p tục';
-input.dispatch('input', { isComposing: false });
-await new Promise((r) => setTimeout(r, 80));
-assert.equal(sent.length, 0);
-sendBtn.dispatch('click');
-assert.deepEqual(sent, [{ t: 'text', value: 'tiếp tục', enter: false }]);
-assert.equal(input.value, '');
-assert.equal(hud.textContent, 'Đã gửi');
-
-// 10. Soạn mode: empty Send shows HUD feedback
-sent.length = 0;
-sendBtn.dispatch('click');
-assert.equal(sent.length, 0);
-assert.equal(hud.textContent, 'Ô nhập đang trống');
-
-// 11. Soạn mode: Enter button with text & empty
-sent.length = 0;
-input.value = 'xong';
-sendEnterBtn.dispatch('click');
-assert.deepEqual(sent, [{ t: 'text', value: 'xong', enter: true }]);
-assert.equal(hud.textContent, 'Đã gửi + Enter');
-sent.length = 0;
-sendEnterBtn.dispatch('click');
-assert.deepEqual(sent, [{ t: 'key', key: 'return', mods: [] }]);
-assert.equal(hud.textContent, 'Đã gửi Enter');
-
-// 12. Modifier held + 1 char + Send
-sent.length = 0;
-getEl('keyboard-drawer').dispatch('click', { target: modBtnCmd });
-input.value = 's';
-sendBtn.dispatch('click');
-assert.deepEqual(sent, [{ t: 'key', key: 's', mods: ['cmd'] }]);
-assert.equal(input.value, '');
-assert.equal(hud.textContent, 'Đã gửi phím tắt');
-
-// 13. Offline WS keeps text in input and shows error HUD in both Soạn & Live modes
+// 13. Offline WS keeps text in input and shows error HUD
+liveToggle.dispatch('click'); // back to Soạn
 sent.length = 0;
 activeWS.readyState = FakeWS.CLOSED;
 input.value = 'giữ lại';
@@ -379,3 +383,14 @@ def test_keyboard_send_css_touch_action():
     idx = style_css.index(".kb-input-row .btn")
     block = style_css[idx : style_css.index("}", idx)]
     assert "touch-action: manipulation;" in block
+
+
+def test_focus_hint_and_ibeam_backend_contract():
+    """Dry-run cursor shape includes is_ibeam and get_focus_info reports text/secure fields."""
+    from daemon.input_ctrl import InputController
+
+    ctrl = InputController(dry_run=True)
+    shape = ctrl.get_cursor_shape()
+    assert shape is not None and "is_ibeam" in shape
+    focus = ctrl.get_focus_info()
+    assert focus == {"is_text": False, "secure": False, "role": "", "locked": False}

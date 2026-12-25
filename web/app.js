@@ -10,6 +10,7 @@ const SENSITIVITY_KEY = "macremote_sensitivity";
 const TRANSPORT_KEY = "macremote_transport_mode";
 const GESTURE_FINGERS_KEY = "macremote_gesture_fingers";
 const KB_LIVE_KEY = "macremote_kb_live";
+const AUTO_KB_KEY = "macremote_auto_keyboard";
 const LIVE_SYNC_DEBOUNCE_MS = 40;
 
 export function computeLiveDiff(prevRaw, curRaw) {
@@ -44,7 +45,10 @@ const state = {
   sensitivity: Number(localStorage.getItem(SENSITIVITY_KEY) || "1.3"),
   naturalScroll: null,
   gestureFingers: localStorage.getItem(GESTURE_FINGERS_KEY) || "auto",
-  kbLive: localStorage.getItem(KB_LIVE_KEY) !== "0",
+  kbLive: localStorage.getItem(KB_LIVE_KEY) === "1",
+  autoKeyboard: localStorage.getItem(AUTO_KB_KEY) !== "0",
+  secureInput: false,
+  focusHintLocked: false,
   mods: new Set(),
   privacyDim: false,
   muteMac: false,
@@ -222,6 +226,27 @@ function connectWS() {
       screenClient.applyCursorSync(msg);
     } else if (msg.t === "cursor_shape") {
       screenClient.applyCursorShape(msg);
+    } else if (msg.t === "focus_hint") {
+      state.focusHintLocked = Boolean(msg.locked);
+      if (msg.is_text && state.autoKeyboard) {
+        applyInputSecurityMode(Boolean(msg.secure));
+        const drawer = $("keyboard-drawer");
+        const input = $("kb-text-input");
+        if (drawer && drawer.classList.contains("hidden")) {
+          drawer.classList.remove("hidden");
+        }
+        if (input && document.activeElement !== input) {
+          input.focus();
+        }
+        if (msg.secure) {
+          showHud(msg.locked ? "Mac đang khóa — nhập mật khẩu" : "Ô mật khẩu — đã ẩn ký tự");
+        }
+      } else if (!msg.is_text && !msg.secure && state.secureInput) {
+        const input = $("kb-text-input");
+        if (!input || input.value === "") {
+          applyInputSecurityMode(false);
+        }
+      }
     } else if (msg.t === "pong" && typeof msg.c === "number") {
       screenClient.metrics.moveRttMs = Math.max(0, Math.round(performance.now() - msg.c));
     } else if (msg.t === "error") {
@@ -450,6 +475,35 @@ function closePairModal() {
   $("modal-pair").classList.add("hidden");
 }
 
+function applyInputSecurityMode(secure) {
+  state.secureInput = Boolean(secure);
+  const input = $("kb-text-input");
+  if (!input) return;
+  input.type = state.secureInput ? "password" : "text";
+  if (state.secureInput) {
+    input.setAttribute("autocorrect", "off");
+  }
+  if (typeof updateKbPlaceholderRef === "function") {
+    updateKbPlaceholderRef();
+  }
+}
+
+let updateKbPlaceholderRef = null;
+
+function maybeOpenKeyboardOnTap(btn) {
+  if (btn !== "left" || !state.autoKeyboard) return;
+  if (!screenClient.cursorIsIBeam && !state.focusHintLocked) return;
+  const drawer = $("keyboard-drawer");
+  const input = $("kb-text-input");
+  if (!drawer || !input) return;
+  if (state.focusHintLocked) {
+    applyInputSecurityMode(true);
+  }
+  drawer.classList.remove("hidden");
+  // Must execute synchronously inside touchend so iOS Safari opens the virtual keyboard.
+  input.focus();
+}
+
 const screenClient = new ScreenClient({
   stage: $("screen-stage"),
   viewport: $("screen-viewport"),
@@ -465,6 +519,7 @@ const screenClient = new ScreenClient({
   getProtocol: () => PROTOCOL_VERSION,
   sendControl: sendWS,
   onProtocolMismatch: () => $("banner-reload").classList.remove("hidden"),
+  onTapClick: maybeOpenKeyboardOnTap,
   onStateChange: (active, mode = "idle") => {
     $("btn-stream-toggle").classList.toggle("active", active);
     $("btn-stream-toggle").textContent = active ? "Dừng" : "Bắt đầu";
@@ -502,6 +557,7 @@ const trackpad = new TrackpadGestureEngine($("trackpad"), {
     naturalScroll: state.naturalScroll,
     gestureFingers: state.gestureFingers,
   }),
+  onTapClick: maybeOpenKeyboardOnTap,
 });
 
 function wireUI() {
@@ -864,12 +920,15 @@ function wireUI() {
     const input = $("kb-text-input");
     if (state.mods.size > 0) {
       input.placeholder = `Đang giữ ${[...state.mods].join("+").toUpperCase()} — gõ 1 phím (vd: a, s, f, q)…`;
+    } else if (state.secureInput) {
+      input.placeholder = "Nhập mật khẩu (ẩn ký tự, gửi trực tiếp)…";
     } else if (state.kbLive) {
       input.placeholder = "Gõ trực tiếp sang Mac (hỗ trợ Telex/pass)…";
     } else {
-      input.placeholder = "Soạn văn bản tiếng Việt rồi bấm Gửi…";
+      input.placeholder = "Soạn văn bản tiếng Việt rồi bấm Gửi (kèm Enter)…";
     }
   };
+  updateKbPlaceholderRef = updateKbPlaceholder;
 
   const clearMods = () => {
     state.mods.clear();
@@ -893,12 +952,17 @@ function wireUI() {
     if (sendBtn) {
       sendBtn.setAttribute(
         "aria-label",
-        state.kbLive ? "Đồng bộ và xoá ô nhập" : "Gửi văn bản sang Mac"
+        state.kbLive ? "Đồng bộ và gửi Enter" : "Gửi văn bản kèm Enter"
       );
       sendBtn.setAttribute(
         "title",
-        state.kbLive ? "Đồng bộ phần còn lại và xoá ô nhập" : "Gửi toàn bộ văn bản sang Mac"
+        state.kbLive ? "Đồng bộ phần còn lại và gửi Enter" : "Gửi toàn bộ văn bản kèm phím Enter"
       );
+    }
+    const textOnlyBtn = $("kb-send-enter-btn");
+    if (textOnlyBtn) {
+      textOnlyBtn.setAttribute("aria-label", "Chỉ gửi chữ (không Enter)");
+      textOnlyBtn.setAttribute("title", "Chỉ gửi chữ (không Enter)");
     }
     updateKbPlaceholder();
   };
@@ -930,6 +994,7 @@ function wireUI() {
     $("keyboard-drawer").classList.add("hidden");
     flushPendingLiveSync();
     resetLiveBuffer();
+    applyInputSecurityMode(false);
   });
   $("kb-live-toggle")?.addEventListener("click", () => {
     if (state.kbLive) {
@@ -993,11 +1058,14 @@ function wireUI() {
       showHud("Đã gửi Enter");
       return;
     }
-    if (!sendWS({ t: "text", value: val, enter })) {
+    if (!sendWS({ t: "text", value: val, enter, direct: state.secureInput })) {
       showHud("Chưa kết nối tới Mac", { isError: true });
       return;
     }
     resetLiveBuffer();
+    if (state.secureInput) {
+      applyInputSecurityMode(false);
+    }
     showHud(enter ? "Đã gửi + Enter" : "Đã gửi");
   };
 
@@ -1039,8 +1107,8 @@ function wireUI() {
     scheduleLiveSync();
   });
 
-  $("kb-send-btn").addEventListener("click", () => sendInputText(false));
-  $("kb-send-enter-btn").addEventListener("click", () => sendInputText(true));
+  $("kb-send-btn").addEventListener("click", () => sendInputText(true));
+  $("kb-send-enter-btn").addEventListener("click", () => sendInputText(false));
   $("kb-text-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
@@ -1096,6 +1164,14 @@ function wireUI() {
   $("chk-natural-override").addEventListener("change", (e) => {
     state.naturalScroll = Boolean(e.target.checked);
   });
+  const autoKbChk = $("chk-auto-keyboard");
+  if (autoKbChk) {
+    autoKbChk.checked = state.autoKeyboard;
+    autoKbChk.addEventListener("change", (e) => {
+      state.autoKeyboard = Boolean(e.target.checked);
+      localStorage.setItem(AUTO_KB_KEY, state.autoKeyboard ? "1" : "0");
+    });
+  }
   const gestureSel = $("select-gesture-fingers");
   if (gestureSel) {
     gestureSel.value = state.gestureFingers;

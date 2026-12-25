@@ -114,6 +114,7 @@ export class ScreenClient {
     onStateChange,
     onProtocolMismatch,
     onCursorSync,
+    onTapClick,
   }) {
     this.stage = stage;
     this.viewport = viewport;
@@ -131,6 +132,7 @@ export class ScreenClient {
     this.onStateChange = onStateChange;
     this.onProtocolMismatch = onProtocolMismatch;
     this.onCursorSync = onCursorSync;
+    this.onTapClick = onTapClick;
 
     this.active = false;
     this.mode = "idle"; // "idle" | "webrtc" | "jpeg"
@@ -171,6 +173,7 @@ export class ScreenClient {
     this.cursorHotY = 1;
     this.cursorPtW = 18;
     this.cursorPtH = 18;
+    this.cursorIsIBeam = false;
     this._lastInteractionAt = 0;
     this._lastStageTapAt = 0;
 
@@ -335,6 +338,7 @@ export class ScreenClient {
     this.cursorPtH = shape.h;
     this.cursorHotX = shape.hotX;
     this.cursorHotY = shape.hotY;
+    this.cursorIsIBeam = Boolean(msg.is_ibeam);
     this.cursorImgEl.src = shape.url;
     this.cursorImgEl.style.width = `${shape.w}px`;
     this.cursorImgEl.style.height = `${shape.h}px`;
@@ -1322,6 +1326,7 @@ export class ScreenClient {
               const isDouble = this._lastStageTapAt > 0 && now - this._lastStageTapAt < 300;
               this._lastStageTapAt = isDouble ? 0 : now;
               this.sendControl({ t: "click", btn: "left", count: isDouble ? 2 : 1 });
+              this.onTapClick?.("left");
             } else {
               const coord = this._normalizedCoord(st.startX, st.startY);
               if (coord) {
@@ -1339,6 +1344,7 @@ export class ScreenClient {
                   seq,
                 });
                 this.sendControl({ t: "click", btn: "left", count: 1 });
+                this.onTapClick?.("left");
               }
             }
           }

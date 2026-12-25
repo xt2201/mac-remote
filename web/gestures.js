@@ -47,12 +47,13 @@ function avgSpread(touches, center) {
 }
 
 export class TrackpadGestureEngine {
-  constructor(element, { send, onHud, getProfile, getSettings }) {
+  constructor(element, { send, onHud, getProfile, getSettings, onTapClick }) {
     this.el = element;
     this.send = send;
     this.onHud = onHud;
     this.getProfile = getProfile;
     this.getSettings = getSettings;
+    this.onTapClick = onTapClick;
 
     this.maxFingers = 0;
     this.startTime = 0;
@@ -484,6 +485,7 @@ export class TrackpadGestureEngine {
           const isDouble = this.lastTapTime > 0 && now - this.lastTapTime < 280;
           this.lastTapTime = isDouble ? 0 : now;
           this.send({ t: "click", btn: "left", count: isDouble ? 2 : 1 });
+          this.onTapClick?.("left");
         } else if (this.maxFingers === 2 && (profile?.two_finger_right_click ?? true)) {
           if (this.send({ t: "click", btn: "right", count: 1 })) {
             this.hud("right_click");

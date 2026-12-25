@@ -629,8 +629,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if init_shape is not None:
                 last_shape_id[0] = init_shape["id"]
                 await ws.send_json({"t": "cursor_shape", **init_shape})
+            init_focus = await asyncio.to_thread(state.input_ctrl.get_focus_info)
+            await ws.send_json({"t": "focus_hint", **init_focus})
 
         last_cursor_sync = [0.0]
+        focus_task: asyncio.Task[None] | None = None
+
+        async def _send_focus_hint_later() -> None:
+            await asyncio.sleep(0.11)
+            info = await asyncio.to_thread(state.input_ctrl.get_focus_info)
+            with contextlib.suppress(Exception):
+                await ws.send_json({"t": "focus_hint", **info})
 
         async def _cursor_watch_loop() -> None:
             last_nx = -1.0
@@ -678,6 +687,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     state.input_ctrl.click(btn, int(msg.get("count", 1)))
                     if state.screen_ctrl.active_mode in ("webrtc", "both"):
                         state.screen_ctrl.request_keyframe_now(min_interval_sec=0.45)
+                    if btn == "left" and not cfg.dry_run:
+                        if focus_task is not None and not focus_task.done():
+                            focus_task.cancel()
+                        focus_task = asyncio.create_task(_send_focus_hint_later())
                 elif kind == "down":
                     btn = str(msg.get("btn", "left"))
                     if btn not in VALID_BUTTONS:
@@ -744,6 +757,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             logger.warning("Control WS error: %s", type(exc).__name__)
         finally:
+            if focus_task is not None and not focus_task.done():
+                focus_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await focus_task
             if watch_task is not None:
                 watch_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):

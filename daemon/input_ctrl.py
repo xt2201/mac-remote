@@ -159,6 +159,7 @@ class InputBackend(Protocol):
         self, display_id: int | None = None, *, prefer_virtual: bool = True
     ) -> dict[str, Any]: ...
     def get_cursor_shape(self) -> dict[str, Any] | None: ...
+    def get_focus_info(self) -> dict[str, Any]: ...
     def release_all(self) -> None: ...
 
 
@@ -251,7 +252,11 @@ class DryRunInputBackend:
             "hot_x": 1,
             "hot_y": 1,
             "png_b64": "",
+            "is_ibeam": False,
         }
+
+    def get_focus_info(self) -> dict[str, Any]:
+        return {"is_text": False, "secure": False, "role": "", "locked": False}
 
     def release_all(self) -> None:
         for btn in list(self._held_buttons):
@@ -745,6 +750,23 @@ class NativeInputBackend:
             if not tiff_bytes:
                 return None
             shape_id = hashlib.sha1(tiff_bytes).hexdigest()[:12]
+            ibeam_hashes = getattr(self, "_ibeam_hashes", None)
+            if ibeam_hashes is None:
+                ibeam_hashes = set()
+                for getter_name in ("IBeamCursor", "IBeamCursorForVerticalLayout"):
+                    getter = getattr(AppKit.NSCursor, getter_name, None)
+                    if getter is None:
+                        continue
+                    try:
+                        c = getter()
+                        ci = c.image() if c is not None else None
+                        ct = ci.TIFFRepresentation() if ci is not None else None
+                        if ct is not None:
+                            ibeam_hashes.add(hashlib.sha1(bytes(ct)).hexdigest()[:12])
+                    except Exception:
+                        pass
+                self._ibeam_hashes = ibeam_hashes
+            is_ibeam = shape_id in ibeam_hashes
             hot = cur.hotSpot()
             size = img.size()
             pt_w = max(1, int(round(float(size.width))))
@@ -774,6 +796,7 @@ class NativeInputBackend:
                 "hot_x": hot_x,
                 "hot_y": hot_y,
                 "png_b64": png_b64,
+                "is_ibeam": is_ibeam,
             }
             if len(self._shape_cache) > 64:
                 self._shape_cache.clear()
@@ -781,6 +804,46 @@ class NativeInputBackend:
             return entry
         except Exception:
             return None
+
+    def get_focus_info(self) -> dict[str, Any]:
+        """Inspect macOS focused UI element via Accessibility API (and lock-screen state)."""
+        if self._is_locked():
+            return {
+                "is_text": True,
+                "secure": True,
+                "role": "AXSecureTextField",
+                "locked": True,
+            }
+        try:
+            import ApplicationServices as AS
+
+            sys_el = AS.AXUIElementCreateSystemWide()
+            err, el = AS.AXUIElementCopyAttributeValue(sys_el, "AXFocusedUIElement", None)
+            if err != 0 or el is None:
+                return {"is_text": False, "secure": False, "role": "", "locked": False}
+
+            e_role, role = AS.AXUIElementCopyAttributeValue(el, "AXRole", None)
+            e_sub, subrole = AS.AXUIElementCopyAttributeValue(el, "AXSubrole", None)
+            e_ed, editable = AS.AXUIElementCopyAttributeValue(el, "AXEditable", None)
+            role_s = str(role) if e_role == 0 and role is not None else ""
+            sub_s = str(subrole) if e_sub == 0 and subrole is not None else ""
+            is_editable = bool(editable) if e_ed == 0 and editable is not None else False
+            secure = sub_s == "AXSecureTextField" or role_s == "AXSecureTextField"
+            text_roles = {
+                "AXTextField",
+                "AXTextArea",
+                "AXComboBox",
+                "AXSearchField",
+            }
+            is_text = secure or role_s in text_roles or is_editable
+            return {
+                "is_text": bool(is_text),
+                "secure": bool(secure),
+                "role": role_s,
+                "locked": False,
+            }
+        except Exception:
+            return {"is_text": False, "secure": False, "role": "", "locked": False}
 
     def release_all(self) -> None:
         for btn in list(self._held_buttons):
@@ -849,6 +912,9 @@ class InputController:
 
     def get_cursor_shape(self) -> dict[str, Any] | None:
         return self.backend.get_cursor_shape()
+
+    def get_focus_info(self) -> dict[str, Any]:
+        return self.backend.get_focus_info()
 
     def release_all(self) -> None:
         self.backend.release_all()
