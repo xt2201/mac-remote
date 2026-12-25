@@ -167,6 +167,7 @@ export class UnifiedGestureEngine {
     this.pendingScrollX = 0;
     this.pendingScrollY = 0;
     this.flushRaf = null;
+    this._touchActive = false;
 
     this._onStart = this.onTouchStart.bind(this);
     this._onMove = this.onTouchMove.bind(this);
@@ -383,6 +384,7 @@ export class UnifiedGestureEngine {
     this.longPressFired = false;
     this.doubleTapCandidate = false;
     this.doubleTapHoldActive = false;
+    this._touchActive = false;
   }
 
   destroy() {
@@ -538,8 +540,13 @@ export class UnifiedGestureEngine {
     }
   }
 
+  _isInteractiveTarget(target) {
+    return Boolean(target?.closest?.('button, a, input, select, textarea, [role="button"]'));
+  }
+
   onTouchStart(e) {
-    if (e.target?.closest?.("button")) return;
+    if (this._isInteractiveTarget(e.target)) return;
+    this._touchActive = true;
     e.preventDefault();
     this.stopInertia();
 
@@ -656,6 +663,7 @@ export class UnifiedGestureEngine {
   }
 
   onTouchMove(e) {
+    if (!this._touchActive) return;
     e.preventDefault();
     const touches = e.touches;
     const count = touches.length;
@@ -898,7 +906,9 @@ export class UnifiedGestureEngine {
   }
 
   onTouchCancel(e) {
+    if (!this._touchActive) return;
     e.preventDefault();
+    this._touchActive = false;
     this.stopInertia();
     this._clearTimers();
     this._cancelPendingSingleTap();
@@ -924,6 +934,7 @@ export class UnifiedGestureEngine {
   }
 
   onTouchEnd(e) {
+    if (!this._touchActive) return;
     e.preventDefault();
     const remaining = e.touches.length;
     const elapsed = performance.now() - this.startTime;
@@ -1068,6 +1079,7 @@ export class UnifiedGestureEngine {
     this.longPressFired = false;
     this.doubleTapCandidate = false;
     this.doubleTapHoldActive = false;
+    this._touchActive = false;
   }
 }
 
