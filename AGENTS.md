@@ -31,23 +31,27 @@ Tạo các lệnh này ở lát cắt đầu tiên; nếu đổi thì sửa mụ
 - Mỗi lát/tác vụ một nhánh riêng (`feat/...`, `fix/...`, `chore/...`, `docs/...`) tách từ `main` mới nhất; commit nhỏ, rõ ràng theo Conventional Commits.
 
 ## Quy trình Git & Merge Gate (chuẩn Senior Dev)
-1. **Rẽ nhánh:** Luôn `git checkout main && git pull --ff-only origin main` rồi tạo nhánh `feat/...`, `fix/...`, hoặc `chore/...`. **Cấm** commit trực tiếp lên `main` hoặc dùng `--no-verify` để bỏ qua `.githooks/`.
+1. **1 tác vụ = 1 nhánh (chống phình nhánh):** Luôn `git checkout main && git pull --ff-only origin main` rồi tạo nhánh `feat/...`, `fix/...`, `chore/...`, hoặc `docs/...`. **Cấm** commit trực tiếp lên `main`, **cấm** dùng `--no-verify` để bỏ qua `.githooks/`. Không cộng dồn tác vụ khác chủ đề vào cùng một nhánh; nếu cần làm việc mới, **phải khép kín nhánh hiện tại trước** (push → CI → merge → dọn nhánh).
 2. **Kiểm tra trước khi push/merge (Pre-merge Gate):**
    - Chạy `./scripts/check.sh` (ruff lint + format, pytest dry-run, `node --check`, `bash -n`, JSON validate, `swiftc`, secret scan) — bắt buộc pass 100%.
    - Self-review toàn bộ diff (`git diff main...HEAD`): kiểm tra rò rỉ secret, edge cases, dead code, phạm vi thay đổi.
-   - Nếu sửa code chạy thật (`daemon/`, `web/`, `scripts/`): chạy `./scripts/deploy.sh` (hoặc smoke test `/health` + `./scripts/doctor.sh`).
-3. **Push & CI:** `git push -u origin <branch>` và đợi GitHub CI xanh (nếu có `gh` CLI: `gh run watch --exit-status`). Nếu CI đỏ, sửa trên nhánh rồi push lại.
+   - Nếu sửa code chạy thật (`daemon/`, `web/`, `scripts/`): chạy `./scripts/deploy.sh` và `./scripts/doctor.sh` (đảm bảo `/health` 200).
+3. **Push & CI (bắt buộc trước khi merge hoặc kết thúc tác vụ):**
+   - `git push -u origin <branch>`.
+   - Đợi GitHub CI xanh cho đúng commit vừa push (nếu có `gh` CLI: tìm run theo `--commit "$(git rev-parse HEAD)"`, chờ xuất hiện rồi chạy `gh run watch "$RUN_ID" --exit-status`). Nếu CI đỏ, sửa trên nhánh rồi push lại.
 4. **Rebase, Merge & Dọn nhánh:**
    - Đồng bộ `main` mới nhất và rebase nhánh: `git fetch origin main && git rebase origin/main` (chỉ dùng `--force-with-lease` lên nhánh feature nếu đã push trước khi rebase; **cấm tuyệt đối** force-push lên `main`). Chạy lại `./scripts/check.sh` sau rebase nếu có thay đổi.
    - Merge vào `main` giữ ranh giới feature rõ ràng: `git checkout main && git merge --no-ff <branch> -m "merge: <branch>"` rồi `git push origin main`.
    - Dọn nhánh sau khi merge: `git branch -d <branch>` và `git push origin --delete <branch>`.
+   - Kiểm tra cuối cùng trước khi báo cáo "xong": `git status -sb && git branch -a` chỉ còn `main` sạch và đồng bộ với `origin/main` (trừ khi người dùng yêu cầu giữ nhánh hoặc đang bị chặn bởi lỗi CI/xác nhận).
 
 ## Definition of Done
 - [ ] `./scripts/check.sh` và self-review diff đều pass; dán kết quả thật vào báo cáo.
 - [ ] GitHub CI xanh trên nhánh trước khi merge vào `main` (nếu có `gh` CLI và repo có remote).
-- [ ] Hành vi phụ thuộc phần cứng đã thử trên máy thật. Chưa thử thì ghi `CHƯA KIỂM CHỨNG`, không ghi "xong".
+- [ ] Đã merge `--no-ff` vào `main`, push `origin/main`, xóa nhánh local & remote; không để nhánh rác hoặc nhánh phình nhiều chủ đề.
+- [ ] Hành vi phụ thuộc phần cứng đã thử trên máy thật (nếu sửa `daemon/`, `web/`, `scripts/` đã chạy `./scripts/deploy.sh` + `./scripts/doctor.sh`). Chưa thử thì ghi `CHƯA KIỂM CHỨNG`, không ghi "xong".
 - [ ] README (nếu đổi hành vi/CLI), CHANGELOG (mục Unreleased), PLAN.md đã cập nhật.
-- [ ] Không có secret, `.env`, binary build trong git; nhánh đã merge sạch vào `main` và đã dọn nhánh cũ.
+- [ ] Không có secret, `.env`, binary build trong git.
 
 ## Quy tắc bảo mật (không được vi phạm)
 - Daemon chỉ bind `127.0.0.1`. Chỉ expose bằng `tailscale serve`; cấm `tailscale funnel`, cấm `0.0.0.0`.
