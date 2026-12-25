@@ -1,0 +1,354 @@
+/**
+ * Reactive state store for MacRemote with safe persistence and authoritative
+ * control-availability derivation. Pure vanilla ES module.
+ */
+
+const VALID_MODS = ["cmd", "ctrl", "opt", "shift"];
+
+const PERSISTED_KEYS = {
+  mode: { key: "mr_mode", type: "string", allowed: ["screen", "trackpad", "type"] },
+  screenTouchMode: { key: "mr_screen_touch_mode", type: "string", allowed: ["direct", "trackpad"] },
+  kbMode: { key: "mr_kb_mode", type: "string", allowed: ["compose", "live"] },
+  naturalScroll: { key: "mr_natural_scroll", type: "bool" },
+  autoKeyboard: { key: "mr_auto_keyboard", type: "bool" },
+  sensitivity: { key: "mr_sensitivity", type: "number", min: 0.4, max: 4.0 },
+  gestureFingers: { key: "mr_gesture_fingers", type: "string", allowed: ["auto", "3", "4"] },
+  autoStream: { key: "mr_auto_stream", type: "bool" },
+  pinnedShortcuts: { key: "mr_pinned_shortcuts", type: "string_array" },
+  onboardingDone: { key: "mr_onboarding_done", type: "bool" },
+  quality: { key: "mr_quality", type: "string" },
+  transport: { key: "mr_transport", type: "string", allowed: ["auto", "webrtc", "jpeg"] },
+  token: { key: "macremote_token", type: "string" },
+};
+
+const CONN_LABELS = {
+  disconnected: "Chưa kết nối",
+  connecting: "Đang kết nối…",
+  online: "Đã kết nối",
+  reconnecting: "Đang kết nối lại…",
+  auth_required: "Cần ghép nối",
+  protocol_mismatch: "Cần tải lại ứng dụng",
+};
+
+const STREAM_LABELS = {
+  idle: "Đang chờ",
+  connecting: "Đang mở luồng…",
+  webrtc: "WebRTC H.264",
+  jpeg: "JPEG Trực tiếp",
+  reconnecting: "Đang nối lại…",
+  error: "Lỗi luồng",
+};
+
+const OFFLINE_REASONS = {
+  disconnected: "Chưa kết nối tới Mac",
+  connecting: "Đang thiết lập kết nối tới Mac…",
+  reconnecting: "Đang mất kết nối — đang thử lại…",
+  auth_required: "Cần mã ghép nối hoặc token",
+  protocol_mismatch: "Phiên bản ứng dụng không khớp — hãy tải lại",
+};
+
+function getStorage() {
+  try {
+    if (typeof localStorage !== "undefined" && localStorage) return localStorage;
+  } catch {
+    // ignore storage access errors
+  }
+  return null;
+}
+
+function readPersistedValue(spec) {
+  const storage = getStorage();
+  if (!storage) return undefined;
+  try {
+    const raw = storage.getItem(spec.key);
+    if (raw === null || raw === undefined) return undefined;
+    if (spec.type === "bool") {
+      return raw === "1" || raw === "true";
+    }
+    if (spec.type === "number") {
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return undefined;
+      if (spec.min != null && n < spec.min) return spec.min;
+      if (spec.max != null && n > spec.max) return spec.max;
+      return n;
+    }
+    if (spec.type === "string_array") {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return undefined;
+      return parsed.filter((item) => typeof item === "string");
+    }
+    if (spec.allowed && !spec.allowed.includes(raw)) return undefined;
+    return raw;
+  } catch {
+    return undefined;
+  }
+}
+
+function writePersistedValue(spec, value) {
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    if (value === null || value === undefined || (spec.key === "macremote_token" && value === "")) {
+      storage.removeItem(spec.key);
+      return;
+    }
+    if (spec.type === "bool") {
+      storage.setItem(spec.key, value ? "1" : "0");
+    } else if (spec.type === "number") {
+      storage.setItem(spec.key, String(value));
+    } else if (spec.type === "string_array") {
+      storage.setItem(spec.key, JSON.stringify(Array.isArray(value) ? value : []));
+    } else {
+      storage.setItem(spec.key, String(value));
+    }
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+}
+
+function normalizeMods(list) {
+  if (!list) return [];
+  const seen = new Set();
+  for (const item of list) {
+    if (VALID_MODS.includes(item)) seen.add(item);
+  }
+  return VALID_MODS.filter((m) => seen.has(m));
+}
+
+function arraysEqual(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export function getDefaultState() {
+  return {
+    connState: "disconnected",
+    streamState: "idle",
+    mode: "screen",
+    screenTouchMode: "direct",
+    activeTab: "control",
+    settingsSection: "power",
+    dragging: false,
+    activeMods: [],
+    lockedMods: [],
+    privacyDim: false,
+    muteMac: false,
+    audioEnabled: false,
+    audioUnavailableReason: "",
+    secureInput: false,
+    focusHintLocked: false,
+    keyboardDraft: "",
+    kbMode: "compose",
+    screenLocked: false,
+    unlockEnabled: false,
+    battery: null,
+    naturalScroll: true,
+    autoKeyboard: true,
+    sensitivity: 1.3,
+    gestureFingers: "auto",
+    autoStream: false,
+    pinnedShortcuts: [],
+    onboardingDone: false,
+    quality: "auto",
+    transport: "auto",
+    displayId: null,
+    displays: [],
+    shortcuts: [],
+    hostName: "MacRemote",
+    statusData: null,
+    trackpadProfile: null,
+    token: "",
+    cursorVisible: true,
+    statsVisible: false,
+  };
+}
+
+/**
+ * Single authoritative derivation of what controls are currently usable.
+ */
+export function getControlAvailability(state = {}) {
+  const connState = state.connState || "disconnected";
+  const streamState = state.streamState || "idle";
+  const canControl = connState === "online";
+  const canStream = connState === "online";
+  const canAudio = streamState === "webrtc";
+  const canUnlock = Boolean(state.unlockEnabled && state.screenLocked && canControl);
+  const features = state.statusData?.features;
+  const canToggleDim = Boolean(canControl && (features ? features.privacy_dim !== false : true));
+  const canToggleMute = Boolean(canControl && (features ? features.keep_quiet !== false : true));
+
+  return {
+    canControl,
+    canStream,
+    canAudio,
+    canUnlock,
+    canToggleDim,
+    canToggleMute,
+    connLabel: CONN_LABELS[connState] || CONN_LABELS.disconnected,
+    offlineReason: canControl ? "" : OFFLINE_REASONS[connState] || OFFLINE_REASONS.disconnected,
+    streamLabel: STREAM_LABELS[streamState] || STREAM_LABELS.idle,
+  };
+}
+
+export function createStore(initial = {}) {
+  let state = { ...getDefaultState(), ...initial };
+  state.activeMods = normalizeMods(state.activeMods);
+  state.lockedMods = normalizeMods(state.lockedMods);
+  const listeners = new Set();
+
+  function loadPersisted() {
+    const patch = {};
+    for (const [prop, spec] of Object.entries(PERSISTED_KEYS)) {
+      const value = readPersistedValue(spec);
+      if (value !== undefined) {
+        patch[prop] = value;
+      }
+    }
+    if (Object.keys(patch).length > 0) {
+      state = { ...state, ...patch };
+    }
+    return { ...state };
+  }
+
+  function persist(keys) {
+    const targetKeys = keys || Object.keys(PERSISTED_KEYS);
+    for (const prop of targetKeys) {
+      const spec = PERSISTED_KEYS[prop];
+      if (!spec) continue;
+      // Never persist passwords or drafts to localStorage
+      if (prop === "keyboardDraft") continue;
+      writePersistedValue(spec, state[prop]);
+    }
+  }
+
+  function getState() {
+    return state;
+  }
+
+  function setState(updater, { persistChanges = true } = {}) {
+    const partial = typeof updater === "function" ? updater(state) : updater;
+    if (!partial || typeof partial !== "object") return state;
+
+    const prev = state;
+    const next = { ...prev };
+    const changed = [];
+
+    for (const [key, rawVal] of Object.entries(partial)) {
+      let val = rawVal;
+      if (key === "activeMods" || key === "lockedMods") {
+        val = normalizeMods(rawVal);
+        if (arraysEqual(prev[key], val)) continue;
+      } else if (key === "pinnedShortcuts") {
+        val = Array.isArray(rawVal) ? rawVal.filter((s) => typeof s === "string") : [];
+        if (arraysEqual(prev[key], val)) continue;
+      } else if (Object.is(prev[key], val)) {
+        continue;
+      }
+      next[key] = val;
+      changed.push(key);
+    }
+
+    if (changed.length === 0) return state;
+    state = next;
+
+    if (persistChanges) {
+      const toPersist = changed.filter((k) => k in PERSISTED_KEYS);
+      if (toPersist.length > 0) persist(toPersist);
+    }
+
+    for (const listener of [...listeners]) {
+      listener(state, prev, changed);
+    }
+    return state;
+  }
+
+  function subscribe(listener) {
+    if (typeof listener !== "function") return () => {};
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }
+
+  function isModActive(mod) {
+    return state.activeMods.includes(mod) || state.lockedMods.includes(mod);
+  }
+
+  function isModLocked(mod) {
+    return state.lockedMods.includes(mod);
+  }
+
+  function getMods() {
+    return normalizeMods([...state.activeMods, ...state.lockedMods]);
+  }
+
+  function toggleMod(mod, { force } = {}) {
+    if (!VALID_MODS.includes(mod)) return getMods();
+    const currentlyActive = isModActive(mod);
+    const shouldEnable = force !== undefined ? Boolean(force) : !currentlyActive;
+    if (shouldEnable) {
+      setState({
+        activeMods: normalizeMods([...state.activeMods, mod]),
+      });
+    } else {
+      setState({
+        activeMods: state.activeMods.filter((m) => m !== mod),
+        lockedMods: state.lockedMods.filter((m) => m !== mod),
+      });
+    }
+    return getMods();
+  }
+
+  function setModLocked(mod, locked) {
+    if (!VALID_MODS.includes(mod)) return getMods();
+    if (locked) {
+      setState({
+        activeMods: normalizeMods([...state.activeMods, mod]),
+        lockedMods: normalizeMods([...state.lockedMods, mod]),
+      });
+    } else {
+      setState({
+        lockedMods: state.lockedMods.filter((m) => m !== mod),
+        activeMods: state.activeMods.filter((m) => m !== mod),
+      });
+    }
+    return getMods();
+  }
+
+  function consumeOneShotMods() {
+    if (state.activeMods.length === 0) return getMods();
+    const remaining = normalizeMods(state.lockedMods);
+    setState({ activeMods: remaining });
+    return remaining;
+  }
+
+  function resetMods() {
+    if (state.activeMods.length === 0 && state.lockedMods.length === 0) return;
+    setState({ activeMods: [], lockedMods: [] });
+  }
+
+  return {
+    getState,
+    setState,
+    subscribe,
+    resetMods,
+    releaseAllMods: resetMods,
+    toggleMod,
+    lockMod: (mod) => setModLocked(mod, true),
+    setModLocked,
+    consumeOneShotMods,
+    getMods,
+    getModsArray: getMods,
+    isModActive,
+    isModLocked,
+    persist,
+    loadPersisted,
+  };
+}
+
+export const store = createStore();
+store.loadPersisted();

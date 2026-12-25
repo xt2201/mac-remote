@@ -17,7 +17,7 @@ echo "==> [2/6] Pytest (MACREMOTE_DRY_RUN=1)"
 MACREMOTE_DRY_RUN=1 .venv/bin/pytest -q
 
 echo "==> [3/6] JavaScript syntax"
-for f in web/*.js; do
+for f in web/*.js web/modules/*.js; do
   node --check "$f"
 done
 

@@ -630,7 +630,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 last_shape_id[0] = init_shape["id"]
                 await ws.send_json({"t": "cursor_shape", **init_shape})
             init_focus = await asyncio.to_thread(state.input_ctrl.get_focus_info)
-            await ws.send_json({"t": "focus_hint", **init_focus})
+            await ws.send_json({"t": "focus_hint", **init_focus, "initial": True})
 
         last_cursor_sync = [0.0]
         focus_task: asyncio.Task[None] | None = None
@@ -684,7 +684,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     if btn not in VALID_BUTTONS:
                         await ws.send_json({"t": "error", "code": "invalid_button"})
                         continue
-                    state.input_ctrl.click(btn, int(msg.get("count", 1)))
+                    mods = msg.get("mods")
+                    mods_list = [str(m) for m in mods] if isinstance(mods, list) else None
+                    state.input_ctrl.click(btn, int(msg.get("count", 1)), mods=mods_list)
                     if state.screen_ctrl.active_mode in ("webrtc", "both"):
                         state.screen_ctrl.request_keyframe_now(min_interval_sec=0.45)
                     if btn == "left" and not cfg.dry_run:
@@ -696,13 +698,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     if btn not in VALID_BUTTONS:
                         await ws.send_json({"t": "error", "code": "invalid_button"})
                         continue
-                    state.input_ctrl.mouse_down(btn)
+                    mods = msg.get("mods")
+                    mods_list = [str(m) for m in mods] if isinstance(mods, list) else None
+                    state.input_ctrl.mouse_down(btn, mods=mods_list)
                 elif kind == "up":
                     btn = str(msg.get("btn", "left"))
                     if btn not in VALID_BUTTONS:
                         await ws.send_json({"t": "error", "code": "invalid_button"})
                         continue
-                    state.input_ctrl.mouse_up(btn)
+                    mods = msg.get("mods")
+                    mods_list = [str(m) for m in mods] if isinstance(mods, list) else None
+                    state.input_ctrl.mouse_up(btn, mods=mods_list)
                 elif kind == "gesture":
                     name = str(msg.get("name", ""))
                     if name not in VALID_GESTURES:

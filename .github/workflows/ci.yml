@@ -41,7 +41,7 @@ jobs:
 
       - name: Check JavaScript syntax
         run: |
-          for f in web/*.js; do
+          for f in web/*.js web/modules/*.js; do
             node --check "$f"
           done
 
@@ -61,3 +61,24 @@ jobs:
             echo "Potential secret committed!"
             exit 1
           fi
+
+  e2e:
+    runs-on: ubuntu-latest
+    env:
+      MACREMOTE_DRY_RUN: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install E2E dependencies and Chromium
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install fastapi uvicorn websockets pytest playwright
+          .venv/bin/playwright install --with-deps chromium
+
+      - name: Run Playwright UX matrix E2E tests
+        run: .venv/bin/pytest tests/e2e/test_ux_matrix.py -v

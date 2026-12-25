@@ -4,7 +4,7 @@
       "id": "open_finder",
       "label": "Finder",
       "icon": "folder",
-      "group": "Apps",
+      "group": "Ứng dụng",
       "type": "app",
       "target": "Finder"
     },
@@ -12,7 +12,7 @@
       "id": "open_safari",
       "label": "Safari",
       "icon": "compass",
-      "group": "Apps",
+      "group": "Ứng dụng",
       "type": "app",
       "target": "Safari"
     },
@@ -20,7 +20,7 @@
       "id": "open_terminal",
       "label": "Terminal",
       "icon": "terminal",
-      "group": "Apps",
+      "group": "Ứng dụng",
       "type": "app",
       "target": "Terminal"
     },
@@ -28,7 +28,7 @@
       "id": "open_notes",
       "label": "Notes",
       "icon": "note",
-      "group": "Apps",
+      "group": "Ứng dụng",
       "type": "app",
       "target": "Notes"
     },
@@ -36,49 +36,49 @@
       "id": "spotlight",
       "label": "Spotlight",
       "icon": "search",
-      "group": "System",
+      "group": "Hệ thống",
       "type": "hotkey",
       "key": "space",
       "mods": ["cmd"]
     },
     {
       "id": "screenshot",
-      "label": "Screenshot",
+      "label": "Chụp màn hình",
       "icon": "camera",
-      "group": "System",
+      "group": "Hệ thống",
       "type": "hotkey",
       "key": "4",
       "mods": ["cmd", "shift"]
     },
     {
       "id": "play_pause",
-      "label": "Play/Pause",
+      "label": "Phát / Tạm dừng",
       "icon": "play",
-      "group": "Media",
+      "group": "Phương tiện",
       "type": "media_key",
       "key": "play_pause"
     },
     {
       "id": "vol_mute_toggle",
-      "label": "Mute Toggle",
+      "label": "Tắt / Bật tiếng",
       "icon": "mute",
-      "group": "Media",
+      "group": "Phương tiện",
       "type": "command",
       "argv": ["/usr/bin/osascript", "-e", "set volume output muted not (output muted of (get volume settings))"]
     },
     {
       "id": "vol_down",
-      "label": "Vol -",
+      "label": "Giảm âm lượng",
       "icon": "voldown",
-      "group": "Media",
+      "group": "Phương tiện",
       "type": "command",
       "argv": ["/usr/bin/osascript", "-e", "set v to output volume of (get volume settings)", "-e", "if v > 10 then", "-e", "set volume output volume (v - 10)", "-e", "else", "-e", "set volume output volume 0", "-e", "end if"]
     },
     {
       "id": "vol_up",
-      "label": "Vol +",
+      "label": "Tăng âm lượng",
       "icon": "volup",
-      "group": "Media",
+      "group": "Phương tiện",
       "type": "command",
       "argv": ["/usr/bin/osascript", "-e", "set v to output volume of (get volume settings)", "-e", "if v < 90 then", "-e", "set volume output volume (v + 10)", "-e", "else", "-e", "set volume output volume 100", "-e", "end if"]
     }

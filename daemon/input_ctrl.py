@@ -141,12 +141,20 @@ MOD_FLAG_MAP: dict[str, int] = {
 }
 
 
+def _sanitize_mods(mods: list[str] | None) -> list[str]:
+    if not mods:
+        return []
+    return [
+        m.strip().lower() for m in mods if isinstance(m, str) and m.strip().lower() in MOD_FLAG_MAP
+    ]
+
+
 class InputBackend(Protocol):
     def move_rel(self, dx: float, dy: float) -> None: ...
     def move_abs(self, nx: float, ny: float, display_id: int | None = None) -> None: ...
-    def click(self, btn: str, count: int = 1) -> None: ...
-    def mouse_down(self, btn: str) -> None: ...
-    def mouse_up(self, btn: str) -> None: ...
+    def click(self, btn: str, count: int = 1, mods: list[str] | None = None) -> None: ...
+    def mouse_down(self, btn: str, mods: list[str] | None = None) -> None: ...
+    def mouse_up(self, btn: str, mods: list[str] | None = None) -> None: ...
     def scroll(self, dx: float, dy: float) -> None: ...
     def key(self, key: str, mods: list[str] | None = None) -> None: ...
     def media_key(self, name: str) -> None: ...
@@ -184,16 +192,29 @@ class DryRunInputBackend:
         self._cursor_ny = max(0.0, min(1.0, ny))
         self.events.append({"t": "move_abs", "nx": nx, "ny": ny, "display_id": display_id})
 
-    def click(self, btn: str, count: int = 1) -> None:
-        self.events.append({"t": "click", "btn": btn, "count": count})
-
-    def mouse_down(self, btn: str) -> None:
-        self._held_buttons.add(btn)
-        self.events.append({"t": "down", "btn": btn})
-
-    def mouse_up(self, btn: str) -> None:
+    def click(self, btn: str, count: int = 1, mods: list[str] | None = None) -> None:
         self._held_buttons.discard(btn)
-        self.events.append({"t": "up", "btn": btn})
+        ev: dict[str, Any] = {"t": "click", "btn": btn, "count": count}
+        clean_mods = _sanitize_mods(mods)
+        if clean_mods:
+            ev["mods"] = clean_mods
+        self.events.append(ev)
+
+    def mouse_down(self, btn: str, mods: list[str] | None = None) -> None:
+        self._held_buttons.add(btn)
+        ev: dict[str, Any] = {"t": "down", "btn": btn}
+        clean_mods = _sanitize_mods(mods)
+        if clean_mods:
+            ev["mods"] = clean_mods
+        self.events.append(ev)
+
+    def mouse_up(self, btn: str, mods: list[str] | None = None) -> None:
+        self._held_buttons.discard(btn)
+        ev: dict[str, Any] = {"t": "up", "btn": btn}
+        clean_mods = _sanitize_mods(mods)
+        if clean_mods:
+            ev["mods"] = clean_mods
+        self.events.append(ev)
 
     def scroll(self, dx: float, dy: float) -> None:
         self.events.append({"t": "scroll", "dx": dx, "dy": dy})
@@ -318,6 +339,21 @@ class NativeInputBackend:
             if ev is not None:
                 set_flags(ev, 0)
 
+    def _apply_event_flags(self, *events: Any, mods: list[str] | None = None) -> None:
+        set_flags = getattr(self._Quartz, "CGEventSetFlags", None)
+        if set_flags is None:
+            return
+        flags = 0
+        for m in mods or []:
+            if isinstance(m, str):
+                flags |= MOD_FLAG_MAP.get(m.strip().lower(), 0)
+        if flags:
+            for ev in events:
+                if ev is not None:
+                    set_flags(ev, flags)
+        else:
+            self._clear_event_flags(*events)
+
     def _effective_mouse_pos(self) -> tuple[float, float]:
         lock = getattr(self, "_cursor_lock", None)
         if lock is not None:
@@ -415,37 +451,39 @@ class NativeInputBackend:
             self._clear_event_flags(ev)
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
 
-    def click(self, btn: str, count: int = 1) -> None:
+    def click(self, btn: str, count: int = 1, mods: list[str] | None = None) -> None:
         Q = self._Quartz
+        self._held_buttons.discard(btn)
         pos = self._effective_mouse_pos()
         button, down_type, up_type = self._button_constants(btn)
         click_state = max(1, min(3, int(count)))
-        down = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
-        up = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
-        if down is not None and up is not None:
-            self._clear_event_flags(down, up)
-            Q.CGEventSetIntegerValueField(down, Q.kCGMouseEventClickState, click_state)
-            Q.CGEventSetIntegerValueField(up, Q.kCGMouseEventClickState, click_state)
-            Q.CGEventPost(Q.kCGHIDEventTap, down)
-            Q.CGEventPost(Q.kCGHIDEventTap, up)
+        for state_i in range(1, click_state + 1):
+            down = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
+            up = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
+            if down is not None and up is not None:
+                self._apply_event_flags(down, up, mods=mods)
+                Q.CGEventSetIntegerValueField(down, Q.kCGMouseEventClickState, state_i)
+                Q.CGEventSetIntegerValueField(up, Q.kCGMouseEventClickState, state_i)
+                Q.CGEventPost(Q.kCGHIDEventTap, down)
+                Q.CGEventPost(Q.kCGHIDEventTap, up)
 
-    def mouse_down(self, btn: str) -> None:
+    def mouse_down(self, btn: str, mods: list[str] | None = None) -> None:
         Q = self._Quartz
         pos = self._effective_mouse_pos()
         button, down_type, _ = self._button_constants(btn)
         ev = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
         if ev is not None:
-            self._clear_event_flags(ev)
+            self._apply_event_flags(ev, mods=mods)
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
             self._held_buttons.add(btn)
 
-    def mouse_up(self, btn: str) -> None:
+    def mouse_up(self, btn: str, mods: list[str] | None = None) -> None:
         Q = self._Quartz
         pos = self._effective_mouse_pos()
         button, _, up_type = self._button_constants(btn)
         ev = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
         if ev is not None:
-            self._clear_event_flags(ev)
+            self._apply_event_flags(ev, mods=mods)
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
             self._held_buttons.discard(btn)
 
@@ -866,20 +904,20 @@ class InputController:
     def move_abs(self, nx: float, ny: float, display_id: int | None = None) -> None:
         self.backend.move_abs(float(nx), float(ny), display_id)
 
-    def click(self, btn: str = "left", count: int = 1) -> None:
+    def click(self, btn: str = "left", count: int = 1, mods: list[str] | None = None) -> None:
         if btn not in VALID_BUTTONS:
             raise ValueError(f"Invalid button: {btn}")
-        self.backend.click(btn, int(count))
+        self.backend.click(btn, int(count), mods=mods)
 
-    def mouse_down(self, btn: str = "left") -> None:
+    def mouse_down(self, btn: str = "left", mods: list[str] | None = None) -> None:
         if btn not in VALID_BUTTONS:
             raise ValueError(f"Invalid button: {btn}")
-        self.backend.mouse_down(btn)
+        self.backend.mouse_down(btn, mods=mods)
 
-    def mouse_up(self, btn: str = "left") -> None:
+    def mouse_up(self, btn: str = "left", mods: list[str] | None = None) -> None:
         if btn not in VALID_BUTTONS:
             raise ValueError(f"Invalid button: {btn}")
-        self.backend.mouse_up(btn)
+        self.backend.mouse_up(btn, mods=mods)
 
     def scroll(self, dx: float, dy: float) -> None:
         self.backend.scroll(float(dx), float(dy))
