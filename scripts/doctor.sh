@@ -124,8 +124,13 @@ else
 fi
 
 if launchctl print "gui/${UID_NUM}/${PLIST_LABEL}" >/dev/null 2>&1; then
-  STATE="$(launchctl print "gui/${UID_NUM}/${PLIST_LABEL}" 2>/dev/null | awk '/state =/{print $3; exit}' || echo unknown)"
-  echo "[OK]   LaunchAgent loaded (state=${STATE})"
+  STATE="$(launchctl print "gui/${UID_NUM}/${PLIST_LABEL}" 2>/dev/null | sed -n 's/^[[:space:]]*state = //p' | head -n 1 || echo unknown)"
+  if [[ "$STATE" == "running" ]]; then
+    echo "[OK]   LaunchAgent loaded (state=${STATE})"
+  else
+    echo "[ERR]  LaunchAgent loaded but state=${STATE:-unknown}"
+    ERRORS=$((ERRORS + 1))
+  fi
 else
   echo "[ERR]  LaunchAgent not loaded (run ./scripts/deploy.sh)"
   ERRORS=$((ERRORS + 1))
