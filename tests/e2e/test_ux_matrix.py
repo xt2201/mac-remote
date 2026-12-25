@@ -708,3 +708,41 @@ def test_phase_onboarding_modal_shows_qr_and_pin_option(
     assert re.search(r"PIN|6\s*số", modal_text, re.IGNORECASE), (
         f"Onboarding must mention 6-digit PIN setup option. Got: {modal_text[:300]}"
     )
+
+
+def test_touch_tap_stream_cta_starts_stream_without_prevent_default(
+    make_page: Callable[..., Any],
+) -> None:
+    """Ensure UnifiedGestureEngine on #screen-viewport never preventDefaults touch on #btn-stream-cta."""
+    page = make_page()
+    page.locator("#btn-mode-screen").click()
+    page.wait_for_timeout(120)
+
+    # Verify touchend on #btn-stream-cta is NOT defaultPrevented, then tap via touchscreen.
+    prevented = page.evaluate(
+        """() => {
+            const btn = document.getElementById('btn-stream-cta');
+            if (!btn) return null;
+            const rect = btn.getBoundingClientRect();
+            const t = new Touch({
+                identifier: 1,
+                target: btn,
+                clientX: rect.left + rect.width / 2,
+                clientY: rect.top + rect.height / 2,
+            });
+            const ts = new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t], targetTouches: [t], changedTouches: [t] });
+            const tm = new TouchEvent('touchmove', { bubbles: true, cancelable: true, touches: [t], targetTouches: [t], changedTouches: [t] });
+            const te = new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [t] });
+            btn.dispatchEvent(ts);
+            btn.dispatchEvent(tm);
+            btn.dispatchEvent(te);
+            return { start: ts.defaultPrevented, move: tm.defaultPrevented, end: te.defaultPrevented };
+        }"""
+    )
+    assert prevented == {"start": False, "move": False, "end": False}, prevented
+
+    page.locator("#btn-stream-cta").tap()
+    page.wait_for_function(
+        "() => { const img = document.getElementById('screen-jpeg'); return img && !img.classList.contains('hidden') && img.naturalWidth > 0; }",
+        timeout=8000,
+    )
