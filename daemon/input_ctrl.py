@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import logging
 import subprocess
@@ -499,16 +500,27 @@ class NativeInputBackend:
         if ev is not None:
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
 
+    def _text_event_tap(self) -> int:
+        Q = self._Quartz
+        hid_tap = getattr(Q, "kCGHIDEventTap", 0)
+        if self._is_locked():
+            return hid_tap
+        return getattr(Q, "kCGAnnotatedSessionEventTap", hid_tap)
+
     def _post_keycode(self, keycode: int, flags: int = 0) -> None:
         Q = self._Quartz
+        tap = getattr(self, "_active_text_tap", None)
+        if tap is None:
+            tap = Q.kCGHIDEventTap
         down = Q.CGEventCreateKeyboardEvent(self._source, keycode, True)
         up = Q.CGEventCreateKeyboardEvent(self._source, keycode, False)
         if down is not None and up is not None:
-            if flags:
-                Q.CGEventSetFlags(down, flags)
-                Q.CGEventSetFlags(up, flags)
-            Q.CGEventPost(Q.kCGHIDEventTap, down)
-            Q.CGEventPost(Q.kCGHIDEventTap, up)
+            # Always reset flags explicitly so a prior Cmd/Shift chord (e.g. Cmd+V paste)
+            # cannot leak onto a subsequent plain key like Return.
+            Q.CGEventSetFlags(down, flags)
+            Q.CGEventSetFlags(up, flags)
+            Q.CGEventPost(tap, down)
+            Q.CGEventPost(tap, up)
 
     def key(self, key: str, mods: list[str] | None = None) -> None:
         k = key.strip().lower()
@@ -549,19 +561,41 @@ class NativeInputBackend:
 
     def _post_unicode(self, text: str, flags: int = 0) -> None:
         Q = self._Quartz
+        hid_tap = getattr(Q, "kCGHIDEventTap", 0)
+        tap = getattr(self, "_active_text_tap", None)
+        if tap is None:
+            tap = self._text_event_tap()
+        # Group into chunks of <= 16 UTF-16 code units without splitting surrogate pairs,
+        # and post via kCGAnnotatedSessionEventTap when unlocked so session IME taps
+        # (e.g., mkey/EVKey) cannot intercept virtualKey=0 ('a') and corrupt text.
+        chunks: list[tuple[str, int]] = []
+        cur = ""
+        cur_u16 = 0
         for ch in text:
+            ch_u16 = len(ch.encode("utf-16-le")) // 2
+            if cur and cur_u16 + ch_u16 > 16:
+                chunks.append((cur, cur_u16))
+                cur = ch
+                cur_u16 = ch_u16
+            else:
+                cur += ch
+                cur_u16 += ch_u16
+        if cur:
+            chunks.append((cur, cur_u16))
+
+        for idx, (chunk, utf16_len) in enumerate(chunks):
             down = Q.CGEventCreateKeyboardEvent(self._source, 0, True)
             up = Q.CGEventCreateKeyboardEvent(self._source, 0, False)
             if down is None or up is None:
                 continue
-            utf16_len = len(ch.encode("utf-16-le")) // 2
-            Q.CGEventKeyboardSetUnicodeString(down, utf16_len, ch)
-            Q.CGEventKeyboardSetUnicodeString(up, utf16_len, ch)
-            if flags:
-                Q.CGEventSetFlags(down, flags)
-                Q.CGEventSetFlags(up, flags)
-            Q.CGEventPost(Q.kCGHIDEventTap, down)
-            Q.CGEventPost(Q.kCGHIDEventTap, up)
+            Q.CGEventSetFlags(down, flags)
+            Q.CGEventSetFlags(up, flags)
+            Q.CGEventKeyboardSetUnicodeString(down, utf16_len, chunk)
+            Q.CGEventKeyboardSetUnicodeString(up, utf16_len, chunk)
+            Q.CGEventPost(tap, down)
+            Q.CGEventPost(tap, up)
+            if idx < len(chunks) - 1 and tap == hid_tap:
+                time.sleep(0.005)
 
     def _symbolic_hotkey(
         self,
@@ -694,48 +728,53 @@ class NativeInputBackend:
         normalized = unicodedata.normalize("NFC", value)
         bs_count = max(0, min(128, int(backspaces)))
         with self._get_type_lock():
-            for i in range(bs_count):
-                self._post_keycode(KEYCODES["backspace"])
-                if i < bs_count - 1:
-                    time.sleep(0.008)
-            if bs_count > 0 and (normalized or enter):
-                time.sleep(0.012)
-            if not normalized:
-                if enter:
-                    self.key("return")
-                return
-            # macOS Lock Screen blocks NSPasteboard/Cmd+V paste; also prefer direct Unicode
-            # events for short ASCII keystrokes so live typing never touches clipboard.
-            use_direct = (
-                direct or self._is_locked() or (len(normalized) <= 6 and normalized.isascii())
-            )
-            if use_direct:
-                parts = normalized.split("\n")
-                for idx, part in enumerate(parts):
-                    if part:
-                        self._post_unicode(part)
-                    if idx < len(parts) - 1:
-                        self._post_keycode(KEYCODES["return"])
-                if enter:
-                    time.sleep(0.02)
-                    self._post_keycode(KEYCODES["return"])
-                return
-            with self._paste_lock:
-                pb = self._AppKit.NSPasteboard.generalPasteboard()
-                snapshot = self._snapshot_pasteboard()
-                try:
-                    pb.clearContents()
-                    pb.setString_forType_(normalized, self._AppKit.NSPasteboardTypeString)
-                    self.key("v", ["cmd"])
+            prev_tap = getattr(self, "_active_text_tap", None)
+            self._active_text_tap = self._text_event_tap()
+            try:
+                for i in range(bs_count):
+                    self._post_keycode(KEYCODES["backspace"])
+                    if i < bs_count - 1:
+                        time.sleep(0.008)
+                if bs_count > 0 and (normalized or enter):
+                    time.sleep(0.012)
+                if not normalized:
                     if enter:
-                        time.sleep(0.03)
                         self.key("return")
-                    time.sleep(CLIPBOARD_RESTORE_DELAY_SEC)
-                finally:
+                    return
+                # macOS Lock Screen blocks NSPasteboard/Cmd+V paste; also prefer direct Unicode
+                # events for short ASCII keystrokes so live typing never touches clipboard.
+                use_direct = (
+                    direct or self._is_locked() or (len(normalized) <= 6 and normalized.isascii())
+                )
+                if use_direct:
+                    parts = normalized.split("\n")
+                    for idx, part in enumerate(parts):
+                        if part:
+                            self._post_unicode(part)
+                        if idx < len(parts) - 1:
+                            self._post_keycode(KEYCODES["return"])
+                    if enter:
+                        time.sleep(0.02)
+                        self._post_keycode(KEYCODES["return"])
+                    return
+                with self._paste_lock:
+                    pb = self._AppKit.NSPasteboard.generalPasteboard()
+                    snapshot = self._snapshot_pasteboard()
                     try:
-                        self._restore_pasteboard(snapshot)
-                    except Exception:
-                        logger.warning("Failed to restore clipboard after text paste")
+                        pb.clearContents()
+                        pb.setString_forType_(normalized, self._AppKit.NSPasteboardTypeString)
+                        self.key("v", ["cmd"])
+                        if enter:
+                            time.sleep(0.03)
+                            self.key("return")
+                        time.sleep(CLIPBOARD_RESTORE_DELAY_SEC)
+                    finally:
+                        try:
+                            self._restore_pasteboard(snapshot)
+                        except Exception:
+                            logger.warning("Failed to restore clipboard after text paste")
+            finally:
+                self._active_text_tap = prev_tap
 
     def type_unlock_secret(self, password: str) -> None:
         # Type directly into lock screen without touching clipboard or logging.
@@ -789,8 +828,14 @@ class NativeInputBackend:
                 return None
             shape_id = hashlib.sha1(tiff_bytes).hexdigest()[:12]
             ibeam_hashes = getattr(self, "_ibeam_hashes", None)
-            if ibeam_hashes is None:
+            if not ibeam_hashes:
                 ibeam_hashes = set()
+                with contextlib.suppress(Exception):
+                    ns_app = AppKit.NSApplication.sharedApplication()
+                    if hasattr(ns_app, "setActivationPolicy_"):
+                        ns_app.setActivationPolicy_(
+                            getattr(AppKit, "NSApplicationActivationPolicyProhibited", 2)
+                        )
                 for getter_name in ("IBeamCursor", "IBeamCursorForVerticalLayout"):
                     getter = getattr(AppKit.NSCursor, getter_name, None)
                     if getter is None:
@@ -803,7 +848,8 @@ class NativeInputBackend:
                             ibeam_hashes.add(hashlib.sha1(bytes(ct)).hexdigest()[:12])
                     except Exception:
                         pass
-                self._ibeam_hashes = ibeam_hashes
+                if ibeam_hashes:
+                    self._ibeam_hashes = ibeam_hashes
             is_ibeam = shape_id in ibeam_hashes
             hot = cur.hotSpot()
             size = img.size()

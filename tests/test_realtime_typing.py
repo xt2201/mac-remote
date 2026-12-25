@@ -197,41 +197,80 @@ def test_type_text_empty_value_with_backspaces_and_enter(monkeypatch: pytest.Mon
     ]
 
 
-def test_post_unicode_utf16_lengths_vietnamese_and_emoji():
+def test_post_unicode_utf16_lengths_vietnamese_and_emoji_and_tap():
     backend = _make_mock_native_backend()
     recorded_unicode: list[tuple[bool, int, str]] = []
-    posted: list[tuple[bool, str]] = []
+    posted: list[tuple[int, bool, str, int]] = []
 
     def fake_create(_source: object, _keycode: int, is_down: bool) -> dict[str, object]:
-        return {"down": is_down, "ch": ""}
+        return {"down": is_down, "ch": "", "flags": -1}
 
     def fake_set_unicode(ev: dict[str, object], utf16_len: int, text: str) -> None:
         ev["ch"] = text
         recorded_unicode.append((bool(ev["down"]), utf16_len, text))
 
-    def fake_post(_tap: int, ev: dict[str, object]) -> None:
-        posted.append((bool(ev["down"]), str(ev["ch"])))
+    def fake_set_flags(ev: dict[str, object], flags: int) -> None:
+        ev["flags"] = flags
+
+    def fake_post(tap: int, ev: dict[str, object]) -> None:
+        posted.append((tap, bool(ev["down"]), str(ev["ch"]), int(ev["flags"])))
+
+    backend._Quartz = SimpleNamespace(
+        kCGHIDEventTap=0,
+        kCGAnnotatedSessionEventTap=2,
+        CGEventCreateKeyboardEvent=fake_create,
+        CGEventKeyboardSetUnicodeString=fake_set_unicode,
+        CGEventSetFlags=fake_set_flags,
+        CGEventPost=fake_post,
+    )
+
+    # 16 BMP chars + 1 surrogate-pair emoji (2 UTF-16 code units) => must split before emoji
+    sample = "ăâđêôơưế12345678😀"
+    backend._post_unicode(sample)
+
+    assert recorded_unicode == [
+        (True, 16, "ăâđêôơưế12345678"),
+        (False, 16, "ăâđêôơưế12345678"),
+        (True, 2, "😀"),
+        (False, 2, "😀"),
+    ]
+    assert posted == [
+        (2, True, "ăâđêôơưế12345678", 0),
+        (2, False, "ăâđêôơưế12345678", 0),
+        (2, True, "😀", 0),
+        (2, False, "😀", 0),
+    ]
+
+    # When screen is locked, must fall back to kCGHIDEventTap (0) for loginwindow.
+    posted.clear()
+    backend._is_locked = lambda: True
+    backend._post_unicode("ab")
+    assert all(tap == 0 for tap, _, _, _ in posted)
+
+
+def test_post_keycode_always_clears_modifier_flags_when_zero():
+    backend = _make_mock_native_backend()
+    flag_calls: list[tuple[int, bool, int]] = []
+
+    def fake_create(_source: object, keycode: int, is_down: bool) -> dict[str, object]:
+        return {"kc": keycode, "down": is_down, "flags": 0x100000}
+
+    def fake_set_flags(ev: dict[str, object], flags: int) -> None:
+        ev["flags"] = flags
+        flag_calls.append((int(ev["kc"]), bool(ev["down"]), flags))
 
     backend._Quartz = SimpleNamespace(
         kCGHIDEventTap=0,
         CGEventCreateKeyboardEvent=fake_create,
-        CGEventKeyboardSetUnicodeString=fake_set_unicode,
-        CGEventSetFlags=lambda _ev, _flags: None,
-        CGEventPost=fake_post,
+        CGEventSetFlags=fake_set_flags,
+        CGEventPost=lambda _tap, _ev: None,
     )
 
-    sample = "ăâđêôơưế 😀"
-    backend._post_unicode(sample)
-
-    assert len(recorded_unicode) == len(sample) * 2
-    for ch in sample:
-        expected_units = 2 if ch == "😀" else 1
-        assert (True, expected_units, ch) in recorded_unicode
-        assert (False, expected_units, ch) in recorded_unicode
-    assert posted[0] == (True, "ă")
-    assert posted[1] == (False, "ă")
-    assert posted[-2] == (True, "😀")
-    assert posted[-1] == (False, "😀")
+    backend._post_keycode(KEYCODES["return"], 0)
+    assert flag_calls == [
+        (KEYCODES["return"], True, 0),
+        (KEYCODES["return"], False, 0),
+    ]
 
 
 def test_ws_control_preserves_realtime_fields_and_never_logs_text(
