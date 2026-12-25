@@ -77,7 +77,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
-          .venv/bin/pip install fastapi uvicorn websockets pytest playwright
+          .venv/bin/pip install fastapi uvicorn websockets httpx pytest playwright
           .venv/bin/playwright install --with-deps chromium
 
       - name: Run Playwright UX matrix E2E tests
