@@ -8,6 +8,7 @@ import logging
 import subprocess
 import threading
 import time
+import unicodedata
 from typing import Any, Protocol
 
 from daemon.config import CLIPBOARD_RESTORE_DELAY_SEC
@@ -211,14 +212,16 @@ class DryRunInputBackend:
         self, value: str, enter: bool = False, *, direct: bool = False, backspaces: int = 0
     ) -> None:
         # Never store or log the actual text in logs; store length only in event record.
+        normalized = unicodedata.normalize("NFC", value)
+        bs_count = max(0, min(128, int(backspaces)))
         self.clipboard_restored = True
         self.events.append(
             {
                 "t": "text",
-                "length": len(value),
+                "length": len(normalized),
                 "enter": enter,
                 "direct": direct,
-                "backspaces": backspaces,
+                "backspaces": bs_count,
             }
         )
 
@@ -273,6 +276,7 @@ class NativeInputBackend:
         self._AppKit = AppKit
         self._Quartz = Quartz
         self._held_buttons: set[str] = set()
+        self._type_lock = threading.RLock()
         self._paste_lock = threading.Lock()
         self._cursor_lock = threading.Lock()
         self._shape_cache: dict[str, dict[str, Any]] = {}
@@ -293,6 +297,13 @@ class NativeInputBackend:
         ev = self._Quartz.CGEventCreate(None)
         loc = self._Quartz.CGEventGetLocation(ev)
         return float(loc.x), float(loc.y)
+
+    def _get_type_lock(self) -> threading.RLock:
+        lock = getattr(self, "_type_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._type_lock = lock
+        return lock
 
     def _clear_event_flags(self, *events: Any) -> None:
         set_flags = getattr(self._Quartz, "CGEventSetFlags", None)
@@ -462,12 +473,13 @@ class NativeInputBackend:
         for m in mods or []:
             flags |= MOD_FLAG_MAP.get(m.strip().lower(), 0)
         keycode = KEYCODES.get(k)
-        if keycode is None:
-            if len(key) == 1:
+        if keycode is None and len(key) != 1:
+            raise ValueError(f"Unknown key: {key}")
+        with self._get_type_lock():
+            if keycode is None:
                 self._post_unicode(key, flags)
                 return
-            raise ValueError(f"Unknown key: {key}")
-        self._post_keycode(keycode, flags)
+            self._post_keycode(keycode, flags)
 
     def media_key(self, name: str) -> None:
         key_id = MEDIA_KEYS.get(name.strip().lower())
@@ -499,8 +511,9 @@ class NativeInputBackend:
             up = Q.CGEventCreateKeyboardEvent(self._source, 0, False)
             if down is None or up is None:
                 continue
-            Q.CGEventKeyboardSetUnicodeString(down, len(ch), ch)
-            Q.CGEventKeyboardSetUnicodeString(up, len(ch), ch)
+            utf16_len = len(ch.encode("utf-16-le")) // 2
+            Q.CGEventKeyboardSetUnicodeString(down, utf16_len, ch)
+            Q.CGEventKeyboardSetUnicodeString(up, utf16_len, ch)
             if flags:
                 Q.CGEventSetFlags(down, flags)
                 Q.CGEventSetFlags(up, flags)
@@ -635,51 +648,59 @@ class NativeInputBackend:
     def type_text(
         self, value: str, enter: bool = False, *, direct: bool = False, backspaces: int = 0
     ) -> None:
-        for _ in range(max(0, min(128, int(backspaces)))):
-            self._post_keycode(KEYCODES["backspace"])
-            if backspaces > 1:
-                time.sleep(0.002)
-        if not value:
-            if enter:
-                self.key("return")
-            return
-        # macOS Lock Screen blocks NSPasteboard/Cmd+V paste; also prefer direct Unicode
-        # events for short ASCII keystrokes so live typing never touches clipboard.
-        use_direct = direct or self._is_locked() or (len(value) <= 6 and value.isascii())
-        if use_direct:
-            parts = value.split("\n")
-            for idx, part in enumerate(parts):
-                if part:
-                    self._post_unicode(part)
-                if idx < len(parts) - 1:
-                    self._post_keycode(KEYCODES["return"])
-            if enter:
-                time.sleep(0.02)
-                self._post_keycode(KEYCODES["return"])
-            return
-        with self._paste_lock:
-            pb = self._AppKit.NSPasteboard.generalPasteboard()
-            snapshot = self._snapshot_pasteboard()
-            try:
-                pb.clearContents()
-                pb.setString_forType_(value, self._AppKit.NSPasteboardTypeString)
-                self.key("v", ["cmd"])
+        normalized = unicodedata.normalize("NFC", value)
+        bs_count = max(0, min(128, int(backspaces)))
+        with self._get_type_lock():
+            for i in range(bs_count):
+                self._post_keycode(KEYCODES["backspace"])
+                if i < bs_count - 1:
+                    time.sleep(0.008)
+            if bs_count > 0 and (normalized or enter):
+                time.sleep(0.012)
+            if not normalized:
                 if enter:
-                    time.sleep(0.03)
                     self.key("return")
-                time.sleep(CLIPBOARD_RESTORE_DELAY_SEC)
-            finally:
+                return
+            # macOS Lock Screen blocks NSPasteboard/Cmd+V paste; also prefer direct Unicode
+            # events for short ASCII keystrokes so live typing never touches clipboard.
+            use_direct = (
+                direct or self._is_locked() or (len(normalized) <= 6 and normalized.isascii())
+            )
+            if use_direct:
+                parts = normalized.split("\n")
+                for idx, part in enumerate(parts):
+                    if part:
+                        self._post_unicode(part)
+                    if idx < len(parts) - 1:
+                        self._post_keycode(KEYCODES["return"])
+                if enter:
+                    time.sleep(0.02)
+                    self._post_keycode(KEYCODES["return"])
+                return
+            with self._paste_lock:
+                pb = self._AppKit.NSPasteboard.generalPasteboard()
+                snapshot = self._snapshot_pasteboard()
                 try:
-                    self._restore_pasteboard(snapshot)
-                except Exception:
-                    logger.warning("Failed to restore clipboard after text paste")
+                    pb.clearContents()
+                    pb.setString_forType_(normalized, self._AppKit.NSPasteboardTypeString)
+                    self.key("v", ["cmd"])
+                    if enter:
+                        time.sleep(0.03)
+                        self.key("return")
+                    time.sleep(CLIPBOARD_RESTORE_DELAY_SEC)
+                finally:
+                    try:
+                        self._restore_pasteboard(snapshot)
+                    except Exception:
+                        logger.warning("Failed to restore clipboard after text paste")
 
     def type_unlock_secret(self, password: str) -> None:
         # Type directly into lock screen without touching clipboard or logging.
         try:
-            self._post_unicode(password)
-            time.sleep(0.04)
-            self._post_keycode(KEYCODES["return"])
+            with self._get_type_lock():
+                self._post_unicode(password)
+                time.sleep(0.04)
+                self._post_keycode(KEYCODES["return"])
         finally:
             del password
 

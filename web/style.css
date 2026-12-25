@@ -591,6 +591,7 @@ body.fullscreen-screen .stats-overlay {
   min-width: 44px;
   min-height: 44px;
   padding: 0 11px;
+  touch-action: manipulation;
 }
 
 .kb-row {

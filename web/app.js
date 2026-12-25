@@ -10,6 +10,25 @@ const SENSITIVITY_KEY = "macremote_sensitivity";
 const TRANSPORT_KEY = "macremote_transport_mode";
 const GESTURE_FINGERS_KEY = "macremote_gesture_fingers";
 const KB_LIVE_KEY = "macremote_kb_live";
+const LIVE_SYNC_DEBOUNCE_MS = 40;
+
+export function computeLiveDiff(prevRaw, curRaw) {
+  const prev = String(prevRaw ?? "").normalize("NFC");
+  const cur = String(curRaw ?? "").normalize("NFC");
+  if (prev === cur) {
+    return { prev, cur, backspaces: 0, added: "", changed: false };
+  }
+  const prevChars = Array.from(prev);
+  const curChars = Array.from(cur);
+  let k = 0;
+  const minLen = Math.min(prevChars.length, curChars.length);
+  while (k < minLen && prevChars[k] === curChars[k]) {
+    k += 1;
+  }
+  const backspaces = prevChars.length - k;
+  const added = curChars.slice(k).join("");
+  return { prev, cur, backspaces, added, changed: backspaces > 0 || added.length > 0 };
+}
 
 const state = {
   token: localStorage.getItem(TOKEN_KEY) || "",
@@ -781,42 +800,64 @@ function wireUI() {
 
   let lastSyncedValue = "";
   let isComposing = false;
+  let liveSyncTimer = null;
+
+  const cancelLiveSyncTimer = () => {
+    if (liveSyncTimer) {
+      clearTimeout(liveSyncTimer);
+      liveSyncTimer = null;
+    }
+  };
 
   const resetLiveBuffer = () => {
+    cancelLiveSyncTimer();
     $("kb-text-input").value = "";
     lastSyncedValue = "";
     isComposing = false;
   };
 
-  const syncLiveDiff = () => {
+  const syncLiveDiff = ({ force = false } = {}) => {
+    if (force) cancelLiveSyncTimer();
     const input = $("kb-text-input");
-    const cur = input.value;
-    if (cur === lastSyncedValue) return true;
-    let k = 0;
-    const minLen = Math.min(lastSyncedValue.length, cur.length);
-    while (k < minLen && lastSyncedValue[k] === cur[k]) {
-      k += 1;
+    const diff = computeLiveDiff(lastSyncedValue, input.value);
+    if (!diff.changed) {
+      lastSyncedValue = diff.cur;
+      return { ok: true, sent: false };
     }
-    const backspaces = lastSyncedValue.length - k;
-    const added = cur.slice(k);
-    const isAsciiOnly = /^[\x20-\x7e\n]*$/.test(added);
+    const isAsciiOnly = /^[\x20-\x7e\n]*$/.test(diff.added);
     if (
       !sendWS({
         t: "text",
-        value: added,
-        backspaces,
+        value: diff.added,
+        backspaces: diff.backspaces,
         enter: false,
         direct: isAsciiOnly,
       })
     ) {
       showHud("Chưa kết nối tới Mac", { isError: true });
-      return false;
+      return { ok: false, sent: false };
     }
-    lastSyncedValue = cur;
-    if (!isComposing && cur.length > 160 && /\s$/.test(cur)) {
+    lastSyncedValue = diff.cur;
+    if (!isComposing && diff.cur.length > 160 && /\s$/.test(diff.cur)) {
       resetLiveBuffer();
     }
-    return true;
+    return { ok: true, sent: true };
+  };
+
+  const scheduleLiveSync = () => {
+    cancelLiveSyncTimer();
+    liveSyncTimer = setTimeout(() => {
+      liveSyncTimer = null;
+      if (state.kbLive && state.mods.size === 0) {
+        syncLiveDiff();
+      }
+    }, LIVE_SYNC_DEBOUNCE_MS);
+  };
+
+  const flushPendingLiveSync = () => {
+    if (liveSyncTimer && state.kbLive && state.mods.size === 0) {
+      syncLiveDiff({ force: true });
+    }
   };
 
   const updateKbPlaceholder = () => {
@@ -841,9 +882,39 @@ function wireUI() {
     if (liveBtn) {
       liveBtn.classList.toggle("active", state.kbLive);
       liveBtn.textContent = state.kbLive ? "Live" : "Soạn";
+      liveBtn.setAttribute(
+        "title",
+        state.kbLive
+          ? "Đang đồng bộ từng phím — bấm để chuyển sang chế độ Soạn"
+          : "Đang ở chế độ Soạn — bấm Gửi để gửi toàn bộ"
+      );
+    }
+    const sendBtn = $("kb-send-btn");
+    if (sendBtn) {
+      sendBtn.setAttribute(
+        "aria-label",
+        state.kbLive ? "Đồng bộ và xoá ô nhập" : "Gửi văn bản sang Mac"
+      );
+      sendBtn.setAttribute(
+        "title",
+        state.kbLive ? "Đồng bộ phần còn lại và xoá ô nhập" : "Gửi toàn bộ văn bản sang Mac"
+      );
     }
     updateKbPlaceholder();
   };
+
+  const preventBlurOnTap = (el) => {
+    if (!el) return;
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+    });
+    el.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+    });
+  };
+  preventBlurOnTap($("kb-send-btn"));
+  preventBlurOnTap($("kb-send-enter-btn"));
+  preventBlurOnTap($("kb-live-toggle"));
 
   $("btn-kb-toggle").addEventListener("click", () => {
     const drawer = $("keyboard-drawer");
@@ -851,16 +922,18 @@ function wireUI() {
     if (!drawer.classList.contains("hidden")) {
       $("kb-text-input")?.focus();
     } else {
+      flushPendingLiveSync();
       resetLiveBuffer();
     }
   });
   $("kb-close-btn").addEventListener("click", () => {
     $("keyboard-drawer").classList.add("hidden");
+    flushPendingLiveSync();
     resetLiveBuffer();
   });
   $("kb-live-toggle")?.addEventListener("click", () => {
     if (state.kbLive) {
-      syncLiveDiff();
+      syncLiveDiff({ force: true });
     }
     state.kbLive = !state.kbLive;
     localStorage.setItem(KB_LIVE_KEY, state.kbLive ? "1" : "0");
@@ -872,26 +945,52 @@ function wireUI() {
 
   const sendInputText = (enter) => {
     const input = $("kb-text-input");
-    const val = input.value;
-    if (!val && !enter) return;
-    if (state.mods.size > 0 && val.length === 1 && !enter) {
-      if (!sendWS({ t: "key", key: val, mods: [...state.mods] })) {
+    const rawVal = input.value;
+    const val = rawVal.normalize("NFC");
+    const chars = Array.from(val);
+
+    if (state.mods.size > 0 && chars.length === 1 && !enter) {
+      if (!sendWS({ t: "key", key: chars[0], mods: [...state.mods] })) {
         showHud("Chưa kết nối tới Mac", { isError: true });
         return;
       }
       resetLiveBuffer();
       clearMods();
+      showHud("Đã gửi phím tắt");
       return;
     }
+
     if (state.kbLive) {
-      if (!syncLiveDiff()) return;
+      const res = syncLiveDiff({ force: true });
+      if (!res.ok) return;
       if (enter) {
         if (!sendWS({ t: "key", key: "return", mods: [] })) {
           showHud("Chưa kết nối tới Mac", { isError: true });
           return;
         }
+        resetLiveBuffer();
+        showHud(res.sent ? "Đã gửi + Enter" : "Đã gửi Enter");
+        return;
+      }
+      if (!rawVal) {
+        showHud("Ô nhập đang trống");
+        return;
       }
       resetLiveBuffer();
+      showHud(res.sent ? "Đã gửi" : "Đã đồng bộ sang Mac");
+      return;
+    }
+
+    if (!rawVal && !enter) {
+      showHud("Ô nhập đang trống");
+      return;
+    }
+    if (!rawVal && enter) {
+      if (!sendWS({ t: "key", key: "return", mods: [] })) {
+        showHud("Chưa kết nối tới Mac", { isError: true });
+        return;
+      }
+      showHud("Đã gửi Enter");
       return;
     }
     if (!sendWS({ t: "text", value: val, enter })) {
@@ -899,24 +998,30 @@ function wireUI() {
       return;
     }
     resetLiveBuffer();
+    showHud(enter ? "Đã gửi + Enter" : "Đã gửi");
   };
 
   $("kb-text-input").addEventListener("compositionstart", () => {
     isComposing = true;
+    cancelLiveSyncTimer();
   });
   $("kb-text-input").addEventListener("compositionend", () => {
     isComposing = false;
     if (state.kbLive && state.mods.size === 0) {
-      syncLiveDiff();
+      syncLiveDiff({ force: true });
     }
   });
   $("kb-text-input").addEventListener("input", (e) => {
     const input = $("kb-text-input");
     const val = input.value;
-    if (state.mods.size > 0 && val.length === 1) {
-      if (sendWS({ t: "key", key: val, mods: [...state.mods] })) {
+    const chars = Array.from(val.normalize("NFC"));
+    if (state.mods.size > 0 && chars.length === 1) {
+      if (sendWS({ t: "key", key: chars[0], mods: [...state.mods] })) {
         resetLiveBuffer();
         clearMods();
+        showHud("Đã gửi phím tắt");
+      } else {
+        showHud("Chưa kết nối tới Mac", { isError: true });
       }
       return;
     }
@@ -924,8 +1029,14 @@ function wireUI() {
     if (e.isComposing || isComposing) {
       // If user hit space/newline/punctuation, composition usually commits.
       if (!/[\s\n.,!?]$/.test(val)) return;
+      syncLiveDiff({ force: true });
+      return;
     }
-    syncLiveDiff();
+    if (/[\s\n.,!?]$/.test(val)) {
+      syncLiveDiff({ force: true });
+      return;
+    }
+    scheduleLiveSync();
   });
 
   $("kb-send-btn").addEventListener("click", () => sendInputText(false));
@@ -936,7 +1047,9 @@ function wireUI() {
       sendInputText(true);
     } else if (e.key === "Backspace" && $("kb-text-input").value === "") {
       e.preventDefault();
-      sendWS({ t: "key", key: "backspace", mods: [...state.mods] });
+      if (!sendWS({ t: "key", key: "backspace", mods: [...state.mods] })) {
+        showHud("Chưa kết nối tới Mac", { isError: true });
+      }
     }
   });
 

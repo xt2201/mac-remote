@@ -180,6 +180,7 @@ class AppState:
         )
         self.pin_hash: str = settings.pin_hash
         self.pairing = PairingCodeManager()
+        self.typing_lock = asyncio.Lock()
         self.control_clients: int = 0
         self.last_remote_move_ts: float = 0.0
         self.last_trace: dict[str, Any] | None = None
@@ -710,11 +711,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     if not key:
                         continue
                     try:
-                        state.input_ctrl.key(key, mods_list)
+                        async with state.typing_lock:
+                            await asyncio.to_thread(state.input_ctrl.key, key, mods_list)
                     except ValueError:
                         await ws.send_json({"t": "error", "code": "invalid_key"})
                 elif kind == "text":
-                    # Never log `value`! Run off event loop so clipboard sleep doesn't stall mouse.
+                    # Never log `value`! Serialize typing & run off event loop.
                     value = str(msg.get("value", ""))
                     if len(value) > 10_000:
                         await ws.send_json({"t": "error", "code": "text_too_long"})
@@ -722,14 +724,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         continue
                     enter = bool(msg.get("enter", False))
                     direct = bool(msg.get("direct", False))
-                    backspaces = max(0, min(128, int(msg.get("backspaces", 0) or 0)))
-                    await asyncio.to_thread(
-                        state.input_ctrl.type_text,
-                        value,
-                        enter=enter,
-                        direct=direct,
-                        backspaces=backspaces,
-                    )
+                    try:
+                        backspaces = max(0, min(128, int(msg.get("backspaces", 0) or 0)))
+                    except (TypeError, ValueError):
+                        backspaces = 0
+                    async with state.typing_lock:
+                        await asyncio.to_thread(
+                            state.input_ctrl.type_text,
+                            value,
+                            enter=enter,
+                            direct=direct,
+                            backspaces=backspaces,
+                        )
                     del value
                 else:
                     await ws.send_json({"t": "error", "code": "unknown_message"})
