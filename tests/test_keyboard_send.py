@@ -23,13 +23,10 @@ def test_compute_live_diff_vietnamese_telex_nfc_and_emoji():
     js = r"""
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { computeLiveDiff } from './web/modules/keyboard.js';
 
-const src = fs.readFileSync('./web/app.js', 'utf8');
-const match = src.match(/export function computeLiveDiff\([\s\S]*?\n\}/);
-assert.ok(match, 'computeLiveDiff must be exported from web/app.js');
-
-const fnSource = match[0].replace(/^export\s+/, '');
-const computeLiveDiff = new Function(`${fnSource}; return computeLiveDiff;`)();
+const appSrc = fs.readFileSync('./web/app.js', 'utf8');
+assert.match(appSrc, /export\s*\{\s*computeLiveDiff\s*\}/, 'web/app.js must re-export computeLiveDiff');
 
 // 1. Vietnamese Telex sequence: tie -> tiê -> tiếp
 let d = computeLiveDiff('tie', 'tiê');

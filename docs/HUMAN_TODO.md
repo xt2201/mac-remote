@@ -33,3 +33,11 @@ Các mục trước đây đã xong và đã xoá:
 - [ ] Add to Home Screen & mở lại từ icon Home Screen.
 - [ ] **Unlock (S5):** đang giữ `ENABLE_UNLOCK=0` (đã có chốt fail-closed `CGSSessionScreenIsLocked`). Chỉ đổi `ENABLE_UNLOCK=1` trong `~/Library/Application Support/MacRemote/daemon/.env` khi bạn muốn thử.
 - [ ] *(Tùy chọn)* Port `8765` đang do `browsentic` giữ nên MacRemote dùng `PORT=8766` (HTTPS ngoài tailnet vẫn cổng `443`).
+
+## 4. 5 mục kiểm trên iPhone Safari & Mac thật sau đợt UX/UI Overhaul (CHƯA KIỂM CHỨNG)
+Giả lập Chromium không thể trả lời chắc chắn 5 hành vi riêng của iOS Safari và macOS thật dưới đây:
+- [ ] **CHƯA KIỂM CHỨNG:** Bàn phím iOS che gì khi chạy PWA từ Home Screen (kiểm tra `--kb-bottom-offset` qua `visualViewport`).
+- [ ] **CHƯA KIỂM CHỨNG:** Ngăn phím tự bật khi chạm ô nhập chữ có kéo được bàn phím phần mềm iOS lên không.
+- [ ] **CHƯA KIỂM CHỨNG:** Chạm đúp trên khung hình ở chế độ Màn hình (`count: 2` tuần tự `clickState=1, 2`) có mở được thư mục trong Finder thật không.
+- [ ] **CHƯA KIỂM CHỨNG:** Đổi giao thức (WebRTC ↔ JPEG) khi đang bật **Che màn hình** (Privacy Dim) thì màn hình Mac thật có giữ tối không.
+- [ ] **CHƯA KIỂM CHỨNG:** Cử chỉ 3–4 ngón có bị iOS chiếm mất trên PWA thật không.

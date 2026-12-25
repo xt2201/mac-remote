@@ -633,7 +633,7 @@ def test_ws_screen_clean_shutdown_and_no_spurious_fallback(
     assert "meta_queue" in srv_src
 
     # Verify WebRTC keeps connected session (lastDecodedCount > 0) and preserves tailscalePath.
-    screen_src = Path("web/screen.js").read_text(encoding="utf-8")
+    screen_src = Path("web/modules/stream.js").read_text(encoding="utf-8")
     assert "this.metrics.tailscalePath" in screen_src
     assert 'lastDecodedCount > 0 && pc.connectionState === "connected"' in screen_src
     assert '"stall_after_idr"' not in screen_src
@@ -641,3 +641,87 @@ def test_ws_screen_clean_shutdown_and_no_spurious_fallback(
     # Verify daemon WebRTC skips external STUN (5s ICE gathering timeout on Tailscale).
     sc_src = Path("daemon/screen_ctrl.py").read_text(encoding="utf-8")
     assert "RTCConfiguration(iceServers=[])" in sc_src
+
+
+def test_ws_click_down_up_with_mods_and_release_on_click(client: TestClient):
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"t": "auth", "token": TEST_TOKEN, "protocol": PROTOCOL_VERSION})
+        assert ws.receive_json()["t"] == "auth_ok"
+
+        ws.send_json({"t": "down", "btn": "left", "mods": ["shift"]})
+        ws.send_json({"t": "click", "btn": "left", "count": 1, "mods": ["cmd"]})
+        ws.send_json({"t": "up", "btn": "left", "mods": ["shift"]})
+        ws.send_json({"t": "click", "btn": "left", "count": 2, "mods": "invalid"})
+        ws.send_json({"t": "ping"})
+        assert ws.receive_json()["t"] == "pong"
+
+    ctrl = client.app.state.macremote.input_ctrl
+    assert "left" not in ctrl.backend._held_buttons
+    assert ctrl.backend.events == [
+        {"t": "down", "btn": "left", "mods": ["shift"]},
+        {"t": "click", "btn": "left", "count": 1, "mods": ["cmd"]},
+        {"t": "up", "btn": "left", "mods": ["shift"]},
+        {"t": "click", "btn": "left", "count": 2},
+    ]
+
+
+def test_ws_initial_focus_hint_sets_initial_true(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import daemon.server as srv
+    from daemon.input_ctrl import InputController
+    from daemon.power_ctrl import PowerController
+    from daemon.screen_ctrl import ScreenController
+    from daemon.shortcuts_ctrl import ShortcutsController
+
+    sc_path = tmp_path / "shortcuts.json"
+    sc_path.write_text('{"shortcuts": []}', encoding="utf-8")
+
+    monkeypatch.setattr(srv, "configure_logging", lambda **_kw: None)
+    monkeypatch.setattr(
+        srv, "InputController", lambda *, dry_run=False: InputController(dry_run=True)
+    )
+    monkeypatch.setattr(
+        srv, "PowerController", lambda *, dry_run=False: PowerController(dry_run=True)
+    )
+    monkeypatch.setattr(
+        srv,
+        "ShortcutsController",
+        lambda path, inp, *, dry_run=False: ShortcutsController(path, inp, dry_run=True),
+    )
+    monkeypatch.setattr(
+        srv,
+        "ScreenController",
+        lambda helper_path, *, dry_run=False, **kw: ScreenController(
+            helper_path, dry_run=True, **kw
+        ),
+    )
+    monkeypatch.setattr(
+        srv,
+        "read_trackpad_profile",
+        lambda *, dry_run=False: TrackpadProfile(),
+    )
+
+    settings = Settings(
+        host="127.0.0.1",
+        port=8765,
+        token=TEST_TOKEN,
+        dry_run=False,
+        shortcuts_path=sc_path,
+    )
+    with TestClient(create_app(settings)) as c, c.websocket_connect("/ws") as ws:
+        ws.send_json({"t": "auth", "token": TEST_TOKEN, "protocol": PROTOCOL_VERSION})
+        assert ws.receive_json()["t"] == "auth_ok"
+        assert ws.receive_json()["t"] == "cursor"
+        assert ws.receive_json()["t"] == "cursor_shape"
+        init_focus = ws.receive_json()
+        assert init_focus["t"] == "focus_hint"
+        assert init_focus["initial"] is True
+
+        ws.send_json({"t": "click", "btn": "left", "count": 1})
+        click_focus = None
+        for _ in range(5):
+            msg = ws.receive_json()
+            if msg["t"] == "focus_hint":
+                click_focus = msg
+                break
+        assert click_focus is not None
+        assert click_focus.get("initial") is not True

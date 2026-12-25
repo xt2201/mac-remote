@@ -15,7 +15,7 @@ from starlette.websockets import WebSocketDisconnect
 os.environ["MACREMOTE_DRY_RUN"] = "1"
 
 from daemon.config import SHORTCUTS_FILE, Settings
-from daemon.input_ctrl import NativeInputBackend
+from daemon.input_ctrl import InputController, NativeInputBackend
 from daemon.screen_ctrl import PKT_H264_DELTA, PKT_JPEG, ScreenController
 from daemon.server import create_app
 
@@ -26,8 +26,8 @@ def _auth() -> dict[str, str]:
     return {"Authorization": f"Bearer {TOKEN}"}
 
 
-def test_native_click_posts_single_pair_with_click_state():
-    """Bug: click(count=2) previously looped range(1, count+1) and caused 3 clicks."""
+def test_native_click_posts_click_state_sequence():
+    """Finder requires sequential clickState pairs (1, then 2) for real double-clicks."""
     posted: list[tuple[int, int]] = []
 
     class FakeQuartz:
@@ -66,10 +66,129 @@ def test_native_click_posts_single_pair_with_click_state():
     backend = NativeInputBackend.__new__(NativeInputBackend)
     backend._Quartz = FakeQuartz
     backend._source = None
-    backend._held_buttons = set()
+    backend._held_buttons = {"left"}
 
     backend.click("left", 2)
-    assert posted == [(1, 2), (2, 2)]
+    assert posted == [(1, 1), (2, 1), (1, 2), (2, 2)]
+    assert "left" not in backend._held_buttons
+
+    posted.clear()
+    backend.click("left", 5)
+    assert posted == [(1, 1), (2, 1), (1, 2), (2, 2), (1, 3), (2, 3)]
+
+
+def test_native_click_down_up_apply_and_sanitize_modifier_flags():
+    """click/mouse_down/mouse_up apply requested modifier flags and clear otherwise."""
+    events_posted: list[dict[str, int]] = []
+
+    class FakeQuartz:
+        kCGMouseButtonLeft = 0
+        kCGMouseButtonRight = 1
+        kCGMouseButtonCenter = 2
+        kCGEventLeftMouseDown = 1
+        kCGEventLeftMouseUp = 2
+        kCGEventRightMouseDown = 3
+        kCGEventRightMouseUp = 4
+        kCGEventOtherMouseDown = 25
+        kCGEventOtherMouseUp = 26
+        kCGMouseEventClickState = 1
+        kCGHIDEventTap = 0
+
+        @staticmethod
+        def CGEventCreate(_):
+            return object()
+
+        @staticmethod
+        def CGEventGetLocation(_):
+            return SimpleNamespace(x=100.0, y=200.0)
+
+        @staticmethod
+        def CGEventCreateMouseEvent(_src, ev_type, _pos, _btn):
+            return {"type": ev_type, "click_state": 0, "flags": 1 << 18}
+
+        @staticmethod
+        def CGEventSetFlags(ev, flags):
+            ev["flags"] = flags
+
+        @staticmethod
+        def CGEventSetIntegerValueField(ev, _field, val):
+            ev["click_state"] = val
+
+        @staticmethod
+        def CGEventPost(_tap, ev):
+            events_posted.append(ev)
+
+    backend = NativeInputBackend.__new__(NativeInputBackend)
+    backend._Quartz = FakeQuartz
+    backend._source = None
+    backend._held_buttons = {"left"}
+
+    backend.click("left", 1, mods=["cmd"])
+    assert len(events_posted) == 2
+    assert all(ev["flags"] == (1 << 20) for ev in events_posted)
+    assert "left" not in backend._held_buttons
+
+    events_posted.clear()
+    backend.mouse_down("left", mods=["shift"])
+    backend.mouse_up("left", mods=["cmd", "unknown_mod"])
+    assert [ev["flags"] for ev in events_posted] == [1 << 17, 1 << 20]
+
+    events_posted.clear()
+    backend.mouse_down("left", mods=["not_a_mod"])
+    assert [ev["flags"] for ev in events_posted] == [0]
+
+
+def test_input_controller_dry_run_click_releases_drag_and_records_mods():
+    """DryRunInputBackend discards held buttons on click and sanitizes mods."""
+    ctrl = InputController(dry_run=True)
+    ctrl.mouse_down("left", mods=["shift"])
+    assert "left" in ctrl.backend._held_buttons
+    ctrl.click("left", 1, mods=["cmd", "invalid_mod"])
+    assert "left" not in ctrl.backend._held_buttons
+    ctrl.mouse_up("left", mods=["shift"])
+    assert ctrl.backend.events == [
+        {"t": "down", "btn": "left", "mods": ["shift"]},
+        {"t": "click", "btn": "left", "count": 1, "mods": ["cmd"]},
+        {"t": "up", "btn": "left", "mods": ["shift"]},
+    ]
+
+
+def test_shortcuts_vietnamese_labels_and_groups():
+    """shortcuts.json exposes pure Vietnamese UI groups/labels while keeping app names & IDs."""
+    raw = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8"))
+    by_id = {item["id"]: item for item in raw["shortcuts"]}
+    assert list(by_id.keys()) == [
+        "open_finder",
+        "open_safari",
+        "open_terminal",
+        "open_notes",
+        "spotlight",
+        "screenshot",
+        "play_pause",
+        "vol_mute_toggle",
+        "vol_down",
+        "vol_up",
+    ]
+    assert {
+        by_id[k]["group"] for k in ("open_finder", "open_safari", "open_terminal", "open_notes")
+    } == {"Ứng dụng"}
+    assert {by_id[k]["group"] for k in ("spotlight", "screenshot")} == {"Hệ thống"}
+    assert {by_id[k]["group"] for k in ("play_pause", "vol_mute_toggle", "vol_down", "vol_up")} == {
+        "Phương tiện"
+    }
+    assert by_id["open_finder"]["label"] == "Finder"
+    assert by_id["open_safari"]["label"] == "Safari"
+    assert by_id["open_terminal"]["label"] == "Terminal"
+    assert by_id["open_notes"]["label"] == "Notes"
+    assert by_id["spotlight"]["label"] == "Spotlight"
+    assert by_id["screenshot"]["label"] == "Chụp màn hình"
+    assert by_id["play_pause"]["label"] == "Phát / Tạm dừng"
+    assert by_id["vol_mute_toggle"]["label"] == "Tắt / Bật tiếng"
+    assert by_id["vol_down"]["label"] == "Giảm âm lượng"
+    assert by_id["vol_up"]["label"] == "Tăng âm lượng"
+    assert by_id["open_finder"]["target"] == "Finder"
+    assert by_id["screenshot"]["mods"] == ["cmd", "shift"]
+    assert by_id["vol_mute_toggle"]["argv"][0] == "/usr/bin/osascript"
 
 
 def test_native_click_clears_modifier_flags_to_prevent_ctrl_right_click():
@@ -366,25 +485,30 @@ assert.ok(sent.some((p) => p.t === 'gesture' && p.name === 'space_right'));
 
 
 def test_frontend_ui_and_logic_contracts():
-    """Verify key UX/logic fixes remain in web/index.html, web/style.css, web/app.js, web/sw.js."""
+    """Verify key UX/logic fixes remain in web/index.html, web/style.css, web/app.js, web/modules/*, web/sw.js."""
     repo_root = Path(__file__).resolve().parent.parent
     app_js = (repo_root / "web" / "app.js").read_text(encoding="utf-8")
-    screen_js = (repo_root / "web" / "screen.js").read_text(encoding="utf-8")
+    conn_js = (repo_root / "web" / "modules" / "connection.js").read_text(encoding="utf-8")
+    kb_js = (repo_root / "web" / "modules" / "keyboard.js").read_text(encoding="utf-8")
+    gestures_js = (repo_root / "web" / "modules" / "gestures.js").read_text(encoding="utf-8")
+    screen_js = (repo_root / "web" / "modules" / "stream.js").read_text(encoding="utf-8")
+    store_js = (repo_root / "web" / "modules" / "store.js").read_text(encoding="utf-8")
     index_html = (repo_root / "web" / "index.html").read_text(encoding="utf-8")
     style_css = (repo_root / "web" / "style.css").read_text(encoding="utf-8")
     sw_js = (repo_root / "web" / "sw.js").read_text(encoding="utf-8")
 
-    assert "if (state.ws !== ws) return;" in app_js
-    assert 'reason === "invalid_token"' in app_js
-    assert "this.showStats = false;" in screen_js
+    assert "if (this.ws !== ws) return;" in conn_js
+    assert 'reason === "invalid_token"' in conn_js
+    assert "statsVisible: false" in store_js
+    assert "this.showStats = Boolean(init.statsVisible);" in screen_js
     assert 'data-combo="a:cmd"' in index_html
     assert 'data-combo="q:cmd"' in index_html
     assert "min-width: 0;" in style_css
     assert "flex-wrap: wrap;" in style_css
     assert "grid-template-columns: 52% 48%;" in style_css
-    assert "function syncDragUI(" in app_js
-    assert "_lastStageTapAt" in screen_js
-    assert "function syncLiveDiff" in app_js or "const syncLiveDiff =" in app_js
+    assert "function syncDrag(" in app_js
+    assert "doubleTapCandidate" in gestures_js
+    assert "syncLiveDiff(" in kb_js
     assert 'id="kb-live-toggle"' in index_html
     assert 'data-combo="`:cmd"' in index_html
     assert 'data-combo="t:cmd"' in index_html
