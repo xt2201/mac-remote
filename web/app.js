@@ -8,6 +8,8 @@ const TOKEN_CACHE_URL = "./.auth-token-store";
 const PINNED_KEY = "macremote_pinned_shortcuts";
 const SENSITIVITY_KEY = "macremote_sensitivity";
 const TRANSPORT_KEY = "macremote_transport_mode";
+const GESTURE_FINGERS_KEY = "macremote_gesture_fingers";
+const KB_LIVE_KEY = "macremote_kb_live";
 
 const state = {
   token: localStorage.getItem(TOKEN_KEY) || "",
@@ -22,6 +24,8 @@ const state = {
   pinned: new Set(JSON.parse(localStorage.getItem(PINNED_KEY) || "[]")),
   sensitivity: Number(localStorage.getItem(SENSITIVITY_KEY) || "1.3"),
   naturalScroll: null,
+  gestureFingers: localStorage.getItem(GESTURE_FINGERS_KEY) || "auto",
+  kbLive: localStorage.getItem(KB_LIVE_KEY) !== "0",
   mods: new Set(),
   privacyDim: false,
   muteMac: false,
@@ -461,7 +465,7 @@ const screenClient = new ScreenClient({
 
 const trackpad = new TrackpadGestureEngine($("trackpad"), {
   send: (payload) => {
-    if (payload && payload.t === "move") {
+    if (payload && (payload.t === "move" || payload.t === "scroll")) {
       return screenClient.sendFastMove(
         { ...payload, c: Math.round(performance.now()) },
         { reliable: Boolean(payload._reliable) }
@@ -477,6 +481,7 @@ const trackpad = new TrackpadGestureEngine($("trackpad"), {
   getSettings: () => ({
     sensitivity: state.sensitivity,
     naturalScroll: state.naturalScroll,
+    gestureFingers: state.gestureFingers,
   }),
 });
 
@@ -680,6 +685,17 @@ function wireUI() {
   });
 
   $("quick-gestures").addEventListener("click", (e) => {
+    const comboBtn = e.target.closest("[data-combo]");
+    if (comboBtn) {
+      const [key, modStr] = comboBtn.dataset.combo.split(":");
+      const mods = modStr.split(",").filter(Boolean);
+      if (sendWS({ t: "key", key, mods })) {
+        showHud(comboBtn.textContent);
+      } else {
+        showHud("Chưa kết nối tới Mac", { isError: true });
+      }
+      return;
+    }
     const btn = e.target.closest("[data-gesture]");
     if (!btn) return;
     if (sendWS({ t: "gesture", name: btn.dataset.gesture })) {
@@ -738,10 +754,13 @@ function wireUI() {
             }
           }
         };
-        rec.onerror = () => {
+        rec.onerror = (ev) => {
           $("keyboard-drawer").classList.remove("hidden");
           $("kb-text-input").focus();
-          showHud("Chạm phím micro trên bàn phím iPhone để đọc");
+          const reason = ev?.error === "not-allowed" || ev?.error === "service-not-allowed"
+            ? "Safari chặn micro — hãy chạm phím micro trên bàn phím iPhone (chế độ Live)"
+            : "Chạm phím micro trên bàn phím iPhone để đọc thẳng sang Mac";
+          showHud(reason);
         };
         rec.onend = () => {
           state.dictating = false;
@@ -760,8 +779,56 @@ function wireUI() {
     showHud("Chạm phím micro trên bàn phím iPhone để đọc");
   });
 
-  $("btn-kb-toggle").addEventListener("click", () => $("keyboard-drawer").classList.toggle("hidden"));
-  $("kb-close-btn").addEventListener("click", () => $("keyboard-drawer").classList.add("hidden"));
+  let lastSyncedValue = "";
+  let isComposing = false;
+
+  const resetLiveBuffer = () => {
+    $("kb-text-input").value = "";
+    lastSyncedValue = "";
+    isComposing = false;
+  };
+
+  const syncLiveDiff = () => {
+    const input = $("kb-text-input");
+    const cur = input.value;
+    if (cur === lastSyncedValue) return true;
+    let k = 0;
+    const minLen = Math.min(lastSyncedValue.length, cur.length);
+    while (k < minLen && lastSyncedValue[k] === cur[k]) {
+      k += 1;
+    }
+    const backspaces = lastSyncedValue.length - k;
+    const added = cur.slice(k);
+    const isAsciiOnly = /^[\x20-\x7e\n]*$/.test(added);
+    if (
+      !sendWS({
+        t: "text",
+        value: added,
+        backspaces,
+        enter: false,
+        direct: isAsciiOnly,
+      })
+    ) {
+      showHud("Chưa kết nối tới Mac", { isError: true });
+      return false;
+    }
+    lastSyncedValue = cur;
+    if (!isComposing && cur.length > 160 && /\s$/.test(cur)) {
+      resetLiveBuffer();
+    }
+    return true;
+  };
+
+  const updateKbPlaceholder = () => {
+    const input = $("kb-text-input");
+    if (state.mods.size > 0) {
+      input.placeholder = `Đang giữ ${[...state.mods].join("+").toUpperCase()} — gõ 1 phím (vd: a, s, f, q)…`;
+    } else if (state.kbLive) {
+      input.placeholder = "Gõ trực tiếp sang Mac (hỗ trợ Telex/pass)…";
+    } else {
+      input.placeholder = "Soạn văn bản tiếng Việt rồi bấm Gửi…";
+    }
+  };
 
   const clearMods = () => {
     state.mods.clear();
@@ -769,14 +836,39 @@ function wireUI() {
     updateKbPlaceholder();
   };
 
-  const updateKbPlaceholder = () => {
-    const input = $("kb-text-input");
-    if (state.mods.size > 0) {
-      input.placeholder = `Đang giữ ${[...state.mods].join("+").toUpperCase()} — gõ 1 phím (vd: a, s, f, q)…`;
-    } else {
-      input.placeholder = "Gõ tiếng Việt (Telex/VNI) hoặc bấm micro…";
+  const updateKbLiveUI = () => {
+    const liveBtn = $("kb-live-toggle");
+    if (liveBtn) {
+      liveBtn.classList.toggle("active", state.kbLive);
+      liveBtn.textContent = state.kbLive ? "Live" : "Soạn";
     }
+    updateKbPlaceholder();
   };
+
+  $("btn-kb-toggle").addEventListener("click", () => {
+    const drawer = $("keyboard-drawer");
+    drawer.classList.toggle("hidden");
+    if (!drawer.classList.contains("hidden")) {
+      $("kb-text-input")?.focus();
+    } else {
+      resetLiveBuffer();
+    }
+  });
+  $("kb-close-btn").addEventListener("click", () => {
+    $("keyboard-drawer").classList.add("hidden");
+    resetLiveBuffer();
+  });
+  $("kb-live-toggle")?.addEventListener("click", () => {
+    if (state.kbLive) {
+      syncLiveDiff();
+    }
+    state.kbLive = !state.kbLive;
+    localStorage.setItem(KB_LIVE_KEY, state.kbLive ? "1" : "0");
+    resetLiveBuffer();
+    updateKbLiveUI();
+    $("kb-text-input")?.focus();
+  });
+  updateKbLiveUI();
 
   const sendInputText = (enter) => {
     const input = $("kb-text-input");
@@ -787,22 +879,64 @@ function wireUI() {
         showHud("Chưa kết nối tới Mac", { isError: true });
         return;
       }
-      input.value = "";
+      resetLiveBuffer();
       clearMods();
+      return;
+    }
+    if (state.kbLive) {
+      if (!syncLiveDiff()) return;
+      if (enter) {
+        if (!sendWS({ t: "key", key: "return", mods: [] })) {
+          showHud("Chưa kết nối tới Mac", { isError: true });
+          return;
+        }
+      }
+      resetLiveBuffer();
       return;
     }
     if (!sendWS({ t: "text", value: val, enter })) {
       showHud("Chưa kết nối tới Mac", { isError: true });
       return;
     }
-    input.value = "";
+    resetLiveBuffer();
   };
+
+  $("kb-text-input").addEventListener("compositionstart", () => {
+    isComposing = true;
+  });
+  $("kb-text-input").addEventListener("compositionend", () => {
+    isComposing = false;
+    if (state.kbLive && state.mods.size === 0) {
+      syncLiveDiff();
+    }
+  });
+  $("kb-text-input").addEventListener("input", (e) => {
+    const input = $("kb-text-input");
+    const val = input.value;
+    if (state.mods.size > 0 && val.length === 1) {
+      if (sendWS({ t: "key", key: val, mods: [...state.mods] })) {
+        resetLiveBuffer();
+        clearMods();
+      }
+      return;
+    }
+    if (!state.kbLive) return;
+    if (e.isComposing || isComposing) {
+      // If user hit space/newline/punctuation, composition usually commits.
+      if (!/[\s\n.,!?]$/.test(val)) return;
+    }
+    syncLiveDiff();
+  });
+
   $("kb-send-btn").addEventListener("click", () => sendInputText(false));
   $("kb-send-enter-btn").addEventListener("click", () => sendInputText(true));
   $("kb-text-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
       sendInputText(true);
+    } else if (e.key === "Backspace" && $("kb-text-input").value === "") {
+      e.preventDefault();
+      sendWS({ t: "key", key: "backspace", mods: [...state.mods] });
     }
   });
 
@@ -849,6 +983,14 @@ function wireUI() {
   $("chk-natural-override").addEventListener("change", (e) => {
     state.naturalScroll = Boolean(e.target.checked);
   });
+  const gestureSel = $("select-gesture-fingers");
+  if (gestureSel) {
+    gestureSel.value = state.gestureFingers;
+    gestureSel.addEventListener("change", (e) => {
+      state.gestureFingers = e.target.value;
+      localStorage.setItem(GESTURE_FINGERS_KEY, state.gestureFingers);
+    });
+  }
   $("btn-sync-trackpad").addEventListener("click", async () => {
     try {
       state.profile = await apiFetch("/api/trackpad-profile/refresh", { method: "POST" });

@@ -300,6 +300,60 @@ listeners.touchstart(evFull([{ clientX: 10, clientY: 10 }, { clientX: 40, client
 listeners.touchstart(evFull([{ clientX: 20, clientY: 20 }]));
 listeners.touchend(evFull([], [{ clientX: 20, clientY: 20 }]));
 assert.deepEqual(sent, [{ t: 'click', btn: 'left', count: 1 }]);
+
+// 5. 2-finger scroll with slight spread drift (<110px) must NOT misfire zoom_in/zoom_out
+sent.length = 0;
+listeners.touchstart(evFull([{ clientX: 100, clientY: 150 }, { clientX: 140, clientY: 150 }]));
+listeners.touchmove(evFull([{ clientX: 100, clientY: 120 }, { clientX: 170, clientY: 120 }]));
+listeners.touchmove(evFull([{ clientX: 100, clientY: 90 }, { clientX: 195, clientY: 90 }]));
+listeners.touchend(evFull([]));
+assert.ok(!sent.some((p) => p.t === 'gesture' && (p.name === 'zoom_in' || p.name === 'zoom_out')));
+assert.ok(sent.some((p) => p.t === 'scroll'));
+
+// 6. Explicit symmetric 2-finger spread (>110px opposite directions) DOES trigger zoom_in
+sent.length = 0;
+listeners.touchstart(evFull([{ clientX: 150, clientY: 150 }, { clientX: 170, clientY: 150 }]));
+listeners.touchmove(evFull([{ clientX: 70, clientY: 150 }, { clientX: 250, clientY: 150 }]));
+listeners.touchend(evFull([]));
+assert.ok(sent.some((p) => p.t === 'gesture' && p.name === 'zoom_in'));
+
+// 7. 4-finger swipe preserves startPos when 1 finger lifts early
+sent.length = 0;
+const engine4 = new TrackpadGestureEngine(fakeEl, {
+  send: (p) => { sent.push(p); return true; },
+  onHud: () => {},
+  getProfile: () => ({
+    natural_scroll: true,
+    three_finger_drag: true,
+    gesture_map: { '4_swipe_left': 'space_right', '4_swipe_up': 'mission_control' },
+  }),
+  getSettings: () => ({ sensitivity: 1.0, naturalScroll: true, gestureFingers: 'auto' }),
+});
+listeners.touchstart(evFull([
+  { clientX: 100, clientY: 100 },
+  { clientX: 120, clientY: 100 },
+  { clientX: 140, clientY: 100 },
+  { clientX: 160, clientY: 100 },
+]));
+listeners.touchmove(evFull([
+  { clientX: 80, clientY: 100 },
+  { clientX: 100, clientY: 100 },
+  { clientX: 120, clientY: 100 },
+  { clientX: 140, clientY: 100 },
+]));
+// One finger lifts mid-swipe -> remaining 3 continue
+listeners.touchend(evFull([
+  { clientX: 80, clientY: 100 },
+  { clientX: 100, clientY: 100 },
+  { clientX: 120, clientY: 100 },
+], [{ clientX: 140, clientY: 100 }]));
+listeners.touchmove(evFull([
+  { clientX: 40, clientY: 100 },
+  { clientX: 60, clientY: 100 },
+  { clientX: 80, clientY: 100 },
+]));
+listeners.touchend(evFull([]));
+assert.ok(sent.some((p) => p.t === 'gesture' && p.name === 'space_right'));
 """
     proc = subprocess.run(
         ["node", "--input-type=module", "-e", js_test],
@@ -330,9 +384,54 @@ def test_frontend_ui_and_logic_contracts():
     assert "grid-template-columns: 52% 48%;" in style_css
     assert "function syncDragUI(" in app_js
     assert "_lastStageTapAt" in screen_js
+    assert "function syncLiveDiff" in app_js or "const syncLiveDiff =" in app_js
+    assert 'id="kb-live-toggle"' in index_html
+    assert 'data-combo="`:cmd"' in index_html
+    assert 'data-combo="t:cmd"' in index_html
+    assert index_html.index('data-combo="`:cmd"') < index_html.index(
+        'data-gesture="mission_control"'
+    )
     sc_py = (repo_root / "daemon" / "screen_ctrl.py").read_text(encoding="utf-8")
     assert "len(self._audio_queues) > 0" in sc_py
     import re
 
     m = re.search(r"macremote-shell-0\.9\.0-r(\d+)", sw_js)
     assert m is not None and int(m.group(1)) >= 7
+
+
+def test_lock_screen_typing_and_dock_gestures():
+    """Bug: lock screen blocked Cmd+V paste and gestures omitted Dock/fn flags."""
+    typed: list[str] = []
+    keycodes: list[tuple[int, int]] = []
+    dock_notifs: list[str] = []
+
+    backend = NativeInputBackend.__new__(NativeInputBackend)
+    backend._Quartz = SimpleNamespace()
+    backend._AppKit = SimpleNamespace()
+    backend._source = None
+    backend._paste_lock = __import__("threading").Lock()
+    backend._is_locked = lambda: True
+    backend._post_unicode = lambda text, flags=0: typed.append(text)
+    backend._post_keycode = lambda kc, flags=0: keycodes.append((kc, flags))
+    backend._send_dock_notification = lambda notif: dock_notifs.append(notif) or True
+
+    # Lock screen typing must use _post_unicode + backspaces + enter without clipboard
+    backend.type_text("secret123", enter=True, backspaces=2)
+    assert typed == ["secret123"]
+    assert keycodes[0] == (51, 0) and keycodes[1] == (51, 0)  # 2 backspaces
+    assert keycodes[-1] == (36, 0)  # return
+
+    # Mission Control / App Expose / Show Desktop invoke native Dock notification
+    backend.gesture("mission_control")
+    backend.gesture("app_expose")
+    backend.gesture("show_desktop")
+    assert dock_notifs == [
+        "com.apple.expose.awake",
+        "com.apple.expose.front.awake",
+        "com.apple.showdesktop.awake",
+    ]
+
+    # Space switch falls back with ctrl | fn flags (0x840000)
+    keycodes.clear()
+    backend.gesture("space_left")
+    assert keycodes[-1] == (123, (1 << 18) | (1 << 23))

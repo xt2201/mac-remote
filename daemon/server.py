@@ -721,7 +721,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         del value
                         continue
                     enter = bool(msg.get("enter", False))
-                    await asyncio.to_thread(state.input_ctrl.type_text, value, enter=enter)
+                    direct = bool(msg.get("direct", False))
+                    backspaces = max(0, min(128, int(msg.get("backspaces", 0) or 0)))
+                    await asyncio.to_thread(
+                        state.input_ctrl.type_text,
+                        value,
+                        enter=enter,
+                        direct=direct,
+                        backspaces=backspaces,
+                    )
                     del value
                 else:
                     await ws.send_json({"t": "error", "code": "unknown_message"})

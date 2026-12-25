@@ -49,12 +49,6 @@ if [[ ! -f "$RUNTIME_DIR/daemon/.env" ]]; then
   if [[ -f "$REPO_ROOT/daemon/.env" ]]; then
     echo "==> Copying daemon/.env to runtime (preserving token & PORT)"
     cp "$REPO_ROOT/daemon/.env" "$RUNTIME_DIR/daemon/.env"
-    # Ensure ENABLE_UNLOCK=0 until user verifies S5 on real hardware
-    if grep -q '^ENABLE_UNLOCK=' "$RUNTIME_DIR/daemon/.env"; then
-      sed -i '' 's/^ENABLE_UNLOCK=.*/ENABLE_UNLOCK=0/' "$RUNTIME_DIR/daemon/.env"
-    else
-      echo "ENABLE_UNLOCK=0" >> "$RUNTIME_DIR/daemon/.env"
-    fi
   else
     echo "==> Creating fresh runtime daemon/.env"
     TOKEN="$(openssl rand -hex 24)"
@@ -63,7 +57,7 @@ HOST=127.0.0.1
 PORT=8766
 MAC_REMOTE_TOKEN=${TOKEN}
 ALLOWED_ORIGINS=
-ENABLE_UNLOCK=0
+ENABLE_UNLOCK=1
 ENABLE_PRIVACY_DIM=1
 ENABLE_KEEP_QUIET=1
 ENABLE_AUDIO=1

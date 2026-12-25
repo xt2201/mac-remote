@@ -150,7 +150,9 @@ class InputBackend(Protocol):
     def key(self, key: str, mods: list[str] | None = None) -> None: ...
     def media_key(self, name: str) -> None: ...
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None: ...
-    def type_text(self, value: str, enter: bool = False) -> None: ...
+    def type_text(
+        self, value: str, enter: bool = False, *, direct: bool = False, backspaces: int = 0
+    ) -> None: ...
     def type_unlock_secret(self, password: str) -> None: ...
     def get_cursor_normalized(
         self, display_id: int | None = None, *, prefer_virtual: bool = True
@@ -205,10 +207,20 @@ class DryRunInputBackend:
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None:
         self.events.append({"t": "gesture", "name": name})
 
-    def type_text(self, value: str, enter: bool = False) -> None:
+    def type_text(
+        self, value: str, enter: bool = False, *, direct: bool = False, backspaces: int = 0
+    ) -> None:
         # Never store or log the actual text in logs; store length only in event record.
         self.clipboard_restored = True
-        self.events.append({"t": "text", "length": len(value), "enter": enter})
+        self.events.append(
+            {
+                "t": "text",
+                "length": len(value),
+                "enter": enter,
+                "direct": direct,
+                "backspaces": backspaces,
+            }
+        )
 
     def type_unlock_secret(self, password: str) -> None:
         # Never retain password value.
@@ -515,19 +527,53 @@ class NativeInputBackend:
                     pass
         self._post_keycode(default_keycode, default_flags)
 
+    def _send_dock_notification(self, notif: str) -> bool:
+        """Send native Dock notification (Mission Control, App Expose, Show Desktop)."""
+        try:
+            import ctypes
+
+            cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+            as_lib = ctypes.CDLL(
+                "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"
+            )
+            fn = getattr(as_lib, "CoreDockSendNotification", None)
+            if fn is None:
+                return False
+            cf.CFStringCreateWithCString.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_char_p,
+                ctypes.c_uint32,
+            ]
+            cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+            cf.CFRelease.argtypes = [ctypes.c_void_p]
+            fn.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            fn.restype = ctypes.c_int32
+            cf_str = cf.CFStringCreateWithCString(None, notif.encode("utf-8"), 0x08000100)
+            if not cf_str:
+                return False
+            try:
+                fn(cf_str, None)
+                return True
+            finally:
+                cf.CFRelease(cf_str)
+        except Exception:
+            return False
+
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None:
-        ctrl = MOD_FLAG_MAP["ctrl"]
-        cmd = MOD_FLAG_MAP["cmd"]
+        ctrl_fn = MOD_FLAG_MAP["ctrl"] | MOD_FLAG_MAP["fn"]
         if name == "mission_control":
-            self._symbolic_hotkey("mission_control", profile, KEYCODES["up"], ctrl)
+            if not self._send_dock_notification("com.apple.expose.awake"):
+                self._symbolic_hotkey("mission_control", profile, KEYCODES["up"], ctrl_fn)
         elif name == "app_expose":
-            self._symbolic_hotkey("app_expose", profile, KEYCODES["down"], ctrl)
+            if not self._send_dock_notification("com.apple.expose.front.awake"):
+                self._symbolic_hotkey("app_expose", profile, KEYCODES["down"], ctrl_fn)
         elif name == "space_left":
-            self._symbolic_hotkey("space_left", profile, KEYCODES["left"], ctrl)
+            self._symbolic_hotkey("space_left", profile, KEYCODES["left"], ctrl_fn)
         elif name == "space_right":
-            self._symbolic_hotkey("space_right", profile, KEYCODES["right"], ctrl)
+            self._symbolic_hotkey("space_right", profile, KEYCODES["right"], ctrl_fn)
         elif name == "show_desktop":
-            self._symbolic_hotkey("show_desktop", profile, KEYCODES["f11"], 0)
+            if not self._send_dock_notification("com.apple.showdesktop.awake"):
+                self._symbolic_hotkey("show_desktop", profile, KEYCODES["f11"], MOD_FLAG_MAP["fn"])
         elif name == "launchpad":
             # On macOS 26+, Launchpad is replaced by Apps (/System/Applications/Apps.app).
             major = profile.macos_major_version if profile else 0
@@ -545,7 +591,6 @@ class NativeInputBackend:
             self.key("-", ["cmd"])
         else:
             raise ValueError(f"Unsupported gesture: {name}")
-        _ = cmd
 
     def _snapshot_pasteboard(self) -> list[list[tuple[str, Any]]]:
         pb = self._AppKit.NSPasteboard.generalPasteboard()
@@ -577,10 +622,40 @@ class NativeInputBackend:
             new_items.append(item)
         pb.writeObjects_(new_items)
 
-    def type_text(self, value: str, enter: bool = False) -> None:
+    def _is_locked(self) -> bool:
+        try:
+            session = self._Quartz.CGSessionCopyCurrentDictionary()
+            if session is None:
+                return False
+            raw = session.get("CGSSessionScreenIsLocked")
+            return isinstance(raw, (bool, int)) and int(raw) == 1
+        except Exception:
+            return False
+
+    def type_text(
+        self, value: str, enter: bool = False, *, direct: bool = False, backspaces: int = 0
+    ) -> None:
+        for _ in range(max(0, min(128, int(backspaces)))):
+            self._post_keycode(KEYCODES["backspace"])
+            if backspaces > 1:
+                time.sleep(0.002)
         if not value:
             if enter:
                 self.key("return")
+            return
+        # macOS Lock Screen blocks NSPasteboard/Cmd+V paste; also prefer direct Unicode
+        # events for short ASCII keystrokes so live typing never touches clipboard.
+        use_direct = direct or self._is_locked() or (len(value) <= 6 and value.isascii())
+        if use_direct:
+            parts = value.split("\n")
+            for idx, part in enumerate(parts):
+                if part:
+                    self._post_unicode(part)
+                if idx < len(parts) - 1:
+                    self._post_keycode(KEYCODES["return"])
+            if enter:
+                time.sleep(0.02)
+                self._post_keycode(KEYCODES["return"])
             return
         with self._paste_lock:
             pb = self._AppKit.NSPasteboard.generalPasteboard()
@@ -736,8 +811,12 @@ class InputController:
             raise ValueError(f"Invalid gesture: {name}")
         self.backend.gesture(name, profile)
 
-    def type_text(self, value: str, enter: bool = False) -> None:
-        self.backend.type_text(value, bool(enter))
+    def type_text(
+        self, value: str, enter: bool = False, *, direct: bool = False, backspaces: int = 0
+    ) -> None:
+        self.backend.type_text(
+            value, bool(enter), direct=bool(direct), backspaces=max(0, int(backspaces))
+        )
 
     def type_unlock_secret(self, password: str) -> None:
         self.backend.type_unlock_secret(password)

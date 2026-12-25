@@ -182,16 +182,28 @@ class PowerController:
         elif action == "keep_awake_off":
             self.stop_keep_awake()
         elif action == "lock":
-            subprocess.Popen(
-                [
-                    "/usr/bin/osascript",
-                    "-e",
-                    'tell application "System Events" to keystroke "q" using {command down, control down}',
-                ],
-                shell=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            locked_ok = False
+            try:
+                import ctypes
+
+                login_lib = ctypes.CDLL("/System/Library/PrivateFrameworks/login.framework/login")
+                lock_fn = getattr(login_lib, "SACLockScreenImmediate", None)
+                if lock_fn is not None:
+                    lock_fn.restype = ctypes.c_int32
+                    locked_ok = int(lock_fn()) == 0
+            except Exception:
+                locked_ok = False
+            if not locked_ok:
+                subprocess.Popen(
+                    [
+                        "/usr/bin/osascript",
+                        "-e",
+                        'tell application "System Events" to keystroke "q" using {command down, control down}',
+                    ],
+                    shell=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
         elif action == "display_sleep":
             subprocess.Popen(
                 ["/usr/bin/pmset", "displaysleepnow"],

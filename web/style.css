@@ -585,10 +585,12 @@ body.fullscreen-screen .stats-overlay {
   font-size: 14px;
 }
 
-.kb-input-row .btn {
+.kb-input-row .btn,
+.kb-input-row .pill-btn {
   flex-shrink: 0;
   min-width: 44px;
-  padding: 0 12px;
+  min-height: 44px;
+  padding: 0 11px;
 }
 
 .kb-row {

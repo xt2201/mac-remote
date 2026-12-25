@@ -62,15 +62,20 @@ export class TrackpadGestureEngine {
     this.startSpread = 0;
     this.movedDist = 0;
     this.gestureFired = false;
+    this.isScrolling = false;
+    this.twoFingerTravel = 0;
+    this.startFingers = null;
 
     this.lastTapTime = 0;
     this.threeFingerDragging = false;
     this.dragGraceTimer = null;
     this.dragLock = false;
 
-    // Velocity & inertia scrolling
+    // Velocity & inertia scrolling (preserve fractional pixels for slow smooth scroll)
     this.scrollVelX = 0;
     this.scrollVelY = 0;
+    this.inertiaAccumX = 0;
+    this.inertiaAccumY = 0;
     this.lastMoveTs = 0;
     this.inertiaRaf = null;
 
@@ -111,6 +116,9 @@ export class TrackpadGestureEngine {
     }
     this.maxFingers = 0;
     this.lastPos = null;
+    this.startFingers = null;
+    this.isScrolling = false;
+    this.twoFingerTravel = 0;
     this.gestureFired = false;
   }
 
@@ -173,14 +181,18 @@ export class TrackpadGestureEngine {
       this.pendingMoveX = 0;
       this.pendingMoveY = 0;
     }
-    if (Math.abs(this.pendingScrollX) >= 0.5 || Math.abs(this.pendingScrollY) >= 0.5) {
-      this.send({
-        t: "scroll",
-        dx: Math.round(this.pendingScrollX),
-        dy: Math.round(this.pendingScrollY),
-      });
-      this.pendingScrollX = 0;
-      this.pendingScrollY = 0;
+    if (Math.abs(this.pendingScrollX) >= 1.0 || Math.abs(this.pendingScrollY) >= 1.0) {
+      const sdx = Math.trunc(this.pendingScrollX);
+      const sdy = Math.trunc(this.pendingScrollY);
+      if (sdx !== 0 || sdy !== 0) {
+        this.pendingScrollX -= sdx;
+        this.pendingScrollY -= sdy;
+        this.send({
+          t: "scroll",
+          dx: sdx,
+          dy: sdy,
+        });
+      }
     }
   }
 
@@ -200,17 +212,23 @@ export class TrackpadGestureEngine {
     if (Math.hypot(this.scrollVelX, this.scrollVelY) < 1.2) return;
 
     const step = () => {
-      this.scrollVelX *= 0.92;
-      this.scrollVelY *= 0.92;
-      if (Math.hypot(this.scrollVelX, this.scrollVelY) < 0.6) {
+      this.scrollVelX *= 0.94;
+      this.scrollVelY *= 0.94;
+      if (Math.hypot(this.scrollVelX, this.scrollVelY) < 0.35) {
         this.inertiaRaf = null;
+        this.inertiaAccumX = 0;
+        this.inertiaAccumY = 0;
         return;
       }
-      this.send({
-        t: "scroll",
-        dx: Math.round(this.scrollVelX),
-        dy: Math.round(this.scrollVelY),
-      });
+      this.inertiaAccumX += this.scrollVelX;
+      this.inertiaAccumY += this.scrollVelY;
+      const dx = Math.trunc(this.inertiaAccumX);
+      const dy = Math.trunc(this.inertiaAccumY);
+      if (dx !== 0 || dy !== 0) {
+        this.inertiaAccumX -= dx;
+        this.inertiaAccumY -= dy;
+        this.send({ t: "scroll", dx, dy });
+      }
       this.inertiaRaf = requestAnimationFrame(step);
     };
     this.inertiaRaf = requestAnimationFrame(step);
@@ -246,6 +264,10 @@ export class TrackpadGestureEngine {
       this.startTime = now;
       this.movedDist = 0;
       this.gestureFired = false;
+      this.isScrolling = false;
+      this.twoFingerTravel = 0;
+      this.pendingScrollX = 0;
+      this.pendingScrollY = 0;
     } else if (count > this.maxFingers) {
       this.maxFingers = count;
     }
@@ -259,6 +281,18 @@ export class TrackpadGestureEngine {
       this.startSpread = avgSpread(touches, pos);
       this.lastSpread = this.startSpread;
       this.gestureFired = false;
+      if (count === 2) {
+        this.startFingers = [
+          { x: touches[0].clientX, y: touches[0].clientY },
+          { x: touches[1].clientX, y: touches[1].clientY },
+        ];
+        this.isScrolling = false;
+        this.twoFingerTravel = 0;
+      } else {
+        this.startFingers = null;
+      }
+    } else {
+      this.startFingers = null;
     }
   }
 
@@ -293,8 +327,32 @@ export class TrackpadGestureEngine {
     if (count === 2 && this.maxFingers === 2) {
       const spread = avgSpread(touches, pos);
       const spreadDelta = spread - this.startSpread;
+      this.twoFingerTravel += Math.hypot(rawDx, rawDy);
 
-      if (!this.gestureFired && Math.abs(spreadDelta) > 48) {
+      // Lock into scrolling once parallel drag exceeds 16px so natural drift never zooms.
+      if (!this.isScrolling && this.twoFingerTravel > 16 && Math.abs(spreadDelta) < 28) {
+        this.isScrolling = true;
+      }
+
+      // Only trigger Cmd+/Cmd- zoom on large (>65px radius = >130px separation) symmetric pinch/spread.
+      let isSymmetricPinch = false;
+      if (
+        !this.isScrolling &&
+        !this.gestureFired &&
+        Math.abs(spreadDelta) > 65 &&
+        this.startFingers?.length === 2
+      ) {
+        const v1x = touches[0].clientX - this.startFingers[0].x;
+        const v1y = touches[0].clientY - this.startFingers[0].y;
+        const v2x = touches[1].clientX - this.startFingers[1].x;
+        const v2y = touches[1].clientY - this.startFingers[1].y;
+        const m1 = Math.hypot(v1x, v1y);
+        const m2 = Math.hypot(v2x, v2y);
+        const dot = v1x * v2x + v1y * v2y;
+        isSymmetricPinch = m1 >= 22 && m2 >= 22 && dot < 0;
+      }
+
+      if (isSymmetricPinch) {
         this.gestureFired = true;
         const g = spreadDelta > 0 ? "zoom_in" : "zoom_out";
         if (this.send({ t: "gesture", name: g })) {
@@ -319,8 +377,12 @@ export class TrackpadGestureEngine {
       return;
     }
 
-    if (count === 3 && profile?.three_finger_drag) {
-      if (!this.threeFingerDragging && this.movedDist > 4) {
+    const swipePref = settings.gestureFingers || "auto";
+    const useThreeFingerDrag =
+      count === 3 && this.maxFingers === 3 && profile?.three_finger_drag && swipePref !== "3";
+
+    if (useThreeFingerDrag) {
+      if (!this.threeFingerDragging && this.movedDist > 2) {
         this.threeFingerDragging = true;
         this.flushPendingMoves({ reliable: true });
         this.send({ t: "down", btn: "left" });
@@ -335,28 +397,33 @@ export class TrackpadGestureEngine {
       return;
     }
 
-    if ((count === 3 || count === 4) && !this.gestureFired) {
+    if ((count === 3 || count === 4 || this.maxFingers >= 3) && !this.gestureFired) {
       const spread = avgSpread(touches, pos);
       const spreadDelta = spread - this.startSpread;
+      const effectiveCount = Math.max(count, Math.min(4, this.maxFingers));
+      const swipeThreshold = effectiveCount === 4 ? 38 : 44;
+      // Map 3-finger swipes cleanly to the active system gesture slot when user chooses 3-finger gestures.
+      const mapCount =
+        effectiveCount === 3 && swipePref === "3" && profile?.three_finger_drag ? 4 : effectiveCount;
 
-      if (count === 4 && Math.abs(spreadDelta) > 48) {
+      if (effectiveCount >= 4 && count >= 4 && Math.abs(spreadDelta) > 48) {
         this.gestureFired = true;
         const slot = spreadDelta > 0 ? "4_spread" : "4_pinch";
         this.emitMappedGesture(slot);
         return;
       }
 
-      if (Math.abs(totalDx) > 55 && Math.abs(totalDx) > Math.abs(totalDy) * 1.4) {
+      if (Math.abs(totalDx) > swipeThreshold && Math.abs(totalDx) > Math.abs(totalDy) * 1.25) {
         this.gestureFired = true;
         const dir = totalDx < 0 ? "left" : "right";
-        this.emitMappedGesture(`${count}_swipe_${dir}`);
+        this.emitMappedGesture(`${mapCount}_swipe_${dir}`);
         return;
       }
 
-      if (Math.abs(totalDy) > 55 && Math.abs(totalDy) > Math.abs(totalDx) * 1.4) {
+      if (Math.abs(totalDy) > swipeThreshold && Math.abs(totalDy) > Math.abs(totalDx) * 1.25) {
         this.gestureFired = true;
         const dir = totalDy < 0 ? "up" : "down";
-        this.emitMappedGesture(`${count}_swipe_${dir}`);
+        this.emitMappedGesture(`${mapCount}_swipe_${dir}`);
       }
     }
   }
@@ -376,6 +443,9 @@ export class TrackpadGestureEngine {
     }
     this.maxFingers = 0;
     this.lastPos = null;
+    this.startFingers = null;
+    this.isScrolling = false;
+    this.twoFingerTravel = 0;
     this.gestureFired = false;
   }
 
@@ -386,10 +456,13 @@ export class TrackpadGestureEngine {
     const profile = this.getProfile();
 
     if (remaining > 0) {
-      // Re-anchor remaining fingers so lifting one finger never causes a cursor jump.
+      // Re-anchor lastPos so lifting one finger never causes a cursor jump,
+      // while preserving startPos for 3/4-finger swipe distance checks.
       const pos = avgPoint(e.touches);
       this.lastPos = pos;
-      this.startPos = pos;
+      if (this.maxFingers < 3) {
+        this.startPos = pos;
+      }
       return;
     }
 
@@ -397,14 +470,14 @@ export class TrackpadGestureEngine {
       const isDragging = this.threeFingerDragging || this.dragLock;
       this.flushPendingMoves({ reliable: isDragging });
       if (this.threeFingerDragging) {
-        // Grace period (~250ms) matching macOS three-finger drag lift/re-touch.
+        // Short grace period (140ms) matching macOS three-finger drag lift/re-touch.
         this.dragGraceTimer = setTimeout(() => {
           this.threeFingerDragging = false;
           this.dragGraceTimer = null;
           this.flushPendingMoves({ reliable: true });
           this.send({ t: "up", btn: "left" });
           this.hud("drag_end");
-        }, 250);
+        }, 140);
       } else if (!this.gestureFired && elapsed < 260 && this.movedDist < 12) {
         if (this.maxFingers === 1 && (profile?.tap_to_click ?? true)) {
           const now = performance.now();
