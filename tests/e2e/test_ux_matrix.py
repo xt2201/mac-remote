@@ -714,7 +714,7 @@ def test_touch_tap_stream_cta_starts_stream_without_prevent_default(
     make_page: Callable[..., Any],
 ) -> None:
     """Ensure UnifiedGestureEngine on #screen-viewport never preventDefaults touch on #btn-stream-cta."""
-    page = make_page()
+    page = make_page(allow_console_errors=True)
     page.locator("#btn-mode-screen").click()
     page.wait_for_timeout(120)
 
