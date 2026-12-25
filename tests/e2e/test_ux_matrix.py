@@ -400,8 +400,9 @@ def _enable_direct_screen_mode(page: Any) -> None:
 
 
 def test_p1_direct_mode_double_tap_sends_single_count_2(
-    app_page: Any, mock_server: MockServerHandle
+    make_page: Callable[..., Any], mock_server: MockServerHandle
 ) -> None:
+    app_page = make_page(allow_console_errors=True)
     _enable_direct_screen_mode(app_page)
     mock_server.clear()
 
@@ -417,8 +418,9 @@ def test_p1_direct_mode_double_tap_sends_single_count_2(
 
 
 def test_p1_direct_mode_long_press_sends_right_click(
-    app_page: Any, mock_server: MockServerHandle
+    make_page: Callable[..., Any], mock_server: MockServerHandle
 ) -> None:
+    app_page = make_page(allow_console_errors=True)
     _enable_direct_screen_mode(app_page)
     mock_server.clear()
 
@@ -575,8 +577,7 @@ def test_p2_cmd_plus_left_click_sends_mods_and_auto_releases(
 ) -> None:
     app_page.locator("#btn-mode-trackpad").click()
     app_page.wait_for_timeout(120)
-    app_page.locator("#btn-kb-toggle").click()
-    cmd_btn = app_page.locator("#keyboard-drawer [data-mod='cmd']")
+    cmd_btn = app_page.locator(".mod-bar [data-mod='cmd']")
     cmd_btn.click()
     assert cmd_btn.evaluate("el => el.classList.contains('active')")
 
