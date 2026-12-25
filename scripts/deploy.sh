@@ -49,12 +49,6 @@ if [[ ! -f "$RUNTIME_DIR/daemon/.env" ]]; then
   if [[ -f "$REPO_ROOT/daemon/.env" ]]; then
     echo "==> Copying daemon/.env to runtime (preserving token & PORT)"
     cp "$REPO_ROOT/daemon/.env" "$RUNTIME_DIR/daemon/.env"
-    # Ensure ENABLE_UNLOCK=0 until user verifies S5 on real hardware
-    if grep -q '^ENABLE_UNLOCK=' "$RUNTIME_DIR/daemon/.env"; then
-      sed -i '' 's/^ENABLE_UNLOCK=.*/ENABLE_UNLOCK=0/' "$RUNTIME_DIR/daemon/.env"
-    else
-      echo "ENABLE_UNLOCK=0" >> "$RUNTIME_DIR/daemon/.env"
-    fi
   else
     echo "==> Creating fresh runtime daemon/.env"
     TOKEN="$(openssl rand -hex 24)"
@@ -63,7 +57,7 @@ HOST=127.0.0.1
 PORT=8766
 MAC_REMOTE_TOKEN=${TOKEN}
 ALLOWED_ORIGINS=
-ENABLE_UNLOCK=0
+ENABLE_UNLOCK=1
 ENABLE_PRIVACY_DIM=1
 ENABLE_KEEP_QUIET=1
 ENABLE_AUDIO=1
@@ -155,7 +149,9 @@ mv "$HELPER_TMP" "$HELPER_DST"
 
 APP_VERSION="$(tr -d '[:space:]' < "$RUNTIME_DIR/VERSION")"
 rm -rf "$APP_STAGE"
-mkdir -p "$APP_TMP/Contents/MacOS" "$APP_TMP/Contents/Resources"
+mkdir -p "$APP_TMP/Contents/MacOS" "$APP_TMP/Contents/Helpers" "$APP_TMP/Contents/Resources"
+cp -p "$HELPER_DST" "$APP_TMP/Contents/Helpers/macremote-capture"
+codesign --force --sign "$SIGN_REF" -i com.local.macremote.capture "$APP_TMP/Contents/Helpers/macremote-capture"
 cp -p "$RUNTIME_DIR/build/AppIcon.icns" "$APP_TMP/Contents/Resources/AppIcon.icns"
 cat > "$APP_TMP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

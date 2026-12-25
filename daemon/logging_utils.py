@@ -101,4 +101,13 @@ def configure_logging(
     uv_error = logging.getLogger("uvicorn.error")
     uv_error.addFilter(redactor)
 
+    # Surface aiortc / aioice warnings (never SDP) into macremote.log for WebRTC tracing.
+    for rtc_name in ("aiortc", "aioice"):
+        rtc_log = logging.getLogger(rtc_name)
+        rtc_log.setLevel(logging.WARNING)
+        rtc_log.addFilter(redactor)
+        for handler in logger.handlers:
+            if handler not in rtc_log.handlers:
+                rtc_log.addHandler(handler)
+
     return logger

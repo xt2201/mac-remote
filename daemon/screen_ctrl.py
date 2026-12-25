@@ -123,6 +123,8 @@ class ScreenController:
         self._h264_queues: set[asyncio.Queue[tuple[bytes, int, bool]]] = set()
         self._h264_wait_kf: set[asyncio.Queue[tuple[bytes, int, bool]]] = set()
         self._last_kf_req_at: float = 0.0
+        self._keyframe_requests: int = 0
+        self._stream_recoveries: int = 0
         self._audio_queues: set[asyncio.Queue[tuple[bytes, int]]] = set()
         self._peer_connections: set[Any] = set()
         self._event_listeners: list[Callable[[dict[str, Any]], None]] = []
@@ -160,6 +162,29 @@ class ScreenController:
     @property
     def last_jpeg_enc_ms(self) -> float:
         return self._last_jpeg_enc_ms
+
+    @property
+    def keyframe_requests(self) -> int:
+        return self._keyframe_requests
+
+    @property
+    def stream_recoveries(self) -> int:
+        return self._stream_recoveries
+
+    def request_keyframe_now(self, *, min_interval_sec: float = 0.15) -> bool:
+        """Debounced public keyframe request (also triggers immediate IDR from helper cache)."""
+        now = time.monotonic()
+        if now - self._last_kf_req_at < min_interval_sec:
+            return False
+        self._last_kf_req_at = now
+        self._keyframe_requests += 1
+        if self.dry_run:
+            return True
+        with contextlib.suppress(RuntimeError):
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._send_cmd({"cmd": "request_keyframe"}))
+            return True
+        return False
 
     @property
     def active_mode(self) -> str:
@@ -301,13 +326,7 @@ class ScreenController:
             logger.warning("Capture helper reader exited: %s", exc)
 
     def _request_keyframe_soon(self) -> None:
-        now = time.monotonic()
-        if now - self._last_kf_req_at < 0.5:
-            return
-        self._last_kf_req_at = now
-        with contextlib.suppress(RuntimeError):
-            loop = asyncio.get_running_loop()
-            loop.create_task(self._send_cmd({"cmd": "request_keyframe"}))
+        self.request_keyframe_now(min_interval_sec=0.25)
 
     def _dispatch_packet(self, pkt_type: int, pts_us: int, payload: bytes) -> None:
         if pkt_type == PKT_JPEG:
@@ -369,8 +388,31 @@ class ScreenController:
                         ev.get("code"),
                         self._last_error,
                     )
+                elif event_name == "audio_unavailable":
+                    logger.warning(
+                        "Capture helper audio unavailable (%s:%s): %s (falling back to video-only)",
+                        ev.get("domain"),
+                        ev.get("code"),
+                        ev.get("message"),
+                    )
                 elif event_name == "stream_stopped":
-                    logger.warning("Capture helper stream stopped: %s", ev.get("message"))
+                    logger.warning(
+                        "Capture helper stream stopped (%s:%s): %s",
+                        ev.get("domain"),
+                        ev.get("code"),
+                        ev.get("message"),
+                    )
+                elif event_name == "stream_recovering":
+                    logger.warning(
+                        "Capture helper stall detected (idle=%ss), restarting SCStream",
+                        ev.get("idle_sec"),
+                    )
+                elif event_name == "stream_recovered":
+                    self._stream_recoveries += 1
+                    logger.info("Capture helper SCStream recovered (#%d)", self._stream_recoveries)
+                    for q in list(self._h264_queues):
+                        self._h264_wait_kf.add(q)
+                    self.request_keyframe_now(min_interval_sec=0.0)
                 elif event_name in ("ready", "started", "reconfigured"):
                     logger.info("Capture helper event=%s", event_name)
                 for listener in list(self._event_listeners):
@@ -389,6 +431,8 @@ class ScreenController:
         else:
             mode = "jpeg"
 
+        self._audio_active = bool(self.enable_audio and has_webrtc and len(self._audio_queues) > 0)
+
         await self._send_cmd(
             {
                 "cmd": "configure",
@@ -400,7 +444,7 @@ class ScreenController:
                 "jpeg_quality": float(preset["jpeg_quality"]) / 100.0,
                 "jpeg_fps": int(preset["jpeg_fps"]),
                 "video_mode": mode,
-                "audio": bool(self.enable_audio and self._audio_active and has_webrtc),
+                "audio": self._audio_active,
                 "show_cursor": self._show_cursor,
             }
         )
@@ -599,8 +643,14 @@ class ScreenController:
             }
 
         import av
-        from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
+        from aiortc import (
+            MediaStreamTrack,
+            RTCConfiguration,
+            RTCPeerConnection,
+            RTCSessionDescription,
+        )
 
+        want_audio = bool(audio and self.enable_audio)
         async with self._lock:
             if self._idle_task and not self._idle_task.done():
                 self._idle_task.cancel()
@@ -609,15 +659,14 @@ class ScreenController:
                 self._quality = quality
             if show_cursor is not None:
                 self._show_cursor = bool(show_cursor)
-            self._audio_active = bool(audio and self.enable_audio)
 
-        pc = RTCPeerConnection()
-        h264_q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=4)
+        pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
+        h264_q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=8)
         audio_q: asyncio.Queue[tuple[bytes, int]] = asyncio.Queue(maxsize=12)
 
         self._peer_connections.add(pc)
         self._h264_queues.add(h264_q)
-        if self._audio_active:
+        if want_audio:
             self._audio_queues.add(audio_q)
 
         # True hardware H.264 passthrough: return av.Packet so aiortc calls H264Encoder.pack()
@@ -678,14 +727,29 @@ class ScreenController:
                 self._h264_queues.discard(h264_q)
                 self._h264_wait_kf.discard(h264_q)
                 self._audio_queues.discard(audio_q)
-                if self.streaming_clients == 0:
+                if self.streaming_clients > 0:
+                    await self._configure_capture()
+                else:
                     await self._schedule_idle_stop_if_empty()
 
         disconnect_task: asyncio.Task[None] | None = None
 
+        @pc.on("iceconnectionstatechange")
+        async def _on_ice_change() -> None:
+            logger.info(
+                "WebRTC ICE state=%s (conn=%s)",
+                pc.iceConnectionState,
+                pc.connectionState,
+            )
+
         @pc.on("connectionstatechange")
         async def _on_state_change() -> None:
             nonlocal disconnect_task
+            logger.info(
+                "WebRTC peer state=%s ice=%s",
+                pc.connectionState,
+                pc.iceConnectionState,
+            )
             if pc.connectionState == "connected":
                 if disconnect_task and not disconnect_task.done():
                     disconnect_task.cancel()
@@ -694,7 +758,7 @@ class ScreenController:
                 if disconnect_task is None or disconnect_task.done():
 
                     async def _grace_cleanup() -> None:
-                        await asyncio.sleep(3.0)
+                        await asyncio.sleep(6.5)
                         if pc.connectionState in ("disconnected", "failed", "closed"):
                             with contextlib.suppress(Exception):
                                 await pc.close()
@@ -704,13 +768,19 @@ class ScreenController:
             elif pc.connectionState in ("failed", "closed"):
                 if disconnect_task and not disconnect_task.done():
                     disconnect_task.cancel()
+                if not reaper.done():
+                    reaper.cancel()
                 await _cleanup_pc()
 
         # Reap stale PCs that never finish ICE negotiation (avoid leaking clients).
         async def _reap_unconnected() -> None:
-            await asyncio.sleep(15.0)
+            await asyncio.sleep(20.0)
             if pc.connectionState not in ("connected", "completed"):
-                logger.warning("Closing stale WebRTC peer (state=%s)", pc.connectionState)
+                logger.warning(
+                    "Closing stale WebRTC peer (state=%s ice=%s)",
+                    pc.connectionState,
+                    pc.iceConnectionState,
+                )
                 with contextlib.suppress(Exception):
                     await pc.close()
                 await _cleanup_pc()
@@ -764,7 +834,7 @@ class ScreenController:
 
             video_sender._send_keyframe = _wrapped_send_kf
 
-        if self._audio_active:
+        if want_audio:
             pc.addTrack(SystemAudioTrack(audio_q))
 
         await self._ensure_helper_running()

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import logging
 import subprocess
 import threading
 import time
+import unicodedata
 from typing import Any, Protocol
 
 from daemon.config import CLIPBOARD_RESTORE_DELAY_SEC
@@ -148,11 +151,15 @@ class InputBackend(Protocol):
     def key(self, key: str, mods: list[str] | None = None) -> None: ...
     def media_key(self, name: str) -> None: ...
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None: ...
-    def type_text(self, value: str, enter: bool = False) -> None: ...
+    def type_text(
+        self, value: str, enter: bool = False, *, direct: bool = False, backspaces: int = 0
+    ) -> None: ...
     def type_unlock_secret(self, password: str) -> None: ...
     def get_cursor_normalized(
         self, display_id: int | None = None, *, prefer_virtual: bool = True
     ) -> dict[str, Any]: ...
+    def get_cursor_shape(self) -> dict[str, Any] | None: ...
+    def get_focus_info(self) -> dict[str, Any]: ...
     def release_all(self) -> None: ...
 
 
@@ -202,10 +209,22 @@ class DryRunInputBackend:
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None:
         self.events.append({"t": "gesture", "name": name})
 
-    def type_text(self, value: str, enter: bool = False) -> None:
+    def type_text(
+        self, value: str, enter: bool = False, *, direct: bool = False, backspaces: int = 0
+    ) -> None:
         # Never store or log the actual text in logs; store length only in event record.
+        normalized = unicodedata.normalize("NFC", value)
+        bs_count = max(0, min(128, int(backspaces)))
         self.clipboard_restored = True
-        self.events.append({"t": "text", "length": len(value), "enter": enter})
+        self.events.append(
+            {
+                "t": "text",
+                "length": len(normalized),
+                "enter": enter,
+                "direct": direct,
+                "backspaces": bs_count,
+            }
+        )
 
     def type_unlock_secret(self, password: str) -> None:
         # Never retain password value.
@@ -220,8 +239,24 @@ class DryRunInputBackend:
         return {
             "nx": round(self._cursor_nx, 4),
             "ny": round(self._cursor_ny, 4),
+            "w": 1512,
+            "h": 982,
             "display_id": display_id or 1,
         }
+
+    def get_cursor_shape(self) -> dict[str, Any] | None:
+        return {
+            "id": "dry_arrow",
+            "w": 18,
+            "h": 18,
+            "hot_x": 1,
+            "hot_y": 1,
+            "png_b64": "",
+            "is_ibeam": False,
+        }
+
+    def get_focus_info(self) -> dict[str, Any]:
+        return {"is_text": False, "secure": False, "role": "", "locked": False}
 
     def release_all(self) -> None:
         for btn in list(self._held_buttons):
@@ -246,17 +281,42 @@ class NativeInputBackend:
         self._AppKit = AppKit
         self._Quartz = Quartz
         self._held_buttons: set[str] = set()
+        self._type_lock = threading.RLock()
         self._paste_lock = threading.Lock()
         self._cursor_lock = threading.Lock()
+        self._shape_cache: dict[str, dict[str, Any]] = {}
+        self._last_shape_sig: bytes | None = None
+        self._last_shape_id: str | None = None
         self._virt_x = 0.0
         self._virt_y = 0.0
         self._virt_ts = 0.0
-        self._source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+        self._source = Quartz.CGEventSourceCreate(
+            getattr(
+                Quartz,
+                "kCGEventSourceStatePrivate",
+                Quartz.kCGEventSourceStateHIDSystemState,
+            )
+        )
 
     def _mouse_pos(self) -> tuple[float, float]:
         ev = self._Quartz.CGEventCreate(None)
         loc = self._Quartz.CGEventGetLocation(ev)
         return float(loc.x), float(loc.y)
+
+    def _get_type_lock(self) -> threading.RLock:
+        lock = getattr(self, "_type_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._type_lock = lock
+        return lock
+
+    def _clear_event_flags(self, *events: Any) -> None:
+        set_flags = getattr(self._Quartz, "CGEventSetFlags", None)
+        if set_flags is None:
+            return
+        for ev in events:
+            if ev is not None:
+                set_flags(ev, 0)
 
     def _effective_mouse_pos(self) -> tuple[float, float]:
         lock = getattr(self, "_cursor_lock", None)
@@ -333,6 +393,7 @@ class NativeInputBackend:
         )
         ev = Q.CGEventCreateMouseEvent(self._source, ev_type, (nx, ny), btn)
         if ev is not None:
+            self._clear_event_flags(ev)
             Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventDeltaX, int(round(dx)))
             Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventDeltaY, int(round(dy)))
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
@@ -351,6 +412,7 @@ class NativeInputBackend:
         btn = Q.kCGMouseButtonLeft
         ev = Q.CGEventCreateMouseEvent(self._source, ev_type, (x, y), btn)
         if ev is not None:
+            self._clear_event_flags(ev)
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
 
     def click(self, btn: str, count: int = 1) -> None:
@@ -361,6 +423,7 @@ class NativeInputBackend:
         down = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
         up = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
         if down is not None and up is not None:
+            self._clear_event_flags(down, up)
             Q.CGEventSetIntegerValueField(down, Q.kCGMouseEventClickState, click_state)
             Q.CGEventSetIntegerValueField(up, Q.kCGMouseEventClickState, click_state)
             Q.CGEventPost(Q.kCGHIDEventTap, down)
@@ -372,6 +435,7 @@ class NativeInputBackend:
         button, down_type, _ = self._button_constants(btn)
         ev = Q.CGEventCreateMouseEvent(self._source, down_type, pos, button)
         if ev is not None:
+            self._clear_event_flags(ev)
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
             self._held_buttons.add(btn)
 
@@ -381,6 +445,7 @@ class NativeInputBackend:
         button, _, up_type = self._button_constants(btn)
         ev = Q.CGEventCreateMouseEvent(self._source, up_type, pos, button)
         if ev is not None:
+            self._clear_event_flags(ev)
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
             self._held_buttons.discard(btn)
 
@@ -413,12 +478,13 @@ class NativeInputBackend:
         for m in mods or []:
             flags |= MOD_FLAG_MAP.get(m.strip().lower(), 0)
         keycode = KEYCODES.get(k)
-        if keycode is None:
-            if len(key) == 1:
+        if keycode is None and len(key) != 1:
+            raise ValueError(f"Unknown key: {key}")
+        with self._get_type_lock():
+            if keycode is None:
                 self._post_unicode(key, flags)
                 return
-            raise ValueError(f"Unknown key: {key}")
-        self._post_keycode(keycode, flags)
+            self._post_keycode(keycode, flags)
 
     def media_key(self, name: str) -> None:
         key_id = MEDIA_KEYS.get(name.strip().lower())
@@ -450,8 +516,9 @@ class NativeInputBackend:
             up = Q.CGEventCreateKeyboardEvent(self._source, 0, False)
             if down is None or up is None:
                 continue
-            Q.CGEventKeyboardSetUnicodeString(down, len(ch), ch)
-            Q.CGEventKeyboardSetUnicodeString(up, len(ch), ch)
+            utf16_len = len(ch.encode("utf-16-le")) // 2
+            Q.CGEventKeyboardSetUnicodeString(down, utf16_len, ch)
+            Q.CGEventKeyboardSetUnicodeString(up, utf16_len, ch)
             if flags:
                 Q.CGEventSetFlags(down, flags)
                 Q.CGEventSetFlags(up, flags)
@@ -478,19 +545,53 @@ class NativeInputBackend:
                     pass
         self._post_keycode(default_keycode, default_flags)
 
+    def _send_dock_notification(self, notif: str) -> bool:
+        """Send native Dock notification (Mission Control, App Expose, Show Desktop)."""
+        try:
+            import ctypes
+
+            cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+            as_lib = ctypes.CDLL(
+                "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"
+            )
+            fn = getattr(as_lib, "CoreDockSendNotification", None)
+            if fn is None:
+                return False
+            cf.CFStringCreateWithCString.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_char_p,
+                ctypes.c_uint32,
+            ]
+            cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+            cf.CFRelease.argtypes = [ctypes.c_void_p]
+            fn.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            fn.restype = ctypes.c_int32
+            cf_str = cf.CFStringCreateWithCString(None, notif.encode("utf-8"), 0x08000100)
+            if not cf_str:
+                return False
+            try:
+                fn(cf_str, None)
+                return True
+            finally:
+                cf.CFRelease(cf_str)
+        except Exception:
+            return False
+
     def gesture(self, name: str, profile: TrackpadProfile | None = None) -> None:
-        ctrl = MOD_FLAG_MAP["ctrl"]
-        cmd = MOD_FLAG_MAP["cmd"]
+        ctrl_fn = MOD_FLAG_MAP["ctrl"] | MOD_FLAG_MAP["fn"]
         if name == "mission_control":
-            self._symbolic_hotkey("mission_control", profile, KEYCODES["up"], ctrl)
+            if not self._send_dock_notification("com.apple.expose.awake"):
+                self._symbolic_hotkey("mission_control", profile, KEYCODES["up"], ctrl_fn)
         elif name == "app_expose":
-            self._symbolic_hotkey("app_expose", profile, KEYCODES["down"], ctrl)
+            if not self._send_dock_notification("com.apple.expose.front.awake"):
+                self._symbolic_hotkey("app_expose", profile, KEYCODES["down"], ctrl_fn)
         elif name == "space_left":
-            self._symbolic_hotkey("space_left", profile, KEYCODES["left"], ctrl)
+            self._symbolic_hotkey("space_left", profile, KEYCODES["left"], ctrl_fn)
         elif name == "space_right":
-            self._symbolic_hotkey("space_right", profile, KEYCODES["right"], ctrl)
+            self._symbolic_hotkey("space_right", profile, KEYCODES["right"], ctrl_fn)
         elif name == "show_desktop":
-            self._symbolic_hotkey("show_desktop", profile, KEYCODES["f11"], 0)
+            if not self._send_dock_notification("com.apple.showdesktop.awake"):
+                self._symbolic_hotkey("show_desktop", profile, KEYCODES["f11"], MOD_FLAG_MAP["fn"])
         elif name == "launchpad":
             # On macOS 26+, Launchpad is replaced by Apps (/System/Applications/Apps.app).
             major = profile.macos_major_version if profile else 0
@@ -508,7 +609,6 @@ class NativeInputBackend:
             self.key("-", ["cmd"])
         else:
             raise ValueError(f"Unsupported gesture: {name}")
-        _ = cmd
 
     def _snapshot_pasteboard(self) -> list[list[tuple[str, Any]]]:
         pb = self._AppKit.NSPasteboard.generalPasteboard()
@@ -540,34 +640,72 @@ class NativeInputBackend:
             new_items.append(item)
         pb.writeObjects_(new_items)
 
-    def type_text(self, value: str, enter: bool = False) -> None:
-        if not value:
-            if enter:
-                self.key("return")
-            return
-        with self._paste_lock:
-            pb = self._AppKit.NSPasteboard.generalPasteboard()
-            snapshot = self._snapshot_pasteboard()
-            try:
-                pb.clearContents()
-                pb.setString_forType_(value, self._AppKit.NSPasteboardTypeString)
-                self.key("v", ["cmd"])
+    def _is_locked(self) -> bool:
+        try:
+            session = self._Quartz.CGSessionCopyCurrentDictionary()
+            if session is None:
+                return False
+            raw = session.get("CGSSessionScreenIsLocked")
+            return isinstance(raw, (bool, int)) and int(raw) == 1
+        except Exception:
+            return False
+
+    def type_text(
+        self, value: str, enter: bool = False, *, direct: bool = False, backspaces: int = 0
+    ) -> None:
+        normalized = unicodedata.normalize("NFC", value)
+        bs_count = max(0, min(128, int(backspaces)))
+        with self._get_type_lock():
+            for i in range(bs_count):
+                self._post_keycode(KEYCODES["backspace"])
+                if i < bs_count - 1:
+                    time.sleep(0.008)
+            if bs_count > 0 and (normalized or enter):
+                time.sleep(0.012)
+            if not normalized:
                 if enter:
-                    time.sleep(0.03)
                     self.key("return")
-                time.sleep(CLIPBOARD_RESTORE_DELAY_SEC)
-            finally:
+                return
+            # macOS Lock Screen blocks NSPasteboard/Cmd+V paste; also prefer direct Unicode
+            # events for short ASCII keystrokes so live typing never touches clipboard.
+            use_direct = (
+                direct or self._is_locked() or (len(normalized) <= 6 and normalized.isascii())
+            )
+            if use_direct:
+                parts = normalized.split("\n")
+                for idx, part in enumerate(parts):
+                    if part:
+                        self._post_unicode(part)
+                    if idx < len(parts) - 1:
+                        self._post_keycode(KEYCODES["return"])
+                if enter:
+                    time.sleep(0.02)
+                    self._post_keycode(KEYCODES["return"])
+                return
+            with self._paste_lock:
+                pb = self._AppKit.NSPasteboard.generalPasteboard()
+                snapshot = self._snapshot_pasteboard()
                 try:
-                    self._restore_pasteboard(snapshot)
-                except Exception:
-                    logger.warning("Failed to restore clipboard after text paste")
+                    pb.clearContents()
+                    pb.setString_forType_(normalized, self._AppKit.NSPasteboardTypeString)
+                    self.key("v", ["cmd"])
+                    if enter:
+                        time.sleep(0.03)
+                        self.key("return")
+                    time.sleep(CLIPBOARD_RESTORE_DELAY_SEC)
+                finally:
+                    try:
+                        self._restore_pasteboard(snapshot)
+                    except Exception:
+                        logger.warning("Failed to restore clipboard after text paste")
 
     def type_unlock_secret(self, password: str) -> None:
         # Type directly into lock screen without touching clipboard or logging.
         try:
-            self._post_unicode(password)
-            time.sleep(0.04)
-            self._post_keycode(KEYCODES["return"])
+            with self._get_type_lock():
+                self._post_unicode(password)
+                time.sleep(0.04)
+                self._post_keycode(KEYCODES["return"])
         finally:
             del password
 
@@ -587,7 +725,125 @@ class NativeInputBackend:
         h = max(1.0, float(bounds.size.height))
         nx = max(0.0, min(1.0, (cx - float(bounds.origin.x)) / w))
         ny = max(0.0, min(1.0, (cy - float(bounds.origin.y)) / h))
-        return {"nx": round(nx, 4), "ny": round(ny, 4), "display_id": target_id}
+        return {
+            "nx": round(nx, 4),
+            "ny": round(ny, 4),
+            "w": int(round(w)),
+            "h": int(round(h)),
+            "display_id": target_id,
+        }
+
+    def get_cursor_shape(self) -> dict[str, Any] | None:
+        """Read current macOS cursor image & hotspot (cached by TIFF hash)."""
+        try:
+            AppKit = self._AppKit
+            cur = AppKit.NSCursor.currentSystemCursor()
+            if cur is None:
+                return None
+            img = cur.image()
+            if img is None:
+                return None
+            tiff = img.TIFFRepresentation()
+            if tiff is None:
+                return None
+            tiff_bytes = bytes(tiff)
+            if not tiff_bytes:
+                return None
+            shape_id = hashlib.sha1(tiff_bytes).hexdigest()[:12]
+            ibeam_hashes = getattr(self, "_ibeam_hashes", None)
+            if ibeam_hashes is None:
+                ibeam_hashes = set()
+                for getter_name in ("IBeamCursor", "IBeamCursorForVerticalLayout"):
+                    getter = getattr(AppKit.NSCursor, getter_name, None)
+                    if getter is None:
+                        continue
+                    try:
+                        c = getter()
+                        ci = c.image() if c is not None else None
+                        ct = ci.TIFFRepresentation() if ci is not None else None
+                        if ct is not None:
+                            ibeam_hashes.add(hashlib.sha1(bytes(ct)).hexdigest()[:12])
+                    except Exception:
+                        pass
+                self._ibeam_hashes = ibeam_hashes
+            is_ibeam = shape_id in ibeam_hashes
+            hot = cur.hotSpot()
+            size = img.size()
+            pt_w = max(1, int(round(float(size.width))))
+            pt_h = max(1, int(round(float(size.height))))
+            hot_x = round(float(hot.x), 1)
+            hot_y = round(float(hot.y), 1)
+            cache_key = f"{shape_id}:{pt_w}x{pt_h}:{hot_x},{hot_y}"
+            cached = self._shape_cache.get(cache_key)
+            if cached is not None:
+                return cached
+            rep = AppKit.NSBitmapImageRep.imageRepWithData_(tiff)
+            if rep is None:
+                return None
+            png_data = rep.representationUsingType_properties_(
+                AppKit.NSBitmapImageFileTypePNG, None
+            )
+            if png_data is None:
+                return None
+            png_b64 = base64.b64encode(bytes(png_data)).decode("ascii")
+            # Guard against abnormally huge custom cursors
+            if len(png_b64) > 128_000:
+                return None
+            entry: dict[str, Any] = {
+                "id": cache_key,
+                "w": pt_w,
+                "h": pt_h,
+                "hot_x": hot_x,
+                "hot_y": hot_y,
+                "png_b64": png_b64,
+                "is_ibeam": is_ibeam,
+            }
+            if len(self._shape_cache) > 64:
+                self._shape_cache.clear()
+            self._shape_cache[cache_key] = entry
+            return entry
+        except Exception:
+            return None
+
+    def get_focus_info(self) -> dict[str, Any]:
+        """Inspect macOS focused UI element via Accessibility API (and lock-screen state)."""
+        if self._is_locked():
+            return {
+                "is_text": True,
+                "secure": True,
+                "role": "AXSecureTextField",
+                "locked": True,
+            }
+        try:
+            import ApplicationServices as AS
+
+            sys_el = AS.AXUIElementCreateSystemWide()
+            err, el = AS.AXUIElementCopyAttributeValue(sys_el, "AXFocusedUIElement", None)
+            if err != 0 or el is None:
+                return {"is_text": False, "secure": False, "role": "", "locked": False}
+
+            e_role, role = AS.AXUIElementCopyAttributeValue(el, "AXRole", None)
+            e_sub, subrole = AS.AXUIElementCopyAttributeValue(el, "AXSubrole", None)
+            e_ed, editable = AS.AXUIElementCopyAttributeValue(el, "AXEditable", None)
+            role_s = str(role) if e_role == 0 and role is not None else ""
+            sub_s = str(subrole) if e_sub == 0 and subrole is not None else ""
+            is_editable = bool(editable) if e_ed == 0 and editable is not None else False
+            secure = sub_s == "AXSecureTextField" or role_s == "AXSecureTextField"
+            text_roles = {
+                "AXTextField",
+                "AXTextArea",
+                "AXComboBox",
+                "AXSearchField",
+            }
+            is_text = secure or role_s in text_roles or is_editable
+            return {
+                "is_text": bool(is_text),
+                "secure": bool(secure),
+                "role": role_s,
+                "locked": False,
+            }
+        except Exception:
+            return {"is_text": False, "secure": False, "role": "", "locked": False}
 
     def release_all(self) -> None:
         for btn in list(self._held_buttons):
@@ -639,8 +895,12 @@ class InputController:
             raise ValueError(f"Invalid gesture: {name}")
         self.backend.gesture(name, profile)
 
-    def type_text(self, value: str, enter: bool = False) -> None:
-        self.backend.type_text(value, bool(enter))
+    def type_text(
+        self, value: str, enter: bool = False, *, direct: bool = False, backspaces: int = 0
+    ) -> None:
+        self.backend.type_text(
+            value, bool(enter), direct=bool(direct), backspaces=max(0, int(backspaces))
+        )
 
     def type_unlock_secret(self, password: str) -> None:
         self.backend.type_unlock_secret(password)
@@ -649,6 +909,12 @@ class InputController:
         self, display_id: int | None = None, *, prefer_virtual: bool = True
     ) -> dict[str, Any]:
         return self.backend.get_cursor_normalized(display_id, prefer_virtual=prefer_virtual)
+
+    def get_cursor_shape(self) -> dict[str, Any] | None:
+        return self.backend.get_cursor_shape()
+
+    def get_focus_info(self) -> dict[str, Any]:
+        return self.backend.get_focus_info()
 
     def release_all(self) -> None:
         self.backend.release_all()

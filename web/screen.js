@@ -23,6 +23,33 @@ function clamp01(v) {
 }
 
 /**
+ * Adaptive WebRTC timeout thresholds based on Tailscale path & control RTT.
+ * Avoids falsely abandoning WebRTC H.264 over high-latency DERP relays.
+ */
+export function computeStreamTimeouts(path = "", moveRttMs = 0) {
+  const isRelay = typeof path === "string" && path.toLowerCase().includes("relay");
+  const isHighLatency = isRelay || Number(moveRttMs) >= 120;
+  if (isHighLatency) {
+    return {
+      isHighLatency: true,
+      connectTimeoutMs: 15000,
+      disconnectGraceMs: 6000,
+      stallKfInputMs: 3500,
+      stallKfIdleMs: 5000,
+      stallFallbackMs: 6000,
+    };
+  }
+  return {
+    isHighLatency: false,
+    connectTimeoutMs: 8000,
+    disconnectGraceMs: 2500,
+    stallKfInputMs: 1500,
+    stallKfIdleMs: 3000,
+    stallFallbackMs: 3000,
+  };
+}
+
+/**
  * Sequence-numbered client-side cursor reconciliation.
  * Prevents stale 1-RTT-old server replies from yanking/resetting the local cursor
  * backward during rapid multi-swipes, while still converging to the exact Mac pixel
@@ -87,6 +114,7 @@ export class ScreenClient {
     onStateChange,
     onProtocolMismatch,
     onCursorSync,
+    onTapClick,
   }) {
     this.stage = stage;
     this.viewport = viewport;
@@ -104,15 +132,19 @@ export class ScreenClient {
     this.onStateChange = onStateChange;
     this.onProtocolMismatch = onProtocolMismatch;
     this.onCursorSync = onCursorSync;
+    this.onTapClick = onTapClick;
 
     this.active = false;
     this.mode = "idle"; // "idle" | "webrtc" | "jpeg"
+    this.transportPref = "auto"; // "auto" | "webrtc" | "jpeg"
     this.displayId = 1;
     this.quality = "auto";
     this.audio = false;
     this.showLocalCursor = true;
     this.showStats = false; // Default OFF per UX audit
     this.dragActive = false;
+    this._connectStartedAt = 0;
+    this._lastDecodedForTrace = 0;
 
     this.pc = null;
     this.dc = null;
@@ -125,7 +157,7 @@ export class ScreenClient {
     this.jpegObjectUrl = null;
     this.framesReceived = 0;
 
-    // Predicted cursor normalized coords [0..1] + sequence reconciliation state
+    // Predicted cursor normalized coords [0..1] + sequence reconciliation + OS shape cache
     this.cursorNx = 0.5;
     this.cursorNy = 0.5;
     this.moveSeq = 0;
@@ -133,12 +165,26 @@ export class ScreenClient {
     this.pendingMoves = [];
     this.displayWidth = 1512;
     this.displayHeight = 982;
+    this.cursorImgEl = this.cursorEl?.querySelector("#local-cursor-img") || null;
+    this.cursorSvgEl = this.cursorEl?.querySelector("#local-cursor-svg") || null;
+    this.cursorShapes = new Map();
+    this.cursorShapeId = "";
+    this.cursorHotX = 1;
+    this.cursorHotY = 1;
+    this.cursorPtW = 18;
+    this.cursorPtH = 18;
+    this.cursorIsIBeam = false;
+    this._lastInteractionAt = 0;
+    this._lastStageTapAt = 0;
 
     // Telemetry state
     this.metrics = {
       path: "?",
+      tailscalePath: "",
+      iceType: "",
       iceState: "new",
       dcState: "closed",
+      lastReason: "",
       fps: 0,
       kbps: 0,
       res: "?",
@@ -189,10 +235,26 @@ export class ScreenClient {
     if (this.active) this._pushOptions();
   }
 
+  setTransportPref(pref) {
+    const next = pref === "webrtc" || pref === "jpeg" ? pref : "auto";
+    if (this.transportPref === next) return;
+    this.transportPref = next;
+    if (this.active) {
+      this.start();
+    }
+  }
+
+  retryWebRTC() {
+    if (this.transportPref === "jpeg") {
+      this.transportPref = "auto";
+    }
+    this.start();
+  }
+
   setAudio(enabled) {
     this.audio = Boolean(enabled);
     this.videoEl.muted = !this.audio;
-    if (this.active && this.mode === "webrtc") {
+    if (this.active && (this.mode === "webrtc" || this.mode === "idle")) {
       this.start();
     }
   }
@@ -242,8 +304,52 @@ export class ScreenClient {
     this.lastAckedSeq = this.moveSeq;
   }
 
+  noteInteraction() {
+    this._lastInteractionAt = performance.now();
+  }
+
+  requestKeyframe() {
+    if (this.dc && this.dc.readyState === "open") {
+      this.dc.send(JSON.stringify({ t: "keyframe" }));
+      return true;
+    }
+    return this.sendControl({ t: "keyframe" });
+  }
+
+  applyCursorShape(msg) {
+    if (!msg || typeof msg.id !== "string" || !this.cursorImgEl) return;
+    let shape = this.cursorShapes.get(msg.id);
+    if (!shape && typeof msg.png_b64 === "string" && msg.png_b64.length > 0) {
+      if (this.cursorShapes.size > 48) {
+        this.cursorShapes.clear();
+      }
+      shape = {
+        url: `data:image/png;base64,${msg.png_b64}`,
+        w: Number(msg.w) || 18,
+        h: Number(msg.h) || 18,
+        hotX: Number(msg.hot_x) || 0,
+        hotY: Number(msg.hot_y) || 0,
+      };
+      this.cursorShapes.set(msg.id, shape);
+    }
+    if (!shape) return;
+    this.cursorShapeId = msg.id;
+    this.cursorPtW = shape.w;
+    this.cursorPtH = shape.h;
+    this.cursorHotX = shape.hotX;
+    this.cursorHotY = shape.hotY;
+    this.cursorIsIBeam = Boolean(msg.is_ibeam);
+    this.cursorImgEl.src = shape.url;
+    this.cursorImgEl.style.width = `${shape.w}px`;
+    this.cursorImgEl.style.height = `${shape.h}px`;
+    this.cursorImgEl.classList.remove("hidden");
+    this.cursorSvgEl?.classList.add("hidden");
+    this._renderCursor();
+  }
+
   // Send move over unordered WebRTC DataChannel when open and not dragging; else reliable WS.
   sendFastMove(payload, { reliable = false } = {}) {
+    this._lastInteractionAt = performance.now();
     const seq = ++this.moveSeq;
     const msg = { ...payload, seq, display_id: this.displayId };
     delete msg._reliable;
@@ -268,6 +374,8 @@ export class ScreenClient {
   }
 
   applyCursorSync(msg) {
+    if (typeof msg.w === "number" && msg.w > 0) this.displayWidth = msg.w;
+    if (typeof msg.h === "number" && msg.h > 0) this.displayHeight = msg.h;
     if (reconcileCursor(this, msg)) {
       this._renderCursor();
     }
@@ -300,8 +408,12 @@ export class ScreenClient {
     if (!box) return;
     const px = box.offX + this.cursorNx * box.drawW;
     const py = box.offY + this.cursorNy * box.drawH;
-    const invScale = (1 / Math.max(1, this.scale)).toFixed(3);
-    this.cursorEl.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) scale(${invScale})`;
+    // Scale cursor hotspot cleanly relative to displayed video size vs Mac logical size.
+    const cursorRatio = Math.max(0.55, Math.min(1.0, box.drawW / Math.max(1, this.displayWidth)));
+    const invScale = cursorRatio / Math.max(1, this.scale);
+    const hotX = this.cursorHotX * invScale;
+    const hotY = this.cursorHotY * invScale;
+    this.cursorEl.style.transform = `translate3d(${(px - hotX).toFixed(1)}px, ${(py - hotY).toFixed(1)}px, 0) scale(${invScale.toFixed(3)})`;
   }
 
   _renderStats() {
@@ -314,12 +426,14 @@ export class ScreenClient {
           ? "JPEG WS (ack)"
           : `đang nối (ice:${m.iceState})`;
     const drift = m.baseLagMs != null ? `${m.driftMs >= 0 ? "+" : ""}${m.driftMs}ms` : "—";
-    this.statsEl.textContent = [
+    const lines = [
       `${transport} | ${m.path}`,
       `${m.res} ${m.fps}fps ${m.kbps}kbps rớt:${m.dropped}`,
       `enc:${m.encMs}ms jit:${m.jitterMs}ms lag:${m.frameLagMs}ms drift:${drift}`,
       `RTT:${m.moveRttMs}ms CG:${m.cgMs}ms`,
-    ].join("\n");
+    ];
+    if (m.lastReason) lines.push(`trace:${m.lastReason}`);
+    this.statsEl.textContent = lines.join("\n");
   }
 
   _clampTransform() {
@@ -401,6 +515,55 @@ export class ScreenClient {
     this._setPlaceholder(true, placeholderText, true);
   }
 
+  _trace(event, reason = "") {
+    this.metrics.lastReason = reason || event;
+    this._renderStats();
+    const token = this.getToken();
+    if (!token) return;
+    const elapsed = this._connectStartedAt > 0 ? Math.round(performance.now() - this._connectStartedAt) : 0;
+    fetch("/api/stream/trace", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        event,
+        reason,
+        mode: this.mode,
+        transport_pref: this.transportPref,
+        ice_state: this.pc ? this.pc.iceConnectionState : this.metrics.iceState,
+        conn_state: this.pc ? this.pc.connectionState : "",
+        dc_state: this.metrics.dcState,
+        path: this.metrics.path,
+        rtt_ms: Math.round(this.metrics.moveRttMs || 0),
+        frames_decoded: this._lastDecodedForTrace || 0,
+        elapsed_ms: elapsed,
+      }),
+    }).catch(() => undefined);
+  }
+
+  async _refreshPathHint(token) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 600);
+      const r = await fetch("/api/metrics", {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (r.ok) {
+        const md = await r.json();
+        if (md.tailscale_path) {
+          this.metrics.tailscalePath = md.tailscale_path;
+          this.metrics.path = md.tailscale_path;
+        }
+      }
+    } catch {
+      // ignore timeout; fallback to existing metrics
+    }
+  }
+
   async start() {
     this.stop();
     const token = this.getToken();
@@ -412,39 +575,66 @@ export class ScreenClient {
     this.active = true;
     this.framesReceived = 0;
     this.jpegRetryCount = 0;
+    this._lastDecodedForTrace = 0;
+    this._connectStartedAt = performance.now();
     this.metrics.baseLagMs = null;
+    this.metrics.tailscalePath = "";
+    this.metrics.iceType = "";
     this.metrics.iceState = "new";
     this.metrics.dcState = "closed";
+    this.metrics.lastReason = "";
     this._jpegBytesWindow = 0;
     this._jpegFramesWindow = 0;
     this._jpegWindowStart = performance.now();
-    this._updateBadge("Đang kết nối…");
-    this._setPlaceholder(true, "Đang mở luồng WebRTC H.264…", false);
     this.statsEl?.classList.toggle("hidden", !this.showStats);
     this.cursorEl?.classList.toggle("hidden", !this.showLocalCursor);
+
+    if (this.transportPref === "jpeg") {
+      this._trace("jpeg_selected", "manual_jpeg");
+      this._startJpegFallback("Chế độ JPEG", "manual_jpeg");
+      return;
+    }
+
+    this._updateBadge("Đang kết nối…");
+    this._setPlaceholder(true, "Đang mở luồng WebRTC H.264…", false);
     this._renderStats();
     this.onStateChange?.(true, "connecting");
 
+    await this._refreshPathHint(token);
+    if (!this.active) return;
+
+    const timeouts = computeStreamTimeouts(this.metrics.path, this.metrics.moveRttMs);
     this.webrtcTimer = setTimeout(() => {
-      if (this.active && this.mode !== "webrtc") {
-        this._startJpegFallback("WebRTC quá hạn → JPEG");
+      if (!this.active || this.mode === "webrtc") return;
+      if (this.transportPref === "webrtc") {
+        this._trace("webrtc_connect_slow", "locked_webrtc_waiting");
+        this._updateBadge("Đang chờ WebRTC (chậm)…");
+        this.onStateChange?.(true, "webrtc_error");
+      } else {
+        this._startJpegFallback("WebRTC quá hạn → JPEG", "webrtc_connect_timeout");
       }
-    }, 8000);
+    }, timeouts.connectTimeoutMs);
 
     try {
-      await this._startWebRTC(token);
+      await this._startWebRTC(token, timeouts);
     } catch (err) {
       if (err && err.fatal) {
         this._markStopped("Cần cấp quyền", err.message);
         return;
       }
-      if (this.active && this.mode !== "webrtc") {
-        this._startJpegFallback("Chuyển sang JPEG");
+      if (!this.active || this.mode === "webrtc") return;
+      if (this.transportPref === "webrtc") {
+        this._trace("webrtc_offer_error", err?.message || "offer_failed");
+        this._updateBadge("WebRTC lỗi");
+        this._setPlaceholder(true, err?.message || "Không mở được WebRTC H.264.", true);
+        this.onStateChange?.(true, "webrtc_error");
+      } else {
+        this._startJpegFallback("Chuyển sang JPEG", "webrtc_offer_error");
       }
     }
   }
 
-  async _startWebRTC(token) {
+  async _startWebRTC(token, timeouts) {
     const pc = new RTCPeerConnection({ iceServers: [] });
     this.pc = pc;
 
@@ -517,25 +707,38 @@ export class ScreenClient {
         this.videoEl.classList.remove("hidden");
         this._setPlaceholder(false);
         this._updateBadge(this.audio ? "WebRTC + Âm thanh" : "WebRTC H.264");
-        this._startStatsPoller(pc, token);
+        this._trace("webrtc_connected", "ok");
+        this._startStatsPoller(pc, token, timeouts);
         this.onStateChange?.(true, "webrtc");
       } else if (pc.connectionState === "disconnected") {
-        // Allow brief network hiccups to recover before falling back to JPEG.
         if (!this.disconnectTimer) {
           this._updateBadge("Đang phục hồi WebRTC…");
           this.disconnectTimer = setTimeout(() => {
             this.disconnectTimer = null;
-            if (this.active && this.pc === pc && pc.connectionState !== "connected") {
-              this._startJpegFallback("Mất WebRTC → JPEG");
+            if (!this.active || this.pc !== pc || pc.connectionState === "connected") return;
+            if (this.transportPref === "webrtc") {
+              this._trace("webrtc_disconnected", "locked_webrtc_retry");
+              this._updateBadge("WebRTC mất kết nối");
+              this.onStateChange?.(true, "webrtc_error");
+            } else {
+              this._startJpegFallback("Mất WebRTC → JPEG", "webrtc_disconnected_timeout");
             }
-          }, 2500);
+          }, timeouts.disconnectGraceMs);
         }
       } else if (pc.connectionState === "failed") {
         if (this.disconnectTimer) {
           clearTimeout(this.disconnectTimer);
           this.disconnectTimer = null;
         }
-        if (this.active) this._startJpegFallback("WebRTC lỗi → JPEG");
+        if (!this.active) return;
+        if (this.transportPref === "webrtc") {
+          this._trace("webrtc_failed", "ice_failed");
+          this._updateBadge("WebRTC thất bại");
+          this._setPlaceholder(true, "Kết nối WebRTC H.264 thất bại.", true);
+          this.onStateChange?.(true, "webrtc_error");
+        } else {
+          this._startJpegFallback("WebRTC lỗi → JPEG", "webrtc_connection_failed");
+        }
       }
     };
 
@@ -576,18 +779,24 @@ export class ScreenClient {
     await pc.setRemoteDescription(new RTCSessionDescription({ type: answer.type, sdp: answer.sdp }));
   }
 
-  _startStatsPoller(pc, token) {
+  _startStatsPoller(pc, token, timeouts) {
     if (this.statsTimer) clearInterval(this.statsTimer);
     this._prevBytes = 0;
     this._prevFrames = 0;
     this._prevStatsAt = performance.now();
+    let lastDecodedCount = -1;
+    let lastDecodeAdvanceAt = performance.now();
+    let stallKfSentAt = 0;
+    let pollTick = 0;
 
     this.statsTimer = setInterval(async () => {
       if (!this.active || this.pc !== pc) return;
+      pollTick += 1;
       try {
         const report = await pc.getStats();
         let selectedPair = null;
         const candidates = {};
+        const now = performance.now();
         report.forEach((s) => {
           if (s.type === "local-candidate" || s.type === "remote-candidate") {
             candidates[s.id] = s;
@@ -596,17 +805,25 @@ export class ScreenClient {
             selectedPair = s;
           }
           if (s.type === "inbound-rtp" && s.kind === "video") {
-            const now = performance.now();
-            const dt = Math.max(0.1, (now - this._prevStatsAt) / 1000);
-            if (this._prevBytes > 0) {
-              this.metrics.kbps = Math.round(((s.bytesReceived - this._prevBytes) * 8) / dt / 1000);
+            const decoded = s.framesDecoded || 0;
+            this._lastDecodedForTrace = decoded;
+            if (decoded > lastDecodedCount) {
+              lastDecodedCount = decoded;
+              lastDecodeAdvanceAt = now;
+              stallKfSentAt = 0;
             }
-            if (this._prevFrames > 0) {
-              this.metrics.fps = Math.round((s.framesDecoded - this._prevFrames) / dt);
+            if (pollTick % 2 === 0 || this._prevBytes === 0) {
+              const dt = Math.max(0.1, (now - this._prevStatsAt) / 1000);
+              if (this._prevBytes > 0) {
+                this.metrics.kbps = Math.round(((s.bytesReceived - this._prevBytes) * 8) / dt / 1000);
+              }
+              if (this._prevFrames > 0) {
+                this.metrics.fps = Math.round((decoded - this._prevFrames) / dt);
+              }
+              this._prevBytes = s.bytesReceived || 0;
+              this._prevFrames = decoded;
+              this._prevStatsAt = now;
             }
-            this._prevBytes = s.bytesReceived || 0;
-            this._prevFrames = s.framesDecoded || 0;
-            this._prevStatsAt = now;
             if (s.frameWidth && s.frameHeight) {
               this.metrics.res = `${s.frameWidth}x${s.frameHeight}`;
             }
@@ -620,29 +837,74 @@ export class ScreenClient {
             this.metrics.dropped = s.framesDropped || 0;
           }
         });
+
+        // Freeze / stall detector with adaptive RTT-aware thresholds.
+        // Never dump an already-working WebRTC stream onto high-bandwidth JPEG
+        // just because a static screen or DERP relay pauses framesDecoded briefly.
+        const effectivePath = this.metrics.tailscalePath || this.metrics.path;
+        const curTimeouts = computeStreamTimeouts(effectivePath, this.metrics.moveRttMs);
+        const stalledMs = now - lastDecodeAdvanceAt;
+        const recentInput = now - this._lastInteractionAt < 3500;
+        const kfThreshold = recentInput ? curTimeouts.stallKfInputMs : curTimeouts.stallKfIdleMs;
+        if (stallKfSentAt === 0 && stalledMs >= kfThreshold) {
+          stallKfSentAt = now;
+          this.requestKeyframe();
+        } else if (stallKfSentAt > 0 && now - stallKfSentAt >= curTimeouts.stallFallbackMs) {
+          if (lastDecodedCount > 0 && pc.connectionState === "connected") {
+            if (now - stallKfSentAt >= Math.max(8000, curTimeouts.stallFallbackMs)) {
+              stallKfSentAt = now;
+              this.requestKeyframe();
+              this._trace("webrtc_stall_idr", `decoded_${lastDecodedCount}`);
+            }
+          } else if (this.transportPref === "webrtc") {
+            // Locked WebRTC mode: re-request IDR without falling back to JPEG.
+            stallKfSentAt = now;
+            this.requestKeyframe();
+            this._trace("webrtc_stalled_locked", `decoded_${lastDecodedCount}`);
+          } else {
+            this._startJpegFallback(
+              "WebRTC đứng hình → JPEG",
+              "stall_zero_decoded"
+            );
+            return;
+          }
+        }
+
         if (selectedPair) {
           const l = candidates[selectedPair.localCandidateId];
           const r = candidates[selectedPair.remoteCandidateId];
           const ct = r?.candidateType || l?.candidateType || "?";
-          this.metrics.path = ct === "relay" ? "webrtc-relay" : `webrtc-${ct}`;
+          this.metrics.iceType = ct === "relay" ? "webrtc-relay" : `webrtc-${ct}`;
+          if (!this.metrics.tailscalePath) {
+            this.metrics.path = this.metrics.iceType;
+          }
         }
-        const mr = await fetch("/api/metrics", {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (mr.ok) {
-          const md = await mr.json();
-          if (md.helper?.h264_enc_ms != null) this.metrics.encMs = md.helper.h264_enc_ms;
-          if (md.tailscale_path) this.metrics.path = md.tailscale_path;
+        if (pollTick % 2 === 0) {
+          const mr = await fetch("/api/metrics", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (mr.ok) {
+            const md = await mr.json();
+            if (md.helper?.h264_enc_ms != null) this.metrics.encMs = md.helper.h264_enc_ms;
+            if (md.tailscale_path) {
+              this.metrics.tailscalePath = md.tailscale_path;
+              this.metrics.path = md.tailscale_path;
+            }
+          }
         }
         this._renderStats();
       } catch {
         // ignore transient stats error
       }
-    }, 1000);
+    }, 500);
+    void timeouts;
   }
 
-  _startJpegFallback(reasonLabel) {
+  _startJpegFallback(reasonLabel, reasonCode = "fallback") {
     if (!this.active) return;
+    if (reasonCode !== "manual_jpeg") {
+      this._trace("webrtc_fallback", reasonCode);
+    }
     this._clearTimers();
     if (this.dc) {
       try {
@@ -724,7 +986,10 @@ export class ScreenClient {
             lastErrorMsg = msg.message || "Lỗi capture màn hình";
             if (msg.code === "no_screen_recording_permission") fatalError = true;
           } else if (msg.t === "stats") {
-            if (msg.tailscale_path) this.metrics.path = msg.tailscale_path;
+            if (msg.tailscale_path) {
+              this.metrics.tailscalePath = msg.tailscale_path;
+              this.metrics.path = msg.tailscale_path;
+            }
             if (msg.jpeg_dropped != null) this.metrics.dropped = msg.jpeg_dropped;
             if (msg.helper) {
               this.metrics.capFps = msg.helper.cap_fps || 0;
@@ -834,6 +1099,7 @@ export class ScreenClient {
   stop() {
     this.active = false;
     this.mode = "idle";
+    this._lastStageTapAt = 0;
     this._clearTimers();
     if (this.dragActive) {
       this.dragActive = false;
@@ -895,6 +1161,16 @@ export class ScreenClient {
   }
 
   _bindStageTouch() {
+    window.addEventListener("blur", () => {
+      this.touchState = null;
+      this._lastStageTapAt = 0;
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") {
+        this.touchState = null;
+        this._lastStageTapAt = 0;
+      }
+    });
     this.stage.addEventListener(
       "touchstart",
       (e) => {
@@ -1044,8 +1320,13 @@ export class ScreenClient {
             return;
           }
           if (st.kind === "single" && st.moved < 10 && elapsed < 280) {
+            this.noteInteraction();
             if (this.fullscreen && this.screenAsTrackpad) {
-              this.sendControl({ t: "click", btn: "left", count: 1 });
+              const now = performance.now();
+              const isDouble = this._lastStageTapAt > 0 && now - this._lastStageTapAt < 300;
+              this._lastStageTapAt = isDouble ? 0 : now;
+              this.sendControl({ t: "click", btn: "left", count: isDouble ? 2 : 1 });
+              this.onTapClick?.("left");
             } else {
               const coord = this._normalizedCoord(st.startX, st.startY);
               if (coord) {
@@ -1063,6 +1344,7 @@ export class ScreenClient {
                   seq,
                 });
                 this.sendControl({ t: "click", btn: "left", count: 1 });
+                this.onTapClick?.("left");
               }
             }
           }

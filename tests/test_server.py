@@ -493,3 +493,151 @@ console.log("JS_RECONCILE_OK");
         check=True,
     )
     assert "JS_RECONCILE_OK" in proc.stdout
+
+
+def test_ws_keyframe_cursor_dims_and_shape(client: TestClient):
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"t": "auth", "token": TEST_TOKEN, "protocol": PROTOCOL_VERSION})
+        assert ws.receive_json()["t"] == "auth_ok"
+
+        ws.send_json({"t": "move_abs", "nx": 0.5, "ny": 0.5, "seq": 1})
+        cur = ws.receive_json()
+        assert cur["t"] == "cursor"
+        assert cur["w"] > 0 and cur["h"] > 0
+
+        ws.send_json({"t": "cursor_shape_get"})
+        shape = ws.receive_json()
+        assert shape["t"] == "cursor_shape"
+        for field in ("id", "w", "h", "hot_x", "hot_y"):
+            assert field in shape
+
+        ws.send_json({"t": "keyframe"})
+        ws.send_json({"t": "ping", "c": 42})
+        pong = ws.receive_json()
+        assert pong["t"] == "pong" and pong["c"] == 42
+
+    m = client.get("/api/metrics", headers=_auth_header())
+    assert m.status_code == 200
+    assert m.json()["keyframe_requests"] >= 1
+    assert "stream_recoveries" in m.json()
+
+
+def test_screen_ctrl_h264_recovers_after_flush():
+    import asyncio
+
+    from daemon.screen_ctrl import PKT_H264_DELTA, PKT_H264_KEYFRAME, ScreenController
+
+    ctrl = ScreenController(Path("/nonexistent"), dry_run=True)
+    q: asyncio.Queue[tuple[bytes, int, bool]] = asyncio.Queue(maxsize=2)
+    ctrl._h264_queues.add(q)
+
+    # Fill queue with deltas -> overflow triggers _h264_wait_kf
+    ctrl._dispatch_packet(PKT_H264_DELTA, 1000, b"d1")
+    ctrl._dispatch_packet(PKT_H264_DELTA, 2000, b"d2")
+    ctrl._dispatch_packet(PKT_H264_DELTA, 3000, b"d3")
+    assert q in ctrl._h264_wait_kf
+    assert ctrl.keyframe_requests >= 1
+
+    # Deltas are skipped while waiting for IDR
+    ctrl._dispatch_packet(PKT_H264_DELTA, 4000, b"d4")
+    assert q.empty()
+
+    # Arriving IDR clears _h264_wait_kf and flows straight through
+    ctrl._dispatch_packet(PKT_H264_KEYFRAME, 5000, b"idr")
+    assert q not in ctrl._h264_wait_kf
+    data, pts, is_kf = q.get_nowait()
+    assert data == b"idr" and pts == 5000 and is_kf is True
+
+
+def test_stream_trace_and_adaptive_timeouts(client: TestClient):
+    assert client.post("/api/stream/trace", json={"event": "webrtc_fallback"}).status_code == 401
+    r = client.post(
+        "/api/stream/trace",
+        headers=_auth_header(),
+        json={
+            "event": "webrtc_fallback",
+            "reason": "stall_zero_decoded",
+            "mode": "webrtc",
+            "transport_pref": "auto",
+            "ice_state": "connected",
+            "conn_state": "connected",
+            "dc_state": "open",
+            "path": "relay (hkg)",
+            "rtt_ms": 850,
+            "frames_decoded": 0,
+            "elapsed_ms": 4500,
+        },
+    )
+    assert r.status_code == 200 and r.json()["ok"] is True
+
+    m = client.get("/api/metrics", headers=_auth_header())
+    assert m.status_code == 200
+    trace = m.json()["last_trace"]
+    assert trace["event"] == "webrtc_fallback"
+    assert trace["reason"] == "stall_zero_decoded"
+    assert trace["path"] == "relay (hkg)"
+
+    import subprocess
+
+    script = """
+import assert from "node:assert/strict";
+import { computeStreamTimeouts } from "./web/screen.js";
+
+const fast = computeStreamTimeouts("direct (192.168.1.5:41641)", 12);
+assert.equal(fast.isHighLatency, false);
+assert.equal(fast.connectTimeoutMs, 8000);
+assert.equal(fast.stallFallbackMs, 3000);
+
+const relay = computeStreamTimeouts("relay (hkg)", 20);
+assert.equal(relay.isHighLatency, true);
+assert.equal(relay.connectTimeoutMs, 15000);
+assert.equal(relay.disconnectGraceMs, 6000);
+assert.equal(relay.stallFallbackMs, 6000);
+
+const highRtt = computeStreamTimeouts("local", 180);
+assert.equal(highRtt.isHighLatency, true);
+console.log("ADAPTIVE_TIMEOUTS_OK");
+"""
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "ADAPTIVE_TIMEOUTS_OK" in proc.stdout
+
+
+def test_ws_screen_clean_shutdown_and_no_spurious_fallback(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+):
+    import gc
+    from pathlib import Path
+
+    # Verify ws_screen disconnect cancels inner tasks cleanly with zero pending-task warnings.
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        with client.websocket_connect(
+            "/ws/screen", headers={"origin": "http://127.0.0.1:8765"}
+        ) as ws:
+            ws.send_json(
+                {"t": "auth", "token": TEST_TOKEN, "protocol": PROTOCOL_VERSION, "frame_hdr": True}
+            )
+            ack = ws.receive_json()
+            assert ack["t"] == "auth_ok"
+            ws.receive_bytes()
+        gc.collect()
+    assert not any("Task was destroyed" in r.getMessage() for r in caplog.records)
+
+    # Verify server raises ACK timeout to 5.0s and uses unified meta_queue cleanly.
+    srv_src = Path("daemon/server.py").read_text(encoding="utf-8")
+    assert "timeout=5.0" in srv_src
+    assert "meta_queue" in srv_src
+
+    # Verify WebRTC keeps connected session (lastDecodedCount > 0) and preserves tailscalePath.
+    screen_src = Path("web/screen.js").read_text(encoding="utf-8")
+    assert "this.metrics.tailscalePath" in screen_src
+    assert 'lastDecodedCount > 0 && pc.connectionState === "connected"' in screen_src
+    assert '"stall_after_idr"' not in screen_src
+
+    # Verify daemon WebRTC skips external STUN (5s ICE gathering timeout on Tailscale).
+    sc_src = Path("daemon/screen_ctrl.py").read_text(encoding="utf-8")
+    assert "RTCConfiguration(iceServers=[])" in sc_src

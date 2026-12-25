@@ -96,9 +96,11 @@ let runtimeURL = resolveRuntimeURL(bundleURL: bundleURL)
 let hostPort = resolveHostAndPort(runtimeURL: runtimeURL)
 let localControlURL = URL(string: "http://\(hostPort.host):\(hostPort.port)/")!
 
-// Single-instance guard: if launched from Finder while launchd instance is already active,
+// Single-instance guard: if launched manually from Finder while launchd instance is already active,
 // open the control page in browser and exit cleanly without conflicting on the port.
-if let bid = Bundle.main.bundleIdentifier {
+// When launched by launchd itself (XPC_SERVICE_NAME=com.local.macremote), never abort for a stray Finder instance.
+let isLaunchdManaged = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == "com.local.macremote"
+if !isLaunchdManaged, let bid = Bundle.main.bundleIdentifier {
     let currentPID = ProcessInfo.processInfo.processIdentifier
     let others = NSRunningApplication.runningApplications(withBundleIdentifier: bid)
         .filter { $0.processIdentifier != currentPID }
@@ -679,6 +681,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var env = ProcessInfo.processInfo.environment
         if env["PATH"] == nil || env["PATH"]?.isEmpty == true {
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        }
+        let bundledHelper = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/macremote-capture").path
+        if (env["MACREMOTE_HELPER_PATH"] ?? "").isEmpty,
+           FileManager.default.isExecutableFile(atPath: bundledHelper) {
+            env["MACREMOTE_HELPER_PATH"] = bundledHelper
         }
         proc.environment = env
 

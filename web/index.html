@@ -51,7 +51,8 @@
               <video id="screen-video" autoplay playsinline muted class="hidden"></video>
               <img id="screen-jpeg" alt="Màn hình Mac" class="hidden" />
               <div id="local-cursor" class="local-cursor hidden" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="18" height="18">
+                <img id="local-cursor-img" class="hidden" alt="" draggable="false" />
+                <svg id="local-cursor-svg" viewBox="0 0 24 24" width="18" height="18">
                   <path d="M1 1 L1 19 L6 14 L9.5 21 L12 19.8 L8.6 12.9 L15 12.5 Z" fill="#fff" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/>
                 </svg>
               </div>
@@ -61,7 +62,10 @@
               <button id="btn-stream-cta" class="btn primary" type="button">Bắt đầu</button>
             </div>
             <div class="screen-overlay-top">
-              <span id="stream-badge" class="badge">Đang chờ</span>
+              <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+                <span id="stream-badge" class="badge">Đang chờ</span>
+                <button id="btn-retry-webrtc" class="pill-btn overlay-pill retry-rtc hidden" type="button">Thử WebRTC</button>
+              </div>
               <div class="overlay-btn-group">
                 <button id="btn-stats-toggle" class="pill-btn overlay-pill" type="button">Thông số</button>
                 <button id="btn-cursor-toggle" class="pill-btn overlay-pill active" type="button">Con trỏ</button>
@@ -81,6 +85,11 @@
               <option value="smooth">Mượt</option>
               <option value="low">Tiết kiệm</option>
             </select>
+            <select id="select-transport" aria-label="Giao thức truyền">
+              <option value="auto">Tự động (RTC→JPEG)</option>
+              <option value="webrtc">Chỉ WebRTC H.264</option>
+              <option value="jpeg">Chỉ JPEG (WS)</option>
+            </select>
             <button id="btn-audio-toggle" class="pill-btn" type="button">Âm thanh</button>
             <button id="btn-keep-quiet" class="pill-btn hidden" type="button">Tắt tiếng Mac</button>
             <button id="btn-privacy-dim" class="pill-btn hidden" type="button">Che màn hình</button>
@@ -89,6 +98,16 @@
 
         <div class="trackpad-wrap">
           <div class="quick-gestures" id="quick-gestures">
+            <button class="chip-btn" type="button" data-combo="`:cmd">⌘`</button>
+            <button class="chip-btn" type="button" data-combo="tab:cmd">⌘Tab</button>
+            <button class="chip-btn" type="button" data-combo="t:cmd">⌘T</button>
+            <button class="chip-btn" type="button" data-combo="w:cmd">⌘W</button>
+            <button class="chip-btn" type="button" data-combo="q:cmd">⌘Q</button>
+            <button class="chip-btn" type="button" data-combo="space:cmd">⌘Space</button>
+            <button class="chip-btn" type="button" data-combo="c:cmd">⌘C</button>
+            <button class="chip-btn" type="button" data-combo="v:cmd">⌘V</button>
+            <button class="chip-btn" type="button" data-combo="z:cmd">⌘Z</button>
+            <button class="chip-btn" type="button" data-combo="r:cmd">⌘R</button>
             <button class="chip-btn" type="button" data-gesture="mission_control">Mission Ctrl</button>
             <button class="chip-btn" type="button" data-gesture="app_expose">App Exposé</button>
             <button class="chip-btn" type="button" data-gesture="space_left">Space ←</button>
@@ -161,6 +180,18 @@
               <input id="chk-natural-override" type="checkbox" checked />
               Cuộn tự nhiên (theo cài đặt Mac)
             </label>
+            <label style="display:flex;align-items:center;gap:8px;min-height:44px;font-size:12.5px;color:var(--text-muted);">
+              <input id="chk-auto-keyboard" type="checkbox" checked />
+              Tự mở bàn phím khi click ô nhập chữ (IBeam / AX)
+            </label>
+            <div class="form-row">
+              <label for="select-gesture-fingers">Số ngón vuốt Spaces / Mission Ctrl</label>
+              <select id="select-gesture-fingers">
+                <option value="auto">Theo cài đặt Mac</option>
+                <option value="3">3 ngón (dễ vuốt trên iPhone)</option>
+                <option value="4">4 ngón (như Trackpad Mac)</option>
+              </select>
+            </div>
           </div>
 
           <div class="card">
@@ -218,9 +249,10 @@
   <!-- Ngăn bàn phím nổi -->
   <div id="keyboard-drawer" class="keyboard-drawer hidden">
     <div class="kb-input-row">
-      <input id="kb-text-input" type="text" placeholder="Gõ tiếng Việt (Telex/VNI) hoặc bấm micro…" autocomplete="off" autocorrect="on" />
-      <button id="kb-send-btn" class="btn primary" type="button">Gửi</button>
-      <button id="kb-send-enter-btn" class="btn" type="button" aria-label="Gửi kèm Enter">↵</button>
+      <input id="kb-text-input" type="text" placeholder="Soạn văn bản tiếng Việt rồi bấm Gửi (kèm Enter)…" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <button id="kb-live-toggle" class="pill-btn" type="button" title="Đang ở chế độ Soạn — bấm để chuyển sang Live">Soạn</button>
+      <button id="kb-send-btn" class="btn primary" type="button" aria-label="Gửi kèm Enter" title="Gửi văn bản kèm phím Enter">Gửi</button>
+      <button id="kb-send-enter-btn" class="btn" type="button" aria-label="Chỉ gửi chữ (không Enter)" title="Chỉ gửi chữ (không Enter)">Chữ</button>
       <button id="kb-close-btn" class="btn" type="button" aria-label="Đóng bàn phím">✕</button>
     </div>
     <div class="kb-row" id="kb-mods-row">
@@ -235,17 +267,21 @@
       <button class="kb-key" type="button" data-key="space">Space</button>
     </div>
     <div class="kb-row">
-      <button class="kb-key" type="button" data-combo="a:cmd">⌘A</button>
-      <button class="kb-key" type="button" data-combo="s:cmd">⌘S</button>
-      <button class="kb-key" type="button" data-combo="f:cmd">⌘F</button>
+      <button class="kb-key" type="button" data-combo="`:cmd">⌘`</button>
+      <button class="kb-key" type="button" data-combo="tab:cmd">⌘Tab</button>
+      <button class="kb-key" type="button" data-combo="t:cmd">⌘T</button>
+      <button class="kb-key" type="button" data-combo="w:cmd">⌘W</button>
+      <button class="kb-key" type="button" data-combo="q:cmd">⌘Q</button>
+      <button class="kb-key" type="button" data-combo="space:cmd">⌘Space</button>
+      <button class="kb-key" type="button" data-combo="n:cmd">⌘N</button>
+      <button class="kb-key" type="button" data-combo="r:cmd">⌘R</button>
       <button class="kb-key" type="button" data-combo="c:cmd">⌘C</button>
       <button class="kb-key" type="button" data-combo="v:cmd">⌘V</button>
       <button class="kb-key" type="button" data-combo="x:cmd">⌘X</button>
       <button class="kb-key" type="button" data-combo="z:cmd">⌘Z</button>
-      <button class="kb-key" type="button" data-combo="w:cmd">⌘W</button>
-      <button class="kb-key" type="button" data-combo="q:cmd">⌘Q</button>
-      <button class="kb-key" type="button" data-combo="tab:cmd">⌘Tab</button>
-      <button class="kb-key" type="button" data-combo="space:cmd">⌘Space</button>
+      <button class="kb-key" type="button" data-combo="a:cmd">⌘A</button>
+      <button class="kb-key" type="button" data-combo="s:cmd">⌘S</button>
+      <button class="kb-key" type="button" data-combo="f:cmd">⌘F</button>
       <button class="kb-key" type="button" data-key="left">←</button>
       <button class="kb-key" type="button" data-key="up">↑</button>
       <button class="kb-key" type="button" data-key="down">↓</button>

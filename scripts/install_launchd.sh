@@ -69,6 +69,16 @@ if launchctl print "$SERVICE_TARGET" >/dev/null 2>&1; then
     sleep 0.25
   done
 fi
+# Stop any stray manually-launched MacRemote.app instance so launchd owns the single live daemon.
+if pgrep -f "$APP_BUNDLE/Contents/MacOS/MacRemote" >/dev/null 2>&1; then
+  pkill -TERM -f "$APP_BUNDLE/Contents/MacOS/MacRemote" >/dev/null 2>&1 || true
+  for _ in $(seq 1 12); do
+    if ! pgrep -f "$APP_BUNDLE/Contents/MacOS/MacRemote" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.25
+  done
+fi
 if ! launchctl bootstrap "gui/${UID_NUM}" "$PLIST_PATH"; then
   if launchctl print "$SERVICE_TARGET" >/dev/null 2>&1; then
     launchctl kickstart -k "$SERVICE_TARGET"

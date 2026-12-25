@@ -345,6 +345,20 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var running = false
     private let configLock = NSLock()
     private var colorSpace = CGColorSpaceCreateDeviceRGB()
+    // Decoupled local pixel buffer pool & last valid frame cache (zero-freeze on idle / Space switch)
+    private let cacheLock = NSLock()
+    private var bufferPool: CVPixelBufferPool?
+    private var poolWidth: Int = 0
+    private var poolHeight: Int = 0
+    private var lastPixelBuffer: CVPixelBuffer?
+    private var lastCompleteTime: TimeInterval = 0
+    private var lastAnyCallbackTime: TimeInterval = 0
+    private var lastRecoveryTime: TimeInterval = 0
+    private var isRecovering: Bool = false
+    private var frameGeneration: UInt64 = 0
+    private var keepaliveTimer: DispatchSourceTimer?
+    private var lastConfig: CaptureConfig?
+    private var receivedAudioFrames: Bool = false
     // Per-second pipeline telemetry
     private var statsStartTime: TimeInterval = CACurrentMediaTime()
     private var statsCapFrames: Int = 0
@@ -359,6 +373,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var lastHeight: Int = 0
     private var lastJpegWidth: Int = 0
     private var lastJpegHeight: Int = 0
+    private var statsImmediateIDRs: Int = 0
 
     init(writer: FrameWriter) {
         self.writer = writer
@@ -440,12 +455,173 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
 
     func requestKeyframe() {
         encoder.requestKeyframe()
+        videoQueue.async { [weak self] in
+            guard let self else { return }
+            let isRunning = self.configLock.withLock { self.running }
+            guard isRunning else { return }
+            let mode = self.configLock.withLock { self.config.videoMode }
+            guard mode == "h264" || mode == "both" else { return }
+            let (cached, sinceComplete, fps) = self.cacheLock.withLock {
+                let elapsed = CACurrentMediaTime() - self.lastCompleteTime
+                let f = max(1, self.configLock.withLock { self.config.fps })
+                return (self.lastPixelBuffer, elapsed, f)
+            }
+            // When screen is static (SCK idle), immediately encode cached frame as IDR
+            // so clients waiting on a keyframe never deadlock on the old app frame.
+            if let cached, sinceComplete >= 0.03 {
+                let nowPts = CMClockGetTime(CMClockGetHostTimeClock())
+                let duration = CMTime(value: 1, timescale: CMTimeScale(fps))
+                self.cacheLock.withLock { self.statsImmediateIDRs += 1 }
+                self.encoder.encode(pixelBuffer: cached, pts: nowPts, duration: duration)
+            }
+        }
+    }
+
+    private func copyToLocalPool(_ src: CVPixelBuffer) -> CVPixelBuffer? {
+        let w = CVPixelBufferGetWidth(src)
+        let h = CVPixelBufferGetHeight(src)
+        let fmt = CVPixelBufferGetPixelFormatType(src)
+
+        var pool: CVPixelBufferPool?
+        cacheLock.withLock {
+            if self.bufferPool == nil || self.poolWidth != w || self.poolHeight != h {
+                let poolAttrs: [CFString: Any] = [
+                    kCVPixelBufferPoolMinimumBufferCountKey: 3,
+                ]
+                let pbAttrs: [CFString: Any] = [
+                    kCVPixelBufferPixelFormatTypeKey: fmt,
+                    kCVPixelBufferWidthKey: w,
+                    kCVPixelBufferHeightKey: h,
+                    kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any],
+                ]
+                var newPool: CVPixelBufferPool?
+                if CVPixelBufferPoolCreate(nil, poolAttrs as CFDictionary, pbAttrs as CFDictionary, &newPool) == kCVReturnSuccess {
+                    self.bufferPool = newPool
+                    self.poolWidth = w
+                    self.poolHeight = h
+                }
+            }
+            pool = self.bufferPool
+        }
+        guard let pool else { return nil }
+        var dstOpt: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dstOpt) == kCVReturnSuccess, let dst = dstOpt else {
+            return nil
+        }
+
+        CVPixelBufferLockBaseAddress(src, .readOnly)
+        CVPixelBufferLockBaseAddress(dst, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(dst, [])
+            CVPixelBufferUnlockBaseAddress(src, .readOnly)
+        }
+
+        if CVPixelBufferIsPlanar(src) {
+            let planes = CVPixelBufferGetPlaneCount(src)
+            for p in 0..<planes {
+                guard let sBase = CVPixelBufferGetBaseAddressOfPlane(src, p),
+                      let dBase = CVPixelBufferGetBaseAddressOfPlane(dst, p) else { continue }
+                let sBpr = CVPixelBufferGetBytesPerRowOfPlane(src, p)
+                let dBpr = CVPixelBufferGetBytesPerRowOfPlane(dst, p)
+                let rows = CVPixelBufferGetHeightOfPlane(src, p)
+                let copyBytes = min(sBpr, dBpr)
+                for r in 0..<rows {
+                    memcpy(dBase.advanced(by: r * dBpr), sBase.advanced(by: r * sBpr), copyBytes)
+                }
+            }
+        } else {
+            guard let sBase = CVPixelBufferGetBaseAddress(src),
+                  let dBase = CVPixelBufferGetBaseAddress(dst) else { return nil }
+            let sBpr = CVPixelBufferGetBytesPerRow(src)
+            let dBpr = CVPixelBufferGetBytesPerRow(dst)
+            let copyBytes = min(sBpr, dBpr)
+            if sBpr == dBpr {
+                memcpy(dBase, sBase, sBpr * h)
+            } else {
+                for r in 0..<h {
+                    memcpy(dBase.advanced(by: r * dBpr), sBase.advanced(by: r * sBpr), copyBytes)
+                }
+            }
+        }
+        return dst
+    }
+
+    private func emitKeepaliveFromCache(expectedGen: UInt64? = nil) {
+        let isRunning = configLock.withLock { running }
+        guard isRunning else { return }
+        let snap = configLock.withLock { (config.videoMode, max(1, config.fps)) }
+        let (mode, fps) = snap
+        guard mode == "h264" || mode == "both" else { return }
+        let cached: CVPixelBuffer? = cacheLock.withLock {
+            if let expectedGen, self.frameGeneration != expectedGen {
+                return nil
+            }
+            return self.lastPixelBuffer
+        }
+        guard let cached else { return }
+        let nowPts = CMClockGetTime(CMClockGetHostTimeClock())
+        let duration = CMTime(value: 1, timescale: CMTimeScale(fps))
+        encoder.encode(pixelBuffer: cached, pts: nowPts, duration: duration)
+    }
+
+    private func schedulePostChangeFlushes(gen: UInt64) {
+        // Flush Safari iOS WebKit decoder after scene transitions settle so new app frames render immediately.
+        for delayMs in [60, 180] {
+            videoQueue.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
+                self?.emitKeepaliveFromCache(expectedGen: gen)
+            }
+        }
+    }
+
+    private func startKeepaliveTimer() {
+        stopKeepaliveTimer()
+        let timer = DispatchSource.makeTimerSource(queue: videoQueue)
+        timer.schedule(deadline: .now() + 1.0, repeating: 1.0)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let isRunning = self.configLock.withLock { self.running }
+            guard isRunning else { return }
+            let now = CACurrentMediaTime()
+            let (sinceComplete, sinceAny, shouldRecover, cfgOpt) = self.cacheLock.withLock {
+                let sc = now - self.lastCompleteTime
+                let sa = now - self.lastAnyCallbackTime
+                let canRecover = !self.isRecovering && self.lastAnyCallbackTime > 0 && sa >= 2.5 && (now - self.lastRecoveryTime) >= 3.0
+                if canRecover {
+                    self.isRecovering = true
+                    self.lastRecoveryTime = now
+                }
+                return (sc, sa, canRecover, self.lastConfig)
+            }
+            if sinceComplete >= 0.95 {
+                self.emitKeepaliveFromCache()
+            }
+            if shouldRecover, let cfg = cfgOpt {
+                self.writer.writeJSON(["event": "stream_recovering", "idle_sec": (sinceAny * 10).rounded() / 10])
+                Task {
+                    await self.startOrReconfigure(cfg)
+                    self.cacheLock.withLock { self.isRecovering = false }
+                    self.writer.writeJSON(["event": "stream_recovered"])
+                }
+            }
+        }
+        timer.resume()
+        cacheLock.withLock { self.keepaliveTimer = timer }
+    }
+
+    private func stopKeepaliveTimer() {
+        let t = cacheLock.withLock { () -> DispatchSourceTimer? in
+            let current = self.keepaliveTimer
+            self.keepaliveTimer = nil
+            return current
+        }
+        t?.cancel()
     }
 
     func startOrReconfigure(_ newConfig: CaptureConfig) async {
         let needRestart = configLock.withLock {
             let restart = !running || config.displayID != newConfig.displayID || config.audio != newConfig.audio
             config = newConfig
+            receivedAudioFrames = false
             return restart
         }
 
@@ -457,7 +633,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             scCfg.width = w
             scCfg.height = h
             scCfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, newConfig.fps)))
-            scCfg.queueDepth = 2
+            scCfg.queueDepth = 4
             scCfg.showsCursor = newConfig.showCursor
             scCfg.pixelFormat = kCVPixelFormatType_32BGRA
             scCfg.capturesAudio = newConfig.audio
@@ -496,7 +672,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             scCfg.width = w
             scCfg.height = h
             scCfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, newConfig.fps)))
-            scCfg.queueDepth = 2
+            scCfg.queueDepth = 4
             scCfg.showsCursor = newConfig.showCursor
             scCfg.pixelFormat = kCVPixelFormatType_32BGRA
             scCfg.capturesAudio = newConfig.audio
@@ -517,6 +693,13 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 self.stream = scStream
                 self.running = true
             }
+            let now = CACurrentMediaTime()
+            cacheLock.withLock {
+                self.lastConfig = newConfig
+                self.lastAnyCallbackTime = now
+                self.lastCompleteTime = now
+            }
+            startKeepaliveTimer()
 
             writer.writeJSON([
                 "event": "started",
@@ -532,12 +715,19 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     func stop() async {
+        stopKeepaliveTimer()
         restoreAllBrightness()
         let active = configLock.withLock {
             let current = stream
             stream = nil
             running = false
             return current
+        }
+        cacheLock.withLock {
+            self.lastPixelBuffer = nil
+            self.bufferPool = nil
+            self.poolWidth = 0
+            self.poolHeight = 0
         }
         if let active {
             try? await active.stopCapture()
@@ -546,7 +736,33 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        writer.writeJSON(["event": "stream_stopped", "message": error.localizedDescription])
+        let ns = error as NSError
+        let fallbackCfg: CaptureConfig? = configLock.withLock {
+            if config.audio && !receivedAudioFrames {
+                var next = config
+                next.audio = false
+                config.audio = false
+                running = false
+                return next
+            }
+            return nil
+        }
+        if let fallbackCfg {
+            writer.writeJSON([
+                "event": "audio_unavailable",
+                "domain": ns.domain,
+                "code": ns.code,
+                "message": error.localizedDescription,
+            ])
+            Task { await self.startOrReconfigure(fallbackCfg) }
+            return
+        }
+        writer.writeJSON([
+            "event": "stream_stopped",
+            "domain": ns.domain,
+            "code": ns.code,
+            "message": error.localizedDescription,
+        ])
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
@@ -565,7 +781,29 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     private func handleVideoSample(_ sampleBuffer: CMSampleBuffer) {
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let now = CACurrentMediaTime()
+        cacheLock.withLock { self.lastAnyCallbackTime = now }
+
+        // Check SCStreamFrameInfo.status — ignore .idle/.blank/.stopped so we never poison cache.
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+           let first = attachments.first,
+           let rawStatus = first[.status] as? Int,
+           let status = SCFrameStatus(rawValue: rawStatus) {
+            if status != .complete && status != .started {
+                return
+            }
+        }
+
+        guard let rawPB = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        // Decouple from ScreenCaptureKit's IOSurface pool so VideoToolbox never stalls SCK.
+        let pixelBuffer = copyToLocalPool(rawPB) ?? rawPB
+        let gen = cacheLock.withLock { () -> UInt64 in
+            self.lastPixelBuffer = pixelBuffer
+            self.lastCompleteTime = now
+            self.frameGeneration &+= 1
+            return self.frameGeneration
+        }
+
         let snap = configLock.withLock {
             (config.videoMode, config.jpegQuality, config.jpegScale, max(1, config.jpegFps), max(1, config.fps))
         }
@@ -582,12 +820,13 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         if mode == "h264" || mode == "both" {
             let duration = CMTime(value: 1, timescale: CMTimeScale(fps))
             encoder.encode(pixelBuffer: pixelBuffer, pts: pts, duration: duration)
+            schedulePostChangeFlushes(gen: gen)
         }
 
         if mode == "jpeg" || mode == "both" {
-            let now = CACurrentMediaTime()
-            if now - lastJpegTime >= (1.0 / Double(jpegFps)) {
-                lastJpegTime = now
+            let nowJpeg = CACurrentMediaTime()
+            if nowJpeg - lastJpegTime >= (1.0 / Double(jpegFps)) {
+                lastJpegTime = nowJpeg
                 let t0 = CACurrentMediaTime()
                 var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
                 let curScale = configLock.withLock { config.scale }
@@ -609,7 +848,6 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                     statsJpegFrames += 1
                     statsJpegBytes += jpeg.count
                     statsJpegEncMsSum += encMs
-                    // Pack 2-byte big-endian enc_ms_x10 in ptsUs? Keep header clean: emit enc_ms via stats event.
                     writer.write(type: .jpegFrame, ptsUs: ptsUs, payload: jpeg)
                 }
             }
@@ -623,6 +861,11 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             let jpegKbps = Double(statsJpegBytes * 8) / elapsed / 1000.0
             let avgJpegEnc = statsJpegFrames > 0 ? (statsJpegEncMsSum / Double(statsJpegFrames)) : 0.0
             let h264Enc = encoder.consumeLastEncodeMs()
+            let immIdr = cacheLock.withLock { () -> Int in
+                let c = self.statsImmediateIDRs
+                self.statsImmediateIDRs = 0
+                return c
+            }
             writer.writeJSON([
                 "event": "stats",
                 "cap_fps": (capFps * 10).rounded() / 10,
@@ -635,6 +878,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 "jpeg_width": lastJpegWidth,
                 "jpeg_height": lastJpegHeight,
                 "last_jpeg_enc_ms": (lastJpegEncMs * 100).rounded() / 100,
+                "immediate_idrs": immIdr,
             ])
             statsStartTime = nowStats
             statsCapFrames = 0
@@ -646,6 +890,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     private func handleAudioSample(_ sampleBuffer: CMSampleBuffer) {
+        configLock.withLock { receivedAudioFrames = true }
         guard let fmtDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
               let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(fmtDesc) else { return }
         let asbd = asbdPtr.pointee
