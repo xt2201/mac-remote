@@ -509,7 +509,7 @@ body.kb-open .topbar {
   flex: 1 1 auto;
   min-height: 0;
   background-color: var(--trackpad-surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
   touch-action: none;
   user-select: none;

@@ -188,7 +188,6 @@ function syncDockSelection() {
   const st = store.getState();
   const modsActive = st.activeMods.length > 0 || st.lockedMods.length > 0 || st.dragging;
   const kbOpen = !$("keyboard-drawer")?.classList?.contains("hidden");
-  const live = st.streamState === "webrtc" || st.streamState === "jpeg";
 
   $("dock-btn-keys")?.classList.toggle("selected", modBarOpen || modsActive);
   $("dock-btn-keys")?.setAttribute("aria-expanded", String(modBarOpen));
@@ -199,11 +198,10 @@ function syncDockSelection() {
 
   const typeBtn = $("dock-btn-type");
   if (typeBtn) {
-    // Accent Gõ ONLY when stream is live (per PDF p.8)
-    typeBtn.classList.toggle("accent", live);
-    typeBtn.classList.toggle("selected", !live && kbOpen);
+    typeBtn.classList.remove("accent");
+    typeBtn.classList.toggle("selected", kbOpen);
   }
-  $("dock-item-type")?.classList.toggle("active", live || kbOpen);
+  $("dock-item-type")?.classList.toggle("active", kbOpen);
 
   $("dock-btn-display")?.classList.toggle("selected", !$("sheet-display")?.classList?.contains("hidden"));
   $("dock-item-display")?.classList.toggle("active", !$("sheet-display")?.classList?.contains("hidden"));

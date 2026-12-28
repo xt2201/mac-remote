@@ -150,9 +150,10 @@
   min-height: 44px;
   padding: 0;
   border-radius: var(--radius-full);
-  border: 1px solid var(--glass-border);
+  border: 1px solid var(--border-strong);
   background: var(--glass);
   color: var(--foreground);
+  box-shadow: var(--shadow-sm);
   backdrop-filter: saturate(160%) blur(18px);
   -webkit-backdrop-filter: saturate(160%) blur(18px);
   cursor: pointer;
@@ -172,9 +173,9 @@
 
 .ui-circle-btn.selected,
 .ui-circle-btn[aria-pressed="true"] {
-  background: var(--foreground);
-  border-color: var(--foreground);
-  color: var(--background);
+  background: var(--selected-bg);
+  border-color: var(--selected-bg);
+  color: var(--selected-fg);
 }
 
 .ui-circle-btn.accent {
@@ -233,15 +234,15 @@
 }
 
 .ui-key.active {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-  color: var(--primary-text);
+  background: var(--control-fill);
+  border-color: var(--foreground);
+  color: var(--foreground);
 }
 
 .ui-key.locked {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--selected-bg);
+  border-color: var(--selected-bg);
+  color: var(--selected-fg);
 }
 
 .ui-key.locked::after {
@@ -256,9 +257,9 @@
 }
 
 .ui-key.primary {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--selected-bg);
+  border-color: var(--selected-bg);
+  color: var(--selected-fg);
 }
 
 .ui-key:disabled {
