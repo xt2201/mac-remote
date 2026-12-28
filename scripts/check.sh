@@ -22,14 +22,19 @@ for f in web/*.js web/modules/*.js; do
 done
 
 echo "==> [4/7] Shell syntax"
-for f in scripts/*.sh .githooks/*; do
+for f in install.sh scripts/*.sh .githooks/*; do
   [[ -f "$f" ]] || continue
   bash -n "$f"
 done
 
-echo "==> [5/7] JSON & Swift build"
+if command -v ruby >/dev/null 2>&1 && [[ -f "Casks/macremote.rb" ]]; then
+  ruby -c Casks/macremote.rb >/dev/null
+fi
+
+echo "==> [5/7] JSON, YAML & Swift build"
 .venv/bin/python -m json.tool daemon/shortcuts.json >/dev/null
 .venv/bin/python -m json.tool web/manifest.json >/dev/null
+.venv/bin/python -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml')); yaml.safe_load(open('.github/workflows/release.yml'))"
 mkdir -p build
 SWIFT_TARGET="${SWIFT_TARGET:-$(uname -m)-apple-macosx14.0}"
 swiftc -O -target "$SWIFT_TARGET" daemon/capture_helper.swift -o build/macremote-capture

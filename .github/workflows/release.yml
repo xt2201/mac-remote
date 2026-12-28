@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and smoke-test artifacts without publishing a GitHub Release"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-14
+    env:
+      MACREMOTE_DRY_RUN: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify tag matches VERSION
+        if: github.event_name == 'push'
+        run: |
+          EXPECTED="v$(tr -d '[:space:]' < VERSION)"
+          if [[ "$GITHUB_REF_NAME" != "$EXPECTED" ]]; then
+            echo "ERROR: Tag '$GITHUB_REF_NAME' does not match VERSION '$EXPECTED'" >&2
+            exit 1
+          fi
+
+      - name: Install Python dependencies and run checks
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r requirements.lock
+          ./scripts/check.sh
+
+      - name: Build standalone DMG and Hot Payload archive
+        env:
+          ARCH: arm64
+          CODESIGN_IDENTITY: "-"
+        run: ./scripts/build_release.sh
+
+      - name: Smoke-test standalone DMG in clean environment
+        run: ./scripts/smoke_test_bundle.sh dist/MacRemote-*-arm64.dmg
+
+      - name: Update Homebrew cask preview check
+        run: .venv/bin/python scripts/update_cask.py --manifest dist/release-manifest.json --check || true
+
+      - name: Upload release artifacts (workflow artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: macremote-release-arm64
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "MacRemote $GITHUB_REF_NAME" \
+            --generate-notes
