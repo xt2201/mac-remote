@@ -477,6 +477,12 @@ function renderUI() {
     stageEl.setAttribute("data-reconnecting", String(live && st.connState === "reconnecting"));
   }
 
+  const viewCtrl = $("view-control");
+  const splitMode = st.splitMode || "screen";
+  const splitIndex = splitMode === "balanced" ? 0 : (splitMode === "full" ? 2 : 1);
+  if (viewCtrl) viewCtrl.setAttribute("data-split", splitMode);
+  $("split-handle")?.setAttribute("aria-valuenow", String(splitIndex));
+
   // Trackpad hint fades after first touch
   $("trackpad-hint")?.classList.toggle("dismissed", Boolean(st.trackpadHintSeen));
   $("a11y-mouse-bar")?.classList.toggle("hidden", !st.showMouseButtons);
@@ -831,7 +837,13 @@ function wireUI() {
   on($("dock-btn-type"), "click", () => {
     const drawer = $("keyboard-drawer");
     if (!drawer) return;
-    drawer.classList.contains("hidden") ? keyboard?.open({ focus: true }) : keyboard?.close();
+    if (drawer.classList.contains("hidden")) {
+      keyboard?.open({ focus: true });
+      screenClient?.enterKeyboardZoom();
+    } else {
+      keyboard?.close();
+      screenClient?.exitKeyboardZoom();
+    }
     syncDockSelection();
   });
   on($("dock-btn-touch-mode"), "click", () => {
@@ -910,8 +922,94 @@ function wireUI() {
   on($("kb-send-no-enter"), "click", syncKbInputAction);
   on($("kb-return-btn"), "click", () => setTimeout(syncKbInputAction, 10));
   on($("kb-close-btn"), "click", () => {
+    screenClient?.exitKeyboardZoom();
     setTimeout(syncDockSelection, 10);
   });
+
+  // 3-detent Split Handle: drag/snap + double-tap (screen <-> full) + arrow keys
+  const splitHandle = $("split-handle");
+  if (splitHandle) {
+    const ORDER = ["balanced", "screen", "full"];
+    let dragStartY = null, lastSplitTap = 0;
+    on(splitHandle, "pointerdown", (e) => {
+      e.preventDefault();
+      dragStartY = e.clientY;
+      splitHandle.classList.add("is-dragging");
+      splitHandle.setPointerCapture?.(e.pointerId);
+    });
+    const finishSplitDrag = (e) => {
+      if (dragStartY == null) return;
+      const dy = (e.clientY ?? dragStartY) - dragStartY;
+      dragStartY = null;
+      splitHandle.classList.remove("is-dragging");
+      if (Math.abs(dy) < 12) {
+        const now = performance.now();
+        if (now - lastSplitTap < 320) {
+          lastSplitTap = 0;
+          const next = store.getState().splitMode === "full" ? "screen" : "full";
+          store.setState({ splitMode: next });
+          screenClient?.setSplitMode(next);
+        } else {
+          lastSplitTap = now;
+        }
+        return;
+      }
+      const curIdx = ORDER.indexOf(store.getState().splitMode || "screen");
+      const nextIdx = Math.max(0, Math.min(2, curIdx + (dy > 0 ? 1 : -1)));
+      const nextMode = ORDER[nextIdx];
+      store.setState({ splitMode: nextMode });
+      screenClient?.setSplitMode(nextMode);
+    };
+    on(splitHandle, "pointerup", finishSplitDrag);
+    on(splitHandle, "pointercancel", finishSplitDrag);
+    on(splitHandle, "keydown", (e) => {
+      const curIdx = ORDER.indexOf(store.getState().splitMode || "screen");
+      if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+        e.preventDefault();
+        const nextMode = ORDER[Math.min(2, curIdx + 1)];
+        store.setState({ splitMode: nextMode });
+        screenClient?.setSplitMode(nextMode);
+      } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        const nextMode = ORDER[Math.max(0, curIdx - 1)];
+        store.setState({ splitMode: nextMode });
+        screenClient?.setSplitMode(nextMode);
+      }
+    });
+  }
+
+  // Trackpad "Cử chỉ" link opens Commands sheet straight to gestures filter
+  on($("trackpad-gestures-link"), "click", () => {
+    store.setState({ cmdFilter: "gestures" });
+    renderShortcuts();
+    openOverlay($("sheet-commands"));
+  });
+
+  // Zoom pill: tap resets to fit, hold opens 1x/2x/3x quick menu
+  const zoomBtn = $("btn-zoom-reset");
+  const zoomMenu = $("zoom-menu");
+  if (zoomBtn) {
+    let holdTimer = null, held = false;
+    on(zoomBtn, "pointerdown", () => {
+      held = false;
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => { held = true; zoomMenu?.classList.remove("hidden"); }, 380);
+    });
+    const clearHold = () => clearTimeout(holdTimer);
+    on(zoomBtn, "pointerup", clearHold);
+    on(zoomBtn, "pointercancel", clearHold);
+    on(zoomBtn, "pointerleave", clearHold);
+    on(zoomBtn, "click", () => {
+      if (held) { held = false; return; }
+      zoomMenu?.classList.add("hidden");
+      screenClient.resetZoom();
+    });
+  }
+  $$("[data-zoom-preset]").forEach((b) => on(b, "click", () => {
+    const preset = Number(b.dataset.zoomPreset) || 1;
+    zoomMenu?.classList.add("hidden");
+    screenClient.setZoomPreset(preset);
+  }));
 
   // Pairing OTP + modal
   on($("btn-pair-open"), "click", openPairModal);
@@ -974,7 +1072,6 @@ function wireUI() {
   const toggleStream = () => (screenClient.active ? screenClient.stop() : screenClient.start());
   on($("btn-stream-toggle"), "click", toggleStream);
   on($("btn-stream-cta"), "click", () => screenClient.start());
-  on($("btn-zoom-reset"), "click", () => screenClient.resetZoom());
   on($("btn-retry-webrtc"), "click", () => { if (store.getState().transport === "jpeg") store.setState({ transport: "auto" }); screenClient.retryWebRTC(); });
   on($("btn-fullscreen-screen"), "click", enterFullscreen);
   on($("select-display"), "change", (e) => {

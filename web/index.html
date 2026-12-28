@@ -53,8 +53,8 @@
     <!-- Active state chips (44pt, tap to turn off) -->
     <div id="active-state-chips" class="active-state-chips hidden" aria-label="Trạng thái Mac đang bật"></div>
 
-    <!-- Single Unified Control Screen: Stage on top + Trackpad below -->
-    <main id="view-control" class="control-main" aria-label="Điều khiển Mac">
+    <!-- Single Unified Control Screen: Stage on top + Split Handle + Trackpad below -->
+    <main id="view-control" class="control-main" data-split="screen" aria-label="Điều khiển Mac">
       <section id="screen-stage" class="control-stage" aria-label="Màn hình Mac">
         <div id="screen-hud-top" class="screen-hud-top">
           <div class="screen-hud-left">
@@ -62,7 +62,14 @@
             <button id="btn-retry-webrtc" class="stage-action-pill primary hidden" type="button">Thử lại chất lượng cao</button>
           </div>
           <div class="screen-hud-right">
-            <button id="btn-zoom-reset" class="stage-action-pill hidden" type="button" aria-label="Đặt lại thu phóng">1x</button>
+            <div class="zoom-pill-wrap">
+              <button id="btn-zoom-reset" class="stage-action-pill hidden" type="button" aria-label="Đặt lại thu phóng">1x</button>
+              <div id="zoom-menu" class="zoom-menu hidden" role="menu" aria-label="Chọn mức thu phóng">
+                <button type="button" class="stage-action-pill" role="menuitem" data-zoom-preset="1">1x</button>
+                <button type="button" class="stage-action-pill" role="menuitem" data-zoom-preset="2">2x</button>
+                <button type="button" class="stage-action-pill" role="menuitem" data-zoom-preset="3">3x</button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -106,11 +113,17 @@
         </div>
       </section>
 
+      <!-- Draggable 3-detent Split Handle (balanced / screen / full) -->
+      <div id="split-handle" class="split-handle" role="separator" aria-orientation="horizontal" aria-label="Kéo để chia màn hình và trackpad" aria-valuemin="0" aria-valuemax="2" aria-valuenow="1" tabindex="0">
+        <span class="split-grip" aria-hidden="true"></span>
+      </div>
+
       <!-- Always-available Trackpad below stage -->
       <section id="trackpad-panel" class="trackpad-panel" aria-label="Trackpad">
         <div id="trackpad" role="application" aria-label="Bàn di chuột Mac">
-          <div id="trackpad-hint" class="trackpad-hint">
-            1 ngón: di chuyển · chạm &nbsp;·&nbsp; 2 ngón: cuộn · chuột phải
+          <div class="trackpad-hint-bar">
+            <span id="trackpad-hint" class="trackpad-hint">1 ngón: chuột · 2 ngón: cuộn</span>
+            <button id="trackpad-gestures-link" class="trackpad-hint-link" type="button">Cử chỉ</button>
           </div>
         </div>
         <!-- Optional Accessibility Mouse Buttons (toggled in Mac > Trackpad) -->

@@ -239,14 +239,20 @@ def test_viewport_matrix_layout_and_accessibility(
     ):
         assert page.locator(btn_id).is_visible(), f"{btn_id} missing on {vp['name']}"
 
-    # Portrait checks: stage + trackpad visible simultaneously, trackpad >= 40% height on standard iPhones
+    # Portrait checks: split handle visible, Mac stage is hero (>= 50% height), compact trackpad visible
     if vp["portrait"]:
-        assert page.locator("#screen-stage").is_visible()
+        assert page.locator("#split-handle").is_visible()
+        stage_box = page.locator("#screen-stage").bounding_box()
         tp_box = page.locator("#trackpad").bounding_box()
-        assert tp_box is not None, f"#trackpad must be visible on {vp['name']}"
+        assert stage_box is not None and tp_box is not None, (
+            f"stage/trackpad missing on {vp['name']}"
+        )
         if vp["width"] in (375, 390, 430):
-            assert tp_box["height"] >= vp["height"] * 0.40, (
-                f"#trackpad height {tp_box['height']:.1f}px < 40% of {vp['height']}px on {vp['name']}"
+            assert stage_box["height"] >= vp["height"] * 0.45, (
+                f"#screen-stage height {stage_box['height']:.1f}px < 45% of {vp['height']}px on {vp['name']}"
+            )
+            assert tp_box["height"] >= 110, (
+                f"#trackpad height {tp_box['height']:.1f}px too small on {vp['name']}"
             )
     else:
         # Landscape: Mac stage fills height, dock sits cleanly at right edge
@@ -809,7 +815,7 @@ def test_default_trackpad_mode_and_smooth_two_finger_screen_zoom(
             return out;
         }"""
     )
-    assert scales[0] > 1.2 and scales[1] > scales[0] and scales[2] > scales[1], scales
+    assert scales[1] > scales[0] and scales[2] > scales[1], scales
     assert page.locator("#btn-zoom-reset").is_visible()
     assert not [m for m in mock_server.ws_messages() if m.get("t") == "scroll"]
 

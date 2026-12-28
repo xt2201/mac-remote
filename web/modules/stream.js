@@ -15,6 +15,17 @@ const CURSOR_PAN_MARGIN = 0.15;
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 6;
 
+export function computeFitScale(stageW, stageH, drawW, drawH, splitMode = "screen") {
+  if (splitMode === "balanced" || stageW <= 0 || stageH <= 0 || drawW <= 0 || drawH <= 0) {
+    return ZOOM_MIN;
+  }
+  // In landscape stage (already filled vertically by contain), keep 1x
+  if (stageW > stageH) return ZOOM_MIN;
+  const fillH = stageH / Math.max(1, drawH);
+  if (fillH <= 1.04) return ZOOM_MIN;
+  return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, fillH));
+}
+
 export function rubberBandScale(rawScale, min = ZOOM_MIN, max = ZOOM_MAX) {
   if (rawScale < min) {
     const overshoot = min - rawScale;
@@ -230,6 +241,8 @@ export class ScreenClient {
     this.tx = 0;
     this.ty = 0;
     this._zoomAnimTimer = null;
+    this._kbSavedZoom = null;
+    this._splitMode = init.splitMode || "screen";
     this.screenAsTrackpad = init.screenTouchMode !== "direct";
     this.fullscreen = false;
     this.gestureEngine = null;
@@ -243,8 +256,12 @@ export class ScreenClient {
     this._unsubStore = null;
 
     this._bindStageGestures();
-    this.videoEl?.addEventListener?.("loadedmetadata", () => this._renderCursor());
-    this.videoEl?.addEventListener?.("resize", () => this._renderCursor());
+    this.videoEl?.addEventListener?.("loadedmetadata", () => this._applyTransform());
+    this.videoEl?.addEventListener?.("resize", () => this._applyTransform());
+    this.jpegEl?.addEventListener?.("load", () => {
+      if (this.scale <= 1.01 && this.fitMinScale() > 1.04) this._applyTransform();
+      else this._renderCursor();
+    });
     if (typeof window !== "undefined" && window.addEventListener) {
       window.addEventListener("resize", this._onResize);
     }
@@ -406,9 +423,10 @@ export class ScreenClient {
       getZoomState: () => ({ scale: this.scale, tx: this.tx, ty: this.ty }),
       onZoomChange: ({ scale, startMid, curMid, startScale, startTx, startTy, live }) => {
         if (!this.stage) return;
+        const minS = this.fitMinScale();
         const nextScale = live
-          ? rubberBandScale(scale)
-          : Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, scale));
+          ? rubberBandScale(scale, minS, ZOOM_MAX)
+          : Math.max(minS, Math.min(ZOOM_MAX, scale));
         const stageRect = this.stage.getBoundingClientRect();
         const startLocalX = startMid.x - stageRect.left;
         const startLocalY = startMid.y - stageRect.top;
@@ -422,12 +440,14 @@ export class ScreenClient {
         this._applyTransform({ rubberBand: Boolean(live), animate: false });
       },
       onZoomEnd: () => {
-        if (this.scale < ZOOM_MIN || this.scale > ZOOM_MAX || this.scale <= 1.01) {
+        const minS = this.fitMinScale();
+        if (this.scale < minS || this.scale > ZOOM_MAX || this.scale <= minS + 0.02) {
           this._applyTransform({ rubberBand: false, animate: true });
         } else {
           this._applyTransform({ rubberBand: false, animate: false });
         }
       },
+      onZoomToggle: (midPoint) => this.toggleQuickZoom(midPoint),
       onPanChange: ({ dx, dy }) => {
         this.tx += dx;
         this.ty += dy;
@@ -521,10 +541,112 @@ export class ScreenClient {
     return this.sendControl({ t: next ? "down" : "up", btn: "left" });
   }
 
+  fitMinScale() {
+    if (!this.stage || !this.viewport || !this.active) return ZOOM_MIN;
+    const info = this._getMediaDimensions();
+    if (!info) return ZOOM_MIN;
+    const rect = this.stage.getBoundingClientRect();
+    const box = computeContainedBox(rect.width, rect.height, info.natW, info.natH);
+    if (!box) return ZOOM_MIN;
+    const mode = this.store?.getState()?.splitMode || this._splitMode || "screen";
+    return computeFitScale(rect.width, rect.height, box.drawW, box.drawH, mode);
+  }
+
+  setSplitMode(mode) {
+    this._splitMode = mode || "screen";
+    const run = () => {
+      const minS = this.fitMinScale();
+      if (this.scale < minS || mode === "balanced") {
+        this.scale = minS;
+        this._centerOnCursor(minS);
+      }
+      this._applyTransform({ rubberBand: false, animate: true });
+    };
+    if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(run);
+    else run();
+  }
+
+  _centerOnCursor(targetScale) {
+    if (!this.stage) return;
+    const rect = this.stage.getBoundingClientRect();
+    const info = this._getMediaDimensions();
+    if (!info || rect.width <= 0 || rect.height <= 0) {
+      this.tx = 0;
+      this.ty = 0;
+      return;
+    }
+    const box = computeContainedBox(rect.width, rect.height, info.natW, info.natH);
+    if (!box) return;
+    const px = box.offX + this.cursorNx * box.drawW;
+    const py = box.offY + this.cursorNy * box.drawH;
+    this.tx = rect.width / 2 - px * targetScale;
+    this.ty = rect.height / 2 - py * targetScale;
+  }
+
+  setZoomPreset(targetScale, focusPt = null) {
+    const minS = this.fitMinScale();
+    const next = Math.max(minS, Math.min(ZOOM_MAX, Number(targetScale) || minS));
+    if (next <= minS + 0.02) {
+      this.resetZoom();
+      return;
+    }
+    if (focusPt && this.stage) {
+      const rect = this.stage.getBoundingClientRect();
+      const lx = focusPt.x - rect.left;
+      const ly = focusPt.y - rect.top;
+      const cx = (lx - this.tx) / Math.max(0.01, this.scale);
+      const cy = (ly - this.ty) / Math.max(0.01, this.scale);
+      this.scale = next;
+      this.tx = lx - cx * next;
+      this.ty = ly - cy * next;
+    } else {
+      this.scale = next;
+      this._centerOnCursor(next);
+    }
+    this._applyTransform({ rubberBand: false, animate: true });
+  }
+
+  toggleQuickZoom(midPoint = null) {
+    const minS = this.fitMinScale();
+    if (this.scale > minS + 0.2) {
+      this.resetZoom();
+    } else {
+      this.setZoomPreset(Math.max(2.5, minS * 1.4), midPoint);
+    }
+  }
+
+  enterKeyboardZoom() {
+    if (!this.active || this._kbSavedZoom) return;
+    this._kbSavedZoom = { scale: this.scale, tx: this.tx, ty: this.ty };
+    const run = () => {
+      const target = Math.max(this.fitMinScale(), 2.0);
+      this.scale = target;
+      this._centerOnCursor(target);
+      this._applyTransform({ rubberBand: false, animate: true });
+    };
+    if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(run);
+    else run();
+  }
+
+  exitKeyboardZoom() {
+    if (!this._kbSavedZoom) return;
+    const saved = this._kbSavedZoom;
+    this._kbSavedZoom = null;
+    this.scale = saved.scale;
+    this.tx = saved.tx;
+    this.ty = saved.ty;
+    this._applyTransform({ rubberBand: false, animate: true });
+  }
+
   resetZoom() {
-    this.scale = 1;
-    this.tx = 0;
-    this.ty = 0;
+    const minS = this.fitMinScale();
+    this.scale = minS;
+    if (minS <= 1.01) {
+      this.tx = 0;
+      this.ty = 0;
+    } else {
+      this._centerOnCursor(minS);
+    }
     this._applyTransform({ rubberBand: false, animate: true });
   }
 
@@ -711,12 +833,15 @@ export class ScreenClient {
   }
 
   _clampTransform({ rubberBand = false } = {}) {
+    const minS = this.fitMinScale();
     if (!rubberBand) {
-      if (this.scale <= 1.01) {
-        this.scale = ZOOM_MIN;
-        this.tx = 0;
-        this.ty = 0;
-        return;
+      if (this.scale <= minS + 0.01) {
+        this.scale = minS;
+        if (minS <= 1.01) {
+          this.tx = 0;
+          this.ty = 0;
+          return;
+        }
       }
       if (this.scale > ZOOM_MAX) {
         this.scale = ZOOM_MAX;
@@ -726,7 +851,6 @@ export class ScreenClient {
     const rect = this.stage.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     if (this.scale <= 1) {
-      // Allow subtle centered rubber-band offset when pinching below 1x
       const maxPull = rect.width * 0.14;
       const centeredTx = (rect.width * (1 - this.scale)) / 2;
       const centeredTy = (rect.height * (1 - this.scale)) / 2;
@@ -735,9 +859,19 @@ export class ScreenClient {
       return;
     }
     const minTx = rect.width * (1 - this.scale);
-    const minTy = rect.height * (1 - this.scale);
+    let minTy = rect.height * (1 - this.scale);
+    let maxTy = 0;
+    const info = this._getMediaDimensions();
+    if (info && this.scale >= minS - 0.01) {
+      const box = computeContainedBox(rect.width, rect.height, info.natW, info.natH);
+      if (box && box.drawH * this.scale >= rect.height - 1) {
+        // Keep the actual drawn image filling the stage vertically (zero black bars!)
+        minTy = rect.height - (box.offY + box.drawH) * this.scale;
+        maxTy = -box.offY * this.scale;
+      }
+    }
     this.tx = Math.max(minTx, Math.min(0, this.tx));
-    this.ty = Math.max(minTy, Math.min(0, this.ty));
+    this.ty = Math.max(minTy, Math.min(maxTy, this.ty));
   }
 
   _applyTransform({ rubberBand = false, animate = false } = {}) {
@@ -758,7 +892,12 @@ export class ScreenClient {
       }
       this.viewport.style.transform = `translate3d(${this.tx.toFixed(1)}px, ${this.ty.toFixed(1)}px, 0) scale(${this.scale.toFixed(4)})`;
     }
-    this.zoomResetBtn?.classList?.toggle("hidden", this.scale <= 1.02);
+    const minS = this.fitMinScale();
+    if (this.zoomResetBtn) {
+      const zoomed = this.scale > minS + 0.05;
+      this.zoomResetBtn.classList?.toggle("hidden", !zoomed);
+      this.zoomResetBtn.textContent = zoomed ? `${this.scale.toFixed(1)}x` : "1x";
+    }
     this._renderCursor();
   }
 
