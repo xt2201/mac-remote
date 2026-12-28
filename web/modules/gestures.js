@@ -80,6 +80,7 @@ export class UnifiedGestureEngine {
       send = () => false,
       onHud = null,
       onZoomChange = null,
+      onZoomEnd = null,
       onPanChange = null,
       getScreenBox = null,
       getZoomState = null,
@@ -104,6 +105,7 @@ export class UnifiedGestureEngine {
     this.send = send;
     this.onHud = onHud;
     this.onZoomChange = onZoomChange;
+    this.onZoomEnd = onZoomEnd;
     this.onPanChange = onPanChange;
     this.getScreenBox = getScreenBox;
     this.getZoomState = getZoomState;
@@ -142,6 +144,10 @@ export class UnifiedGestureEngine {
     this.pinchStartScale = 1;
     this.pinchStartDist = 0;
     this.pinchStartMid = null;
+    this.pinchStartTx = 0;
+    this.pinchStartTy = 0;
+    this._pendingPinch = null;
+    this._pinchRaf = null;
 
     this.lastTapTime = 0;
     this.lastTapPos = null;
@@ -227,8 +233,42 @@ export class UnifiedGestureEngine {
 
   _isDirectMode() {
     if (this.surface !== "screen") return false;
-    const mode = this.getTouchMode?.() ?? this.store?.getState().screenTouchMode ?? "direct";
+    const mode = this.getTouchMode?.() ?? this.store?.getState().screenTouchMode ?? "trackpad";
     return mode === "direct";
+  }
+
+  _anchorPinch(touches, pos) {
+    const dist = Math.hypot(
+      touches[1].clientX - touches[0].clientX,
+      touches[1].clientY - touches[0].clientY
+    );
+    const zs = this.getZoomState?.() || { scale: 1, tx: 0, ty: 0 };
+    this.pinchStartDist = Math.max(1, dist);
+    this.pinchStartScale = zs.scale || 1;
+    this.pinchStartMid = pos;
+    this.pinchStartTx = zs.tx || 0;
+    this.pinchStartTy = zs.ty || 0;
+  }
+
+  _schedulePinch(payload) {
+    this._pendingPinch = payload;
+    if (this._pinchRaf) return;
+    this._pinchRaf = requestAnimationFrame(() => {
+      this._pinchRaf = null;
+      const p = this._pendingPinch;
+      this._pendingPinch = null;
+      if (p && this.onZoomChange) this.onZoomChange(p);
+    });
+  }
+
+  _flushPinch() {
+    if (this._pinchRaf) {
+      cancelAnimationFrame(this._pinchRaf);
+      this._pinchRaf = null;
+    }
+    const p = this._pendingPinch;
+    this._pendingPinch = null;
+    if (p && this.onZoomChange) this.onZoomChange(p);
   }
 
   _isOffline() {
@@ -395,6 +435,11 @@ export class UnifiedGestureEngine {
       cancelAnimationFrame(this.flushRaf);
       this.flushRaf = null;
     }
+    if (this._pinchRaf) {
+      cancelAnimationFrame(this._pinchRaf);
+      this._pinchRaf = null;
+    }
+    this._pendingPinch = null;
     if (this.el?.removeEventListener) {
       this.el.removeEventListener("touchstart", this._onStart);
       this.el.removeEventListener("touchmove", this._onMove);
@@ -434,6 +479,11 @@ export class UnifiedGestureEngine {
       cancelAnimationFrame(this.flushRaf);
       this.flushRaf = null;
     }
+    if (this._pinchRaf) {
+      cancelAnimationFrame(this._pinchRaf);
+      this._pinchRaf = null;
+    }
+    this._pendingPinch = null;
     const isDrag =
       reliable ||
       this.threeFingerDragging ||
@@ -642,16 +692,7 @@ export class UnifiedGestureEngine {
           { x: touches[0].clientX, y: touches[0].clientY },
           { x: touches[1].clientX, y: touches[1].clientY },
         ];
-        const dist = Math.hypot(
-          touches[1].clientX - touches[0].clientX,
-          touches[1].clientY - touches[0].clientY
-        );
-        const zs = this.getZoomState?.() || { scale: 1, tx: 0, ty: 0 };
-        this.pinchStartDist = dist;
-        this.pinchStartScale = zs.scale || 1;
-        this.pinchStartMid = pos;
-        this.pinchStartTx = zs.tx || 0;
-        this.pinchStartTy = zs.ty || 0;
+        this._anchorPinch(touches, pos);
         this.isScrolling = false;
         this.twoFingerTravel = 0;
       } else {
@@ -683,6 +724,30 @@ export class UnifiedGestureEngine {
     this.movedDist += Math.hypot(rawDx, rawDy);
     this.lastPos = pos;
     this.lastMoveTs = now;
+
+    // On the Mac screen surface, ALL 2-finger movement is dedicated to smooth zoom & pan
+    // in both trackpad and direct modes (scrolling on Mac stays on the trackpad below).
+    if (this.surface === "screen" && count === 2 && this.maxFingers === 2 && this.onZoomChange) {
+      this.pinchZooming = true;
+      const dist = Math.hypot(
+        touches[1].clientX - touches[0].clientX,
+        touches[1].clientY - touches[0].clientY
+      );
+      const rawScale = Math.max(
+        0.4,
+        Math.min(9, this.pinchStartScale * (dist / Math.max(10, this.pinchStartDist)))
+      );
+      this._schedulePinch({
+        scale: rawScale,
+        startMid: this.pinchStartMid,
+        curMid: pos,
+        startScale: this.pinchStartScale,
+        startTx: this.pinchStartTx,
+        startTy: this.pinchStartTy,
+        live: true,
+      });
+      return;
+    }
 
     // Direct Screen surface
     if (this._isDirectMode()) {
@@ -719,41 +784,6 @@ export class UnifiedGestureEngine {
       }
 
       if (count === 2 && this.maxFingers === 2) {
-        const dist = Math.hypot(
-          touches[1].clientX - touches[0].clientX,
-          touches[1].clientY - touches[0].clientY
-        );
-        const spreadDelta = Math.abs(dist - this.pinchStartDist);
-        const zs = this.getZoomState?.() || { scale: 1 };
-
-        if (this.onZoomChange && (spreadDelta > 14 || zs.scale > 1.02 || this.pinchZooming)) {
-          this.pinchZooming = true;
-          const nextScale = Math.max(
-            1,
-            Math.min(4, this.pinchStartScale * (dist / Math.max(10, this.pinchStartDist)))
-          );
-          this.onZoomChange({
-            scale: nextScale,
-            startMid: this.pinchStartMid,
-            curMid: pos,
-            startScale: this.pinchStartScale,
-            startTx: this.pinchStartTx,
-            startTy: this.pinchStartTy,
-          });
-          return;
-        }
-
-        // Otherwise 2-finger parallel scroll on unzoomed screen, STRICTLY honoring naturalScroll
-        this.isScrolling = true;
-        const sign = settings.naturalScroll ? 1 : -1;
-        const sx = rawDx * 1.45 * sign;
-        const sy = rawDy * 1.45 * sign;
-        const scaleToFrame = 16.0 / dt;
-        this.scrollVelX = sx * scaleToFrame * 0.65 + this.scrollVelX * 0.35;
-        this.scrollVelY = sy * scaleToFrame * 0.65 + this.scrollVelY * 0.35;
-        this.pendingScrollX += sx;
-        this.pendingScrollY += sy;
-        this.scheduleFlush();
         return;
       }
       return;
@@ -913,6 +943,10 @@ export class UnifiedGestureEngine {
     this._clearTimers();
     this._cancelPendingSingleTap();
     this.flushPendingMoves({ reliable: true });
+    if (this.pinchZooming) {
+      this._flushPinch();
+      this.onZoomEnd?.();
+    }
     if (this.threeFingerDragging || this.tapHoldDragging || this.directDragging) {
       this.threeFingerDragging = false;
       this.tapHoldDragging = false;
@@ -945,6 +979,12 @@ export class UnifiedGestureEngine {
       this.lastPos = pos;
       if (this.maxFingers < 3) {
         this.startPos = pos;
+      }
+      if (this.surface === "screen" && remaining === 2 && this.onZoomChange) {
+        this._anchorPinch(e.touches, pos);
+      } else if (this.surface === "screen" && remaining < 2 && this.pinchZooming) {
+        this._flushPinch();
+        this.onZoomEnd?.();
       }
       return;
     }
@@ -989,6 +1029,13 @@ export class UnifiedGestureEngine {
         this.send({ t: "up", btn: "left" });
         this.hud("drag_end");
       }, 140);
+      this._finishTouch();
+      return;
+    }
+
+    if (this.surface === "screen" && (this.pinchZooming || this.maxFingers === 2)) {
+      this._flushPinch();
+      this.onZoomEnd?.();
       this._finishTouch();
       return;
     }
