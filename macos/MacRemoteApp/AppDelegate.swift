@@ -28,6 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         action: #selector(openPairingWindow),
         keyEquivalent: "p"
     )
+    private let setupWizardItem = NSMenuItem(
+        title: L10n.t("Setup Wizard…", vi: "Hướng dẫn thiết lập…"),
+        action: #selector(openOnboardingWizard),
+        keyEquivalent: ""
+    )
     private let restartItem = NSMenuItem(
         title: L10n.t("Restart Daemon", vi: "Khởi động lại daemon"),
         action: #selector(restartDaemon),
@@ -63,14 +68,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var restartDelaySec: TimeInterval = 1.0
     private var healthTimer: Timer?
     private var pairingWindow: PairingWindowController?
+    private var onboardingWindow: OnboardingWindowController?
+    private let forceOpenOnboarding: Bool
     private var sigTermSource: DispatchSourceSignal?
     private var sigIntSource: DispatchSourceSignal?
 
-    init(paths: RuntimePaths, host: String, port: Int, version: String) {
+    init(paths: RuntimePaths, host: String, port: Int, version: String, forceOpenOnboarding: Bool = false) {
         self.paths = paths
         self.host = host
         self.port = port
         self.version = version
+        self.forceOpenOnboarding = forceOpenOnboarding
         super.init()
     }
 
@@ -81,9 +89,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installSignalHandlers()
         startDaemon()
         probeHealth()
-        probeTailscaleURL()
+        evaluateFirstRunOnboarding()
         healthTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             self?.probeHealth()
+        }
+    }
+
+    private func evaluateFirstRunOnboarding() {
+        let defaults = UserDefaults.standard
+        if forceOpenOnboarding {
+            showOnboarding(startingAt: nil)
+            probeTailscaleURL()
+            return
+        }
+        if defaults.object(forKey: OnboardingWindowController.resumeStepKey) != nil {
+            let resume = defaults.integer(forKey: OnboardingWindowController.resumeStepKey)
+            defaults.removeObject(forKey: OnboardingWindowController.resumeStepKey)
+            showOnboarding(startingAt: resume)
+            probeTailscaleURL()
+            return
+        }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let status = SystemIntegration.probeTailscaleStatus()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.tailscaleURL = status.serveURL
+                self.refreshMenuUI()
+                let ax = SystemIntegration.isAccessibilityGranted()
+                let sr = SystemIntegration.isScreenRecordingGranted()
+                let completed = defaults.bool(forKey: OnboardingWindowController.completedKey)
+                if ax && sr && status.serveURL != nil {
+                    defaults.set(true, forKey: OnboardingWindowController.completedKey)
+                } else if !completed {
+                    self.showOnboarding(startingAt: nil)
+                }
+            }
         }
     }
 
@@ -128,6 +168,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         pairDockItem.target = self
         dockMenu.addItem(pairDockItem)
+
+        let wizardDockItem = NSMenuItem(
+            title: L10n.t("Setup Wizard…", vi: "Hướng dẫn thiết lập…"),
+            action: #selector(openOnboardingWizard),
+            keyEquivalent: ""
+        )
+        wizardDockItem.target = self
+        dockMenu.addItem(wizardDockItem)
 
         let restartDockItem = NSMenuItem(
             title: L10n.t("Restart Daemon", vi: "Khởi động lại daemon"),
@@ -245,6 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         openTailscaleItem.target = self
         openTailscaleItem.isHidden = true
         pairPhoneItem.target = self
+        setupWizardItem.target = self
         restartItem.target = self
         loginItemToggle.target = self
         permActionItem.target = self
@@ -259,6 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(openLocalItem)
         menu.addItem(openTailscaleItem)
         menu.addItem(pairPhoneItem)
+        menu.addItem(setupWizardItem)
         menu.addItem(restartItem)
         menu.addItem(.separator())
         menu.addItem(loginItemToggle)
@@ -485,6 +535,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
         }
         pairingWindow?.present()
+    }
+
+    @objc private func openOnboardingWizard() {
+        showOnboarding(startingAt: nil)
+    }
+
+    private func showOnboarding(startingAt step: Int?) {
+        if onboardingWindow == nil {
+            onboardingWindow = OnboardingWindowController(
+                runtimeURL: paths.runtimeURL,
+                getHostPort: { [weak self] in
+                    guard let self = self else { return ("127.0.0.1", 8765) }
+                    return RuntimeBootstrap.resolveHostAndPort(runtimeURL: self.paths.runtimeURL)
+                },
+                getTailscaleURL: { [weak self] in self?.tailscaleURL },
+                onTailscaleURLUpdated: { [weak self] url in
+                    self?.tailscaleURL = url
+                    self?.refreshMenuUI()
+                },
+                onRelaunchRequested: { [weak self] in
+                    self?.quitApp()
+                }
+            )
+        }
+        onboardingWindow?.present(startingAt: step)
     }
 
     @objc private func openTailscaleControlPage() {
