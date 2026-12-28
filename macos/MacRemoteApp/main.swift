@@ -58,6 +58,48 @@ if cliArgs.contains("--self-test-bootstrap") {
     }
 }
 
+if let idx = cliArgs.firstIndex(of: "--self-test-update"), idx + 1 < cliArgs.count {
+    guard let overrideHome = ProcessInfo.processInfo.environment["MACREMOTE_HOME"],
+          !overrideHome.isEmpty,
+          !overrideHome.contains("/Library/Application Support/MacRemote") else {
+        fputs("ERROR: --self-test-update requires an isolated MACREMOTE_HOME temp directory.\n", stderr)
+        exit(2)
+    }
+    guard let manifestURL = URL(string: cliArgs[idx + 1]) else {
+        fputs("ERROR: Invalid manifest URL.\n", stderr)
+        exit(2)
+    }
+    let mgr = UpdateManager(
+        paths: paths,
+        getHostPort: { RuntimeBootstrap.resolveHostAndPort(runtimeURL: paths.runtimeURL) },
+        onRestartRequested: {},
+        onUpdateAvailable: { _ in }
+    )
+    let sem = DispatchSemaphore(value: 0)
+    var exitCode: Int32 = 1
+    mgr.fetchManifest(manifestURL: manifestURL) { fetchRes in
+        switch fetchRes {
+        case .failure(let err):
+            fputs("ERROR: \(err.message)\n", stderr)
+            sem.signal()
+        case .success(let manifest):
+            mgr.applyHotPayload(manifest: manifest, verifyHealth: false) { applyRes in
+                switch applyRes {
+                case .success:
+                    print("{\"ok\":true,\"version\":\"\(manifest.version)\"}")
+                    exitCode = 0
+                case .failure(let err):
+                    fputs("ERROR: \(err.message)\n", stderr)
+                    exitCode = 1
+                }
+                sem.signal()
+            }
+        }
+    }
+    _ = sem.wait(timeout: .now() + 20.0)
+    exit(exitCode)
+}
+
 // First-run bootstrap (for standalone .app bundle or fresh runtime dir)
 do {
     try RuntimeBootstrap.bootstrapIfNeeded(paths: paths)

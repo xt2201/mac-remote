@@ -53,6 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         action: #selector(openLogsFolder),
         keyEquivalent: ""
     )
+    private let checkUpdatesItem = NSMenuItem(
+        title: L10n.t("Check for Updates…", vi: "Kiểm tra cập nhật…"),
+        action: #selector(checkForUpdates),
+        keyEquivalent: ""
+    )
     private let quitItem = NSMenuItem(
         title: L10n.t("Quit MacRemote", vi: "Thoát MacRemote"),
         action: #selector(quitApp),
@@ -69,6 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var healthTimer: Timer?
     private var pairingWindow: PairingWindowController?
     private var onboardingWindow: OnboardingWindowController?
+    private var updateManager: UpdateManager?
+    private var availableUpdateVersion: String?
     private let forceOpenOnboarding: Bool
     private var sigTermSource: DispatchSourceSignal?
     private var sigIntSource: DispatchSourceSignal?
@@ -89,10 +96,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installSignalHandlers()
         startDaemon()
         probeHealth()
+        setupUpdateManager()
         evaluateFirstRunOnboarding()
         healthTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             self?.probeHealth()
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15.0) { [weak self] in
+            self?.updateManager?.runPassiveCheckIfDue()
+        }
+    }
+
+    private func setupUpdateManager() {
+        updateManager = UpdateManager(
+            paths: paths,
+            getHostPort: { [weak self] in
+                guard let self = self else { return ("127.0.0.1", 8765) }
+                return RuntimeBootstrap.resolveHostAndPort(runtimeURL: self.paths.runtimeURL)
+            },
+            onRestartRequested: { [weak self] in
+                self?.restartDaemon()
+            },
+            onUpdateAvailable: { [weak self] manifest in
+                self?.availableUpdateVersion = manifest?.version
+                self?.refreshMenuUI()
+            }
+        )
     }
 
     private func evaluateFirstRunOnboarding() {
@@ -212,6 +240,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keyEquivalent: "r"
         )
         restartAppItem.target = self
+        let updateAppItem = NSMenuItem(
+            title: L10n.t("Check for Updates…", vi: "Kiểm tra cập nhật…"),
+            action: #selector(checkForUpdates),
+            keyEquivalent: ""
+        )
+        updateAppItem.target = self
         let quitAppItem = NSMenuItem(
             title: L10n.t("Quit MacRemote", vi: "Thoát MacRemote"),
             action: #selector(quitApp),
@@ -222,6 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appMenu.addItem(openItem)
         appMenu.addItem(pairAppItem)
         appMenu.addItem(restartAppItem)
+        appMenu.addItem(updateAppItem)
         appMenu.addItem(.separator())
         appMenu.addItem(quitAppItem)
         NSApp.mainMenu = mainMenu
@@ -297,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         restartItem.target = self
         loginItemToggle.target = self
         permActionItem.target = self
+        checkUpdatesItem.target = self
         logsItem.target = self
         quitItem.target = self
 
@@ -313,6 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(loginItemToggle)
         menu.addItem(permActionItem)
+        menu.addItem(checkUpdatesItem)
         menu.addItem(logsItem)
         menu.addItem(.separator())
         menu.addItem(quitItem)
@@ -355,6 +392,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
 
         loginItemToggle.state = SystemIntegration.isLaunchAtLoginEnabled() ? .on : .off
+
+        if let newVer = availableUpdateVersion {
+            checkUpdatesItem.title = L10n.f("Update Available (v%@)…", vi: "Có bản mới (v%@)…", newVer)
+        } else {
+            checkUpdatesItem.title = L10n.t("Check for Updates…", vi: "Kiểm tra cập nhật…")
+        }
 
         if let tsURL = tailscaleURL {
             tailscaleInfoItem.title = "Tailscale: \(tsURL.absoluteString)"
@@ -603,6 +646,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func checkPermissions() {
         _ = SystemIntegration.requestMacPermissions()
         refreshMenuUI()
+    }
+
+    @objc private func checkForUpdates() {
+        updateManager?.checkForUpdatesInteractive()
     }
 
     @objc private func openLogsFolder() {
