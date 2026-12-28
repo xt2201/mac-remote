@@ -272,6 +272,7 @@ function renderUI() {
   const shell = document.querySelector?.(".app-shell");
   shell?.classList.toggle("is-offline", !avail.canControl);
   shell?.setAttribute("data-active-mode", st.mode);
+  shell?.setAttribute("data-active-tab", st.activeTab);
   $("view-control")?.setAttribute("data-active-mode", st.mode);
   $("banner-offline")?.classList.toggle("hidden", avail.canControl || !st.token);
   if (st.connState === "protocol_mismatch") $("banner-reload")?.classList.remove("hidden");
@@ -338,6 +339,9 @@ function renderUI() {
   if ($("kb-mode-compose")) setPressed($("kb-mode-compose"), !isLive);
   if ($("kb-mode-live")) setPressed($("kb-mode-live"), isLive);
   $("btn-unlock-open")?.classList.toggle("hidden", !(st.unlockEnabled && st.screenLocked));
+  $("btn-stage-unlock")?.classList.toggle("hidden", !(st.unlockEnabled && st.screenLocked));
+  const stageEl = $("screen-stage");
+  if (stageEl) stageEl.setAttribute("data-stream-live", String(st.streamState === "webrtc" || st.streamState === "jpeg"));
 
   if ($("range-sensitivity") && Number($("range-sensitivity").value) !== st.sensitivity) $("range-sensitivity").value = String(st.sensitivity);
   if ($("lbl-sensitivity")) $("lbl-sensitivity").textContent = Number(st.sensitivity).toFixed(1);
@@ -724,6 +728,7 @@ function wireUI() {
     catch (err) { showHud(err?.message || "Lỗi cho Mac ngủ", { isError: true }); }
   });
   on($("btn-unlock-open"), "click", () => { if ($("input-unlock-pw")) $("input-unlock-pw").value = ""; openOverlay($("modal-unlock"), $("input-unlock-pw")); });
+  on($("btn-stage-unlock"), "click", () => { if ($("input-unlock-pw")) $("input-unlock-pw").value = ""; openOverlay($("modal-unlock"), $("input-unlock-pw")); });
   on($("btn-unlock-cancel"), "click", () => { if ($("input-unlock-pw")) $("input-unlock-pw").value = ""; closeOverlay($("modal-unlock")); });
   on($("form-unlock"), "submit", async (e) => {
     e.preventDefault();
