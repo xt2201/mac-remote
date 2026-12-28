@@ -245,8 +245,20 @@ function renderUI() {
   shell?.classList.toggle("is-offline", !avail.canControl);
   shell?.setAttribute("data-active-mode", st.mode);
   $("view-control")?.setAttribute("data-active-mode", st.mode);
-  $("banner-offline")?.classList.toggle("hidden", avail.canControl);
+  $("banner-offline")?.classList.toggle("hidden", avail.canControl || !st.token);
   if (st.connState === "protocol_mismatch") $("banner-reload")?.classList.remove("hidden");
+
+  // Disable actions that require an active connection/pairing token.
+  const hasToken = Boolean(st.token);
+  if ($("btn-logout-token")) $("btn-logout-token").disabled = !hasToken;
+  $$("[data-power]").forEach((b) => { b.disabled = !avail.canControl; });
+  if ($("btn-keep-awake")) $("btn-keep-awake").disabled = !avail.canControl;
+  if ($("btn-mac-sleep")) $("btn-mac-sleep").disabled = !avail.canControl;
+  if ($("btn-sync-trackpad")) $("btn-sync-trackpad").disabled = !avail.canControl;
+  $$("[data-copy-shortcut]").forEach((b) => { b.disabled = !hasToken; });
+  if ($("sc-url-power") && typeof location !== "undefined" && !$("sc-url-power").textContent) {
+    $("sc-url-power").textContent = `${location.origin}/api/action/power`;
+  }
 
   renderActiveChips();
   setPressed($("btn-drag-lock"), st.dragging);
@@ -354,6 +366,15 @@ function renderDisplays() {
   if (!sel) return;
   const displays = store.getState().displays, current = sel.value;
   sel.innerHTML = "";
+  if (!displays.length) {
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = store.getState().token ? "Chưa có màn hình" : "Cần ghép nối";
+    sel.appendChild(empty);
+    sel.disabled = true;
+    return;
+  }
+  sel.disabled = false;
   for (const d of displays) {
     const opt = document.createElement("option");
     opt.value = String(d.id);
@@ -416,9 +437,17 @@ function createShortcutItem(sc, { pinnedSection = false, index = 0, total = 0 } 
 function renderShortcuts() {
   const grid = $("shortcuts-grid"), pinnedGrid = $("pinned-shortcuts-grid");
   if (!grid || !pinnedGrid) return;
-  const { shortcuts, pinnedShortcuts } = store.getState();
+  const { shortcuts, pinnedShortcuts, token } = store.getState();
   const byId = new Map(shortcuts.map((s) => [s.id, s]));
   grid.innerHTML = ""; pinnedGrid.innerHTML = "";
+  if (!shortcuts.length) {
+    const empty = document.createElement("div");
+    empty.className = "muted small";
+    empty.textContent = token ? "Chưa có phím tắt nào." : "Chưa ghép nối — hãy ghép nối để tải danh sách phím tắt.";
+    grid.appendChild(empty);
+    $("pinned-shortcuts-card")?.classList.add("hidden");
+    return;
+  }
   shortcuts.forEach((sc) => grid.appendChild(createShortcutItem(sc)));
   const ordered = pinnedShortcuts.map((id) => byId.get(id)).filter(Boolean);
   ordered.forEach((sc, index) => pinnedGrid.appendChild(createShortcutItem(sc, { pinnedSection: true, index, total: ordered.length })));
@@ -426,6 +455,11 @@ function renderShortcuts() {
 }
 
 async function refreshAll() {
+  if (!store.getState().token) {
+    renderDisplays();
+    renderShortcuts();
+    return;
+  }
   try {
     const [status, profile, displays, shortcuts] = await Promise.all([
       conn.apiFetch("/api/status"), conn.apiFetch("/api/trackpad-profile"),
@@ -624,7 +658,13 @@ function wireUI() {
   });
 
   // Shortcuts, trackpad prefs, power, unlock, Apple Shortcuts copy
-  on($("btn-refresh-shortcuts"), "click", refreshAll);
+  on($("btn-refresh-shortcuts"), "click", () => {
+    if (!store.getState().token) {
+      showHud("Chưa ghép nối tới Mac", { isError: true });
+      return;
+    }
+    refreshAll();
+  });
   on($("range-sensitivity"), "input", (e) => { const v = Number(e.target.value); store.setState({ sensitivity: v }); if ($("lbl-sensitivity")) $("lbl-sensitivity").textContent = v.toFixed(1); });
   on($("chk-natural-override"), "change", (e) => store.setState({ naturalScroll: Boolean(e.target.checked) }));
   on($("chk-auto-keyboard"), "change", (e) => store.setState({ autoKeyboard: Boolean(e.target.checked) }));
@@ -674,6 +714,11 @@ function wireUI() {
   }));
 
   keyboard.bind();
+  on($("kb-close-btn"), "click", () => {
+    if (store.getState().mode === "type") {
+      store.setState({ mode: "screen" });
+    }
+  });
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("keydown", (e) => {
       if (!activeOverlay || activeOverlay.classList?.contains("hidden")) return;
@@ -707,5 +752,7 @@ store.subscribe(renderUI);
 consumeFragmentToken();
 wireUI();
 renderUI();
+renderDisplays();
+renderShortcuts();
 registerSW();
 restoreBackupToken().finally(() => conn.connectWS());
