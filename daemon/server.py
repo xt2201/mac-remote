@@ -944,6 +944,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # --- Static PWA files ---
 
+    @app.middleware("http")
+    async def _pwa_no_cache_middleware(request: Request, call_next: Any) -> Any:
+        response = await call_next(request)
+        path = request.url.path
+        if path in ("/", "/index.html", "/sw.js") or path.endswith((".js", ".css")):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
+
     @app.get("/")
     async def index() -> FileResponse:
         return FileResponse(WEB_DIR / "index.html")
