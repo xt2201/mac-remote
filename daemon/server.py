@@ -492,6 +492,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=403,
                 detail="Mac chưa cấp quyền Screen Recording cho MacRemote (launchd). Mở System Settings → Privacy & Security → Screen & System Audio Recording.",
             )
+        displays = await asyncio.to_thread(state.screen_ctrl.list_displays)
+        valid_ids = {int(d["id"]) for d in displays if isinstance(d, dict) and "id" in d}
+        if valid_ids and body.display_id not in valid_ids:
+            logger.warning("Refused WebRTC offer: unknown display_id=%d", body.display_id)
+            raise HTTPException(status_code=404, detail="Display not found")
         try:
             return await state.screen_ctrl.create_webrtc_answer(
                 sdp=body.sdp,
