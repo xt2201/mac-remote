@@ -1108,7 +1108,14 @@ function wireUI() {
     if ($("input-unlock-pw")) $("input-unlock-pw").value = "";
     closeOverlay($("modal-unlock"));
     if (!pw) return;
-    try { await conn.apiFetch("/api/action/unlock", { method: "POST", body: JSON.stringify({ password: pw }) }); showHud("Đã gửi lệnh mở khoá"); }
+    try {
+      const res = await conn.apiFetch("/api/action/unlock", { method: "POST", body: JSON.stringify({ password: pw }) });
+      if (res?.unlocked === false) {
+        showHud("Đã gửi mật khẩu nhưng Mac chưa mở khoá", { isError: true });
+      } else {
+        showHud("Đã mở khoá Mac");
+      }
+    }
     catch (err) { showHud(err?.message || "Mở khoá thất bại", { isError: true }); }
   });
 
@@ -1123,6 +1130,10 @@ function wireUI() {
 
   keyboard.bind();
   if (typeof document !== "undefined" && document.addEventListener) {
+    // Prevent iOS Safari / standalone PWA from pinching/zooming the outer page chrome.
+    for (const ev of ["gesturestart", "gesturechange", "gestureend"]) {
+      document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+    }
     document.addEventListener("keydown", (e) => {
       if (!activeOverlay || activeOverlay.classList?.contains("hidden")) return;
       if (e.key === "Escape") { e.preventDefault(); closeOverlay(activeOverlay); return; }

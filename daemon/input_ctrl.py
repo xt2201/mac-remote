@@ -127,6 +127,31 @@ KEYCODES: dict[str, int] = {
     "f12": 111,
 }
 
+# Shifted US ANSI symbols mapping to base key name in KEYCODES
+_SHIFTED_SYMBOLS: dict[str, str] = {
+    "!": "1",
+    "@": "2",
+    "#": "3",
+    "$": "4",
+    "%": "5",
+    "^": "6",
+    "&": "7",
+    "*": "8",
+    "(": "9",
+    ")": "0",
+    "_": "-",
+    "+": "=",
+    "{": "[",
+    "}": "]",
+    "|": "\\",
+    ":": ";",
+    '"': "'",
+    "<": ",",
+    ">": ".",
+    "?": "/",
+    "~": "`",
+}
+
 # Bitmask matching Quartz kCGEventFlagMask*
 MOD_FLAG_MAP: dict[str, int] = {
     "shift": 1 << 17,
@@ -776,13 +801,88 @@ class NativeInputBackend:
             finally:
                 self._active_text_tap = prev_tap
 
+    def _wake_display_for_unlock(self) -> bool:
+        """Wake sleeping Mac display before typing into loginwindow. Returns True if it was asleep."""
+        Q = self._Quartz
+        was_asleep = False
+        with contextlib.suppress(Exception):
+            if hasattr(Q, "CGDisplayIsAsleep") and hasattr(Q, "CGMainDisplayID"):
+                was_asleep = bool(Q.CGDisplayIsAsleep(Q.CGMainDisplayID()))
+        with contextlib.suppress(Exception):
+            subprocess.run(
+                ["/usr/bin/caffeinate", "-u", "-t", "1"],
+                check=False,
+                timeout=2.5,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        if was_asleep:
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                try:
+                    if not Q.CGDisplayIsAsleep(Q.CGMainDisplayID()):
+                        break
+                except Exception:
+                    break
+                time.sleep(0.08)
+        return was_asleep
+
+    def _post_hid_keycode(self, keycode: int, flags: int = 0) -> None:
+        Q = self._Quartz
+        hid_tap = getattr(Q, "kCGHIDEventTap", 0)
+        down = Q.CGEventCreateKeyboardEvent(self._source, keycode, True)
+        up = Q.CGEventCreateKeyboardEvent(self._source, keycode, False)
+        if down is not None and up is not None:
+            Q.CGEventSetFlags(down, flags)
+            Q.CGEventSetFlags(up, flags)
+            Q.CGEventPost(hid_tap, down)
+            Q.CGEventPost(hid_tap, up)
+
     def type_unlock_secret(self, password: str) -> None:
-        # Type directly into lock screen without touching clipboard or logging.
+        # Wake display & type real ANSI keycodes on kCGHIDEventTap so macOS loginwindow
+        # accepts the password reliably (multi-char virtualKey=0 unicode chunks are often dropped).
+        # Never touch clipboard or log password/length.
+        Q = self._Quartz
+        shift_mask = getattr(Q, "kCGEventFlagMaskShift", 1 << 17)
+        key_delay = getattr(self, "_unlock_key_delay_sec", 0.018)
+        settle_override = getattr(self, "_unlock_settle_sec", None)
         try:
             with self._get_type_lock():
-                self._post_unicode(password)
-                time.sleep(0.04)
-                self._post_keycode(KEYCODES["return"])
+                was_asleep = self._wake_display_for_unlock()
+                if settle_override is not None:
+                    settle = float(settle_override)
+                else:
+                    settle = 0.45 if was_asleep else 0.12
+                if settle > 0:
+                    time.sleep(settle)
+                # Harmless Shift tap wakes the password input field if lock clock/screensaver is up.
+                self._post_hid_keycode(56, 0)
+                if settle > 0:
+                    time.sleep(min(settle, 0.25))
+
+                prev_tap = getattr(self, "_active_text_tap", None)
+                self._active_text_tap = getattr(Q, "kCGHIDEventTap", 0)
+                try:
+                    for ch in password:
+                        if ch in _SHIFTED_SYMBOLS:
+                            kc = KEYCODES.get(_SHIFTED_SYMBOLS[ch])
+                            if kc is not None:
+                                self._post_hid_keycode(kc, shift_mask)
+                        elif "A" <= ch <= "Z":
+                            kc = KEYCODES.get(ch.lower())
+                            if kc is not None:
+                                self._post_hid_keycode(kc, shift_mask)
+                        elif ch in KEYCODES:
+                            self._post_hid_keycode(KEYCODES[ch], 0)
+                        else:
+                            self._post_unicode(ch, 0)
+                        if key_delay > 0:
+                            time.sleep(key_delay)
+                    if key_delay > 0:
+                        time.sleep(0.06)
+                    self._post_hid_keycode(KEYCODES["return"], 0)
+                finally:
+                    self._active_text_tap = prev_tap
         finally:
             del password
 

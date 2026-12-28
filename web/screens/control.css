@@ -13,6 +13,8 @@ body {
   line-height: 1.4;
   overflow: hidden;
   overscroll-behavior: none;
+  max-width: 100vw;
+  touch-action: manipulation;
 }
 
 .app-shell {
@@ -20,12 +22,14 @@ body {
   display: flex;
   flex-direction: column;
   width: 100%;
+  max-width: 100%;
   height: 100vh;
   height: 100dvh;
   padding-top: var(--sat);
   padding-left: var(--sal);
   padding-right: var(--sar);
   overflow: hidden;
+  overflow-x: hidden;
   background: var(--background);
 }
 

@@ -557,8 +557,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         pw = body.password
         try:
             await asyncio.to_thread(state.input_ctrl.type_unlock_secret, pw)
-            logger.info("Unlock sequence dispatched from %s", ip)
-            return {"ok": True}
+            unlocked = True
+            if not cfg.dry_run:
+                unlocked = False
+                for _ in range(15):
+                    await asyncio.sleep(0.1)
+                    still_locked = await asyncio.to_thread(is_screen_locked, dry_run=False)
+                    if not still_locked:
+                        unlocked = True
+                        break
+            logger.info("Unlock sequence dispatched from %s (unlocked=%s)", ip, unlocked)
+            return {"ok": True, "unlocked": unlocked}
         finally:
             del pw
 
