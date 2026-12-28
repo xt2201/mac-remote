@@ -267,7 +267,7 @@ function renderUI() {
     $("battery-badge").innerHTML = battPct ? `${icon}<span>${esc(battPct)}</span>` : "";
     $("battery-badge").classList.toggle("hidden", !battPct);
   }
-  if ($("select-theme")) $("select-theme").value = st.theme || "dark";
+  if ($("select-theme")) $("select-theme").value = st.theme || "system";
 
   const shell = document.querySelector?.(".app-shell");
   shell?.classList.toggle("is-offline", !avail.canControl);
@@ -332,9 +332,10 @@ function renderUI() {
   }
 
   const isTp = st.screenTouchMode === "trackpad";
-  if ($("btn-touch-mode")) { setPressed($("btn-touch-mode"), !isTp); $("btn-touch-mode").textContent = isTp ? "Trackpad" : "Chạm thẳng"; }
-  if ($("btn-screen-touch-toggle")) { setPressed($("btn-screen-touch-toggle"), !isTp); $("btn-screen-touch-toggle").textContent = isTp ? "Di chuột" : "Chạm thẳng"; }
-  if ($("ft-click-mode")) { setPressed($("ft-click-mode"), isTp); $("ft-click-mode").textContent = isTp ? "Trackpad" : "Chạm thẳng"; }
+  const touchLabel = isTp ? "Di chuột" : "Chạm thẳng";
+  if ($("btn-touch-mode")) { setPressed($("btn-touch-mode"), !isTp); $("btn-touch-mode").textContent = touchLabel; }
+  if ($("btn-screen-touch-toggle")) { setPressed($("btn-screen-touch-toggle"), !isTp); $("btn-screen-touch-toggle").textContent = touchLabel; }
+  if ($("ft-click-mode")) { setPressed($("ft-click-mode"), !isTp); $("ft-click-mode").textContent = touchLabel; }
   const isLive = st.kbMode === "live";
   if ($("kb-mode-compose")) setPressed($("kb-mode-compose"), !isLive);
   if ($("kb-mode-live")) setPressed($("kb-mode-live"), isLive);
@@ -429,7 +430,7 @@ function createShortcutItem(sc, { pinnedSection = false, index = 0, total = 0 } 
   const runBtn = document.createElement("button");
   runBtn.type = "button";
   runBtn.className = "shortcut-run";
-  runBtn.innerHTML = `<span class="sc-icon">${renderIcon(sc.icon || "zap")}</span><span class="sc-meta"><span class="sc-group">${esc(sc.group || "")}</span><span class="sc-label">${esc(sc.label)}</span></span>`;
+  runBtn.innerHTML = `<span class="shortcut-icon">${renderIcon(sc.icon || "zap")}</span><span class="shortcut-text"><span class="shortcut-group">${esc(sc.group || "")}</span><span class="shortcut-label">${esc(sc.label)}</span></span>`;
   on(runBtn, "click", async () => {
     try { await conn.apiFetch("/api/action/shortcut", { method: "POST", body: JSON.stringify({ id: sc.id }) }); showHud(sc.label); }
     catch (err) { showHud(err?.message || "Không chạy được phím tắt", { isError: true }); }
@@ -441,7 +442,7 @@ function createShortcutItem(sc, { pinnedSection = false, index = 0, total = 0 } 
   if (pinnedSection && total > 1) {
     for (const [delta, icon, label, disabled] of [[-1, "arrow-up", "lên", index === 0], [1, "arrow-down", "xuống", index === total - 1]]) {
       const mv = document.createElement("button");
-      mv.type = "button"; mv.className = "shortcut-move"; mv.disabled = disabled;
+      mv.type = "button"; mv.className = "shortcut-reorder"; mv.disabled = disabled;
       mv.setAttribute("aria-label", `Di chuyển ${sc.label} ${label}`); mv.innerHTML = renderIcon(icon);
       on(mv, "click", () => {
         const list = [...store.getState().pinnedShortcuts], i = list.indexOf(sc.id), j = i + delta;
@@ -695,7 +696,7 @@ function wireUI() {
       if (dictating && recognition) { recognition.stop(); return; }
       try {
         const rec = new SpeechRec(); rec.lang = "vi-VN"; rec.interimResults = false; rec.maxAlternatives = 1;
-        recognition = rec; dictating = true; $("btn-dictation").classList.add("active"); $("btn-dictation").textContent = "Đang nghe…";
+        recognition = rec; dictating = true; $("btn-dictation").classList.add("active"); $("btn-dictation").setAttribute("aria-pressed", "true"); $("btn-dictation").setAttribute("aria-label", "Đang nghe… chạm để dừng");
         rec.onresult = (ev) => {
           const text = ev.results?.[0]?.[0]?.transcript || "";
           if (!text) return;
@@ -703,7 +704,7 @@ function wireUI() {
           else showHud("Đã gửi giọng nói");
         };
         rec.onerror = (ev) => { keyboard?.open({ focus: true }); showHud(ev?.error === "not-allowed" || ev?.error === "service-not-allowed" ? "Safari chặn micro — hãy chạm phím micro trên bàn phím iPhone (chế độ Live)" : "Chạm phím micro trên bàn phím iPhone để đọc thẳng sang Mac"); };
-        rec.onend = () => { dictating = false; recognition = null; $("btn-dictation")?.classList.remove("active"); if ($("btn-dictation")) $("btn-dictation").textContent = "Đọc"; };
+        rec.onend = () => { dictating = false; recognition = null; $("btn-dictation")?.classList.remove("active"); $("btn-dictation")?.setAttribute("aria-pressed", "false"); $("btn-dictation")?.setAttribute("aria-label", "Đọc chính tả"); };
         rec.start(); return;
       } catch { dictating = false; }
     }

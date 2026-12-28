@@ -828,7 +828,6 @@ summary:focus-visible {
   flex: 1;
   min-height: 0;
   background-color: var(--surface-trackpad);
-  background-image: linear-gradient(180deg, #141923 0%, #0f131a 100%);
   border: 1px solid var(--border-strong);
   border-radius: 16px;
   touch-action: none;
@@ -995,8 +994,8 @@ summary:focus-visible {
 
 .gesture-hud.error {
   border-color: var(--danger);
-  background: #421210;
-  color: #ffd9d6;
+  background: var(--banner-err-bg);
+  color: var(--banner-err-fg);
 }
 
 /* Fullscreen Screen-as-Trackpad */
@@ -1052,22 +1051,35 @@ body.is-fullscreen .stats-overlay {
 .floating-toolbar {
   position: fixed;
   bottom: calc(var(--sab) + 12px);
-  left: 8px;
-  right: 8px;
+  left: 4px;
+  right: 4px;
   margin: 0 auto;
   width: fit-content;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100vw - 8px);
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 6px 8px;
+  justify-content: flex-start;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 3px;
+  padding: 4px;
   border-radius: 16px;
   background: var(--surface-glass);
   border: 1px solid var(--border-strong);
   backdrop-filter: blur(18px);
   z-index: 70;
+}
+
+.floating-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.floating-toolbar .pill-btn {
+  min-width: 44px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  letter-spacing: -0.01em;
 }
 
 .floating-toolbar.collapsed .ft-item {
@@ -1354,6 +1366,11 @@ body.is-fullscreen .stats-overlay {
   background: var(--surface);
 }
 
+.shortcut-reorder:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .shortcut-pin.pinned {
   color: var(--warn);
 }
@@ -1509,7 +1526,7 @@ body.is-fullscreen .stats-overlay {
 }
 
 .warn-text {
-  color: #ffd580;
+  color: var(--banner-warn-fg);
 }
 
 .mono {
@@ -1573,7 +1590,7 @@ body.is-fullscreen .stats-overlay {
 
 .chip-btn.danger-outline {
   border-color: var(--danger);
-  color: #ffb8b3;
+  color: var(--banner-err-fg);
 }
 
 /* Native iOS UITabBar — frosted glass, hairline top, tint-only active state */
@@ -1808,8 +1825,8 @@ body.is-fullscreen .stats-overlay {
 
 .pair-error {
   font-size: 12.5px;
-  color: #ffb8b3;
-  background: #2e1110;
+  color: var(--banner-err-fg);
+  background: var(--banner-err-bg);
   border: 1px solid var(--danger);
   border-radius: 8px;
   padding: 8px 10px;

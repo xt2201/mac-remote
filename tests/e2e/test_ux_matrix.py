@@ -397,7 +397,7 @@ def _enable_direct_screen_mode(page: Any) -> None:
     page.locator("#btn-fullscreen-screen").click()
     page.wait_for_timeout(150)
     ft_mode = page.locator("#ft-click-mode")
-    if "Trackpad" in (ft_mode.text_content() or ""):
+    if "Di chuột" in (ft_mode.text_content() or ""):
         ft_mode.click()
         page.wait_for_timeout(100)
 
