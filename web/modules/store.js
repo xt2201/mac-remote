@@ -156,7 +156,7 @@ export function getDefaultState() {
     onboardingDone: false,
     quality: "auto",
     transport: "auto",
-    theme: "dark",
+    theme: "system",
     displayId: null,
     displays: [],
     shortcuts: [],
