@@ -1,0 +1,93 @@
+import AppKit
+import Foundation
+
+let cliArgs = CommandLine.arguments
+let paths = RuntimePaths.resolve()
+
+if cliArgs.contains("--version") {
+    let ver = RuntimeBootstrap.resolveVersion(runtimeURL: paths.runtimeURL)
+    let shell = RuntimeBootstrap.resolveNativeShellVersion()
+    print("MacRemote \(ver) (shell \(shell), lang \(L10n.current.rawValue))")
+    exit(0)
+}
+
+if cliArgs.contains("--probe-permissions") {
+    let payload: [String: Bool] = [
+        "accessibility": SystemIntegration.isAccessibilityGranted(),
+        "screen_recording": SystemIntegration.isScreenRecordingGranted(),
+    ]
+    if let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+       let str = String(data: data, encoding: .utf8) {
+        print(str)
+    }
+    exit(0)
+}
+
+if cliArgs.contains("--request-permissions") {
+    let perms = SystemIntegration.requestMacPermissions()
+    let payload: [String: Bool] = ["accessibility": perms.ax, "screen_recording": perms.sr]
+    if let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+       let str = String(data: data, encoding: .utf8) {
+        print(str)
+    }
+    exit(0)
+}
+
+if cliArgs.contains("--self-test-bootstrap") {
+    do {
+        let seeded = try RuntimeBootstrap.bootstrapIfNeeded(paths: paths)
+        let hp = RuntimeBootstrap.resolveHostAndPort(runtimeURL: paths.runtimeURL)
+        let py = RuntimeBootstrap.resolvePythonExecutable(paths: paths)?.path ?? ""
+        let payload: [String: Any] = [
+            "ok": true,
+            "seeded": seeded,
+            "host": hp.host,
+            "port": hp.port,
+            "python_exists": !py.isEmpty,
+            "version": RuntimeBootstrap.resolveVersion(runtimeURL: paths.runtimeURL),
+            "native_shell_version": RuntimeBootstrap.resolveNativeShellVersion(),
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+           let str = String(data: data, encoding: .utf8) {
+            print(str)
+        }
+        exit(0)
+    } catch {
+        fputs("ERROR: bootstrap failed: \(error.localizedDescription)\n", stderr)
+        exit(1)
+    }
+}
+
+// First-run bootstrap (for standalone .app bundle or fresh runtime dir)
+do {
+    try RuntimeBootstrap.bootstrapIfNeeded(paths: paths)
+} catch {
+    fputs("WARN: runtime bootstrap error: \(error.localizedDescription)\n", stderr)
+}
+
+let hostPort = RuntimeBootstrap.resolveHostAndPort(runtimeURL: paths.runtimeURL)
+let localControlURL = URL(string: "http://\(hostPort.host):\(hostPort.port)/")!
+
+// Single-instance guard: if launched manually from Finder while launchd instance is already active,
+// open the control page in browser and exit cleanly without conflicting on the port.
+// When launched by launchd itself (XPC_SERVICE_NAME=com.local.macremote), never abort for a stray Finder instance.
+let isLaunchdManaged = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == SystemIntegration.launchAgentLabel
+if !isLaunchdManaged, let bid = Bundle.main.bundleIdentifier {
+    let currentPID = ProcessInfo.processInfo.processIdentifier
+    let others = NSRunningApplication.runningApplications(withBundleIdentifier: bid)
+        .filter { $0.processIdentifier != currentPID }
+    if !others.isEmpty {
+        NSWorkspace.shared.open(localControlURL)
+        exit(0)
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate(
+    paths: paths,
+    host: hostPort.host,
+    port: hostPort.port,
+    version: RuntimeBootstrap.resolveVersion(runtimeURL: paths.runtimeURL)
+)
+app.delegate = delegate
+app.run()

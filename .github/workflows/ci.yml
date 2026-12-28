@@ -50,10 +50,12 @@ jobs:
           python -m json.tool daemon/shortcuts.json > /dev/null
           python -m json.tool web/manifest.json > /dev/null
 
-      - name: Build Swift capture helper
+      - name: Build Swift capture helper and MacRemoteApp
         run: |
           mkdir -p build
-          swiftc -O daemon/capture_helper.swift -o build/macremote-capture
+          SWIFT_TARGET="$(uname -m)-apple-macosx14.0"
+          swiftc -O -target "$SWIFT_TARGET" daemon/capture_helper.swift -o build/macremote-capture
+          swiftc -O -target "$SWIFT_TARGET" macos/MacRemoteApp/*.swift -o build/MacRemote-check
 
       - name: Verify theme contrast and forbid hardcoded colors
         run: |
