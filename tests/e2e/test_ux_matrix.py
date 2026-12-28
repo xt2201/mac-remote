@@ -287,7 +287,7 @@ def test_viewport_matrix_layout_and_accessibility(
 def test_p0_close_keyboard_releases_cmd_modifier(
     app_page: Any, mock_server: MockServerHandle
 ) -> None:
-    app_page.locator("#btn-kb-toggle").click()
+    app_page.locator("#btn-screen-kb").click()
     cmd_btn = app_page.locator("#keyboard-drawer [data-mod='cmd']")
     cmd_btn.click()
     assert cmd_btn.evaluate("el => el.classList.contains('active')")
@@ -297,7 +297,7 @@ def test_p0_close_keyboard_releases_cmd_modifier(
     mock_server.clear()
 
     # Reopen and type 'q' -> must NOT send mods: ["cmd"]
-    app_page.locator("#btn-kb-toggle").click()
+    app_page.locator("#btn-screen-kb").click()
     assert not cmd_btn.evaluate("el => el.classList.contains('active')")
     app_page.locator("#kb-text-input").fill("q")
     app_page.wait_for_timeout(200)
@@ -436,10 +436,10 @@ def test_p1_close_kb_preserves_normal_draft_clears_password_draft(
     app_page: Any, mock_server: MockServerHandle
 ) -> None:
     # Normal text draft preserved
-    app_page.locator("#btn-kb-toggle").click()
+    app_page.locator("#btn-screen-kb").click()
     app_page.locator("#kb-text-input").fill("xin chao mac")
     app_page.locator("#kb-close-btn").click()
-    app_page.locator("#btn-kb-toggle").click()
+    app_page.locator("#btn-screen-kb").click()
     assert app_page.locator("#kb-text-input").input_value() == "xin chao mac"
 
     # Password draft cleared when secure: true
@@ -450,14 +450,14 @@ def test_p1_close_kb_preserves_normal_draft_clears_password_draft(
     )
     app_page.locator("#kb-text-input").fill("secret-pw")
     app_page.locator("#kb-close-btn").click()
-    app_page.locator("#btn-kb-toggle").click()
+    app_page.locator("#btn-screen-kb").click()
     assert app_page.locator("#kb-text-input").input_value() == ""
 
 
 def test_p1_cmd_hotkey_does_not_append_to_existing_draft(
     app_page: Any, mock_server: MockServerHandle
 ) -> None:
-    app_page.locator("#btn-kb-toggle").click()
+    app_page.locator("#btn-screen-kb").click()
     inp = app_page.locator("#kb-text-input")
     inp.fill("hello ")
     app_page.locator("#keyboard-drawer [data-mod='cmd']").click()
