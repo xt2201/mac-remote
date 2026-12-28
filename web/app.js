@@ -552,7 +552,28 @@ function wireUI() {
   ["btn-display-open", "btn-quick-open", "btn-quick-toggle"].forEach((id) =>
     on($(id), "click", () => openOverlay($(id === "btn-display-open" ? "sheet-display" : "sheet-quick")))
   );
-  SHEET_IDS.forEach((id) => on($(id), "click", (e) => { if (e.target === $(id) || e.target?.closest?.("[data-close-sheet]")) closeOverlay($(id)); }));
+  SHEET_IDS.forEach((id) => {
+    const backdrop = $(id);
+    on(backdrop, "click", (e) => { if (e.target === backdrop || e.target?.closest?.("[data-close-sheet]")) closeOverlay(backdrop); });
+    const sheet = backdrop?.querySelector?.(".sheet");
+    const handle = backdrop?.querySelector?.(".sheet-grabber, .sheet-header");
+    let startY = null;
+    on(handle, "touchstart", (e) => { startY = e.touches?.[0]?.clientY ?? null; });
+    on(handle, "touchmove", (e) => {
+      if (startY == null || !sheet) return;
+      const dy = (e.touches?.[0]?.clientY ?? startY) - startY;
+      if (dy > 0) sheet.style.transform = `translateY(${dy}px)`;
+    });
+    const finishSwipe = (e) => {
+      if (startY == null || !sheet) return;
+      const dy = ((e.changedTouches?.[0]?.clientY ?? startY) - startY);
+      sheet.style.transform = "";
+      startY = null;
+      if (dy > 72) closeOverlay(backdrop);
+    };
+    on(handle, "touchend", finishSwipe);
+    on(handle, "touchcancel", finishSwipe);
+  });
   on($("btn-sheet-display-close"), "click", () => closeOverlay($("sheet-display")));
   on($("btn-sheet-quick-close"), "click", () => closeOverlay($("sheet-quick")));
   MODAL_IDS.forEach((id) => on($(id), "click", (e) => { if (e.target === $(id)) closeOverlay($(id)); }));
