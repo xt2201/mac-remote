@@ -132,7 +132,7 @@ export function getDefaultState() {
     connState: "disconnected",
     streamState: "idle",
     mode: "screen",
-    screenTouchMode: "direct",
+    screenTouchMode: "trackpad",
     activeTab: "control",
     settingsSection: "power",
     dragging: false,

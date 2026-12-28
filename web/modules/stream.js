@@ -12,6 +12,21 @@ const WEBRTC_RETRY_INTERVAL_MS = 20000;
 const WEBRTC_RETRY_MAX_ATTEMPTS = 6;
 const CURSOR_PAN_MARGIN = 0.15;
 
+export const ZOOM_MIN = 1;
+export const ZOOM_MAX = 6;
+
+export function rubberBandScale(rawScale, min = ZOOM_MIN, max = ZOOM_MAX) {
+  if (rawScale < min) {
+    const overshoot = min - rawScale;
+    return min - Math.min(0.18, overshoot * 0.35);
+  }
+  if (rawScale > max) {
+    const overshoot = rawScale - max;
+    return max + Math.min(0.8, overshoot * 0.25);
+  }
+  return rawScale;
+}
+
 export function computeContainedBox(boxW, boxH, natW, natH) {
   if (boxW <= 0 || boxH <= 0 || natW <= 0 || natH <= 0) return null;
   const imgAspect = natW / natH;
@@ -214,7 +229,8 @@ export class ScreenClient {
     this.scale = 1;
     this.tx = 0;
     this.ty = 0;
-    this.screenAsTrackpad = init.screenTouchMode === "trackpad";
+    this._zoomAnimTimer = null;
+    this.screenAsTrackpad = init.screenTouchMode !== "direct";
     this.fullscreen = false;
     this.gestureEngine = null;
 
@@ -388,8 +404,11 @@ export class ScreenClient {
         };
       },
       getZoomState: () => ({ scale: this.scale, tx: this.tx, ty: this.ty }),
-      onZoomChange: ({ scale, startMid, curMid, startScale, startTx, startTy }) => {
+      onZoomChange: ({ scale, startMid, curMid, startScale, startTx, startTy, live }) => {
         if (!this.stage) return;
+        const nextScale = live
+          ? rubberBandScale(scale)
+          : Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, scale));
         const stageRect = this.stage.getBoundingClientRect();
         const startLocalX = startMid.x - stageRect.left;
         const startLocalY = startMid.y - stageRect.top;
@@ -397,10 +416,17 @@ export class ScreenClient {
         const curLocalY = curMid.y - stageRect.top;
         const contentX = (startLocalX - startTx) / Math.max(0.01, startScale);
         const contentY = (startLocalY - startTy) / Math.max(0.01, startScale);
-        this.scale = scale;
-        this.tx = curLocalX - contentX * scale;
-        this.ty = curLocalY - contentY * scale;
-        this._applyTransform();
+        this.scale = nextScale;
+        this.tx = curLocalX - contentX * nextScale;
+        this.ty = curLocalY - contentY * nextScale;
+        this._applyTransform({ rubberBand: Boolean(live), animate: false });
+      },
+      onZoomEnd: () => {
+        if (this.scale < ZOOM_MIN || this.scale > ZOOM_MAX || this.scale <= 1.01) {
+          this._applyTransform({ rubberBand: false, animate: true });
+        } else {
+          this._applyTransform({ rubberBand: false, animate: false });
+        }
       },
       onPanChange: ({ dx, dy }) => {
         this.tx += dx;
@@ -499,7 +525,7 @@ export class ScreenClient {
     this.scale = 1;
     this.tx = 0;
     this.ty = 0;
-    this._applyTransform();
+    this._applyTransform({ rubberBand: false, animate: true });
   }
 
   resetCursorSync() {
@@ -677,25 +703,59 @@ export class ScreenClient {
     this.statsEl.textContent = lines.join("\n");
   }
 
-  _clampTransform() {
-    if (this.scale <= 1.01) {
-      this.scale = 1;
-      this.tx = 0;
-      this.ty = 0;
-      return;
+  _prefersReducedMotion() {
+    return Boolean(
+      typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+    );
+  }
+
+  _clampTransform({ rubberBand = false } = {}) {
+    if (!rubberBand) {
+      if (this.scale <= 1.01) {
+        this.scale = ZOOM_MIN;
+        this.tx = 0;
+        this.ty = 0;
+        return;
+      }
+      if (this.scale > ZOOM_MAX) {
+        this.scale = ZOOM_MAX;
+      }
     }
     if (!this.stage) return;
     const rect = this.stage.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+    if (this.scale <= 1) {
+      // Allow subtle centered rubber-band offset when pinching below 1x
+      const maxPull = rect.width * 0.14;
+      const centeredTx = (rect.width * (1 - this.scale)) / 2;
+      const centeredTy = (rect.height * (1 - this.scale)) / 2;
+      this.tx = Math.max(centeredTx - maxPull, Math.min(centeredTx + maxPull, this.tx));
+      this.ty = Math.max(centeredTy - maxPull, Math.min(centeredTy + maxPull, this.ty));
+      return;
+    }
     const minTx = rect.width * (1 - this.scale);
     const minTy = rect.height * (1 - this.scale);
     this.tx = Math.max(minTx, Math.min(0, this.tx));
     this.ty = Math.max(minTy, Math.min(0, this.ty));
   }
 
-  _applyTransform() {
-    this._clampTransform();
+  _applyTransform({ rubberBand = false, animate = false } = {}) {
+    this._clampTransform({ rubberBand });
     if (this.viewport?.style) {
+      if (this._zoomAnimTimer) {
+        clearTimeout(this._zoomAnimTimer);
+        this._zoomAnimTimer = null;
+      }
+      if (animate && !this._prefersReducedMotion()) {
+        this.viewport.style.transition = "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+        this._zoomAnimTimer = setTimeout(() => {
+          this._zoomAnimTimer = null;
+          if (this.viewport?.style) this.viewport.style.transition = "";
+        }, 240);
+      } else {
+        this.viewport.style.transition = "";
+      }
       this.viewport.style.transform = `translate3d(${this.tx.toFixed(1)}px, ${this.ty.toFixed(1)}px, 0) scale(${this.scale.toFixed(4)})`;
     }
     this.zoomResetBtn?.classList?.toggle("hidden", this.scale <= 1.02);
@@ -1583,6 +1643,10 @@ export class ScreenClient {
   }
 
   destroy() {
+    if (this._zoomAnimTimer) {
+      clearTimeout(this._zoomAnimTimer);
+      this._zoomAnimTimer = null;
+    }
     this.stop({ userInitiated: false });
     this.gestureEngine?.destroy();
     this._unsubStore?.();

@@ -763,3 +763,57 @@ def test_header_clean_no_local_or_duplicate_battery(make_page: Callable[..., Any
     assert not host_name.lower().endswith(".local")
     assert "%" not in host_meta
     assert not page.locator("#host-meta").is_visible()
+
+
+def test_default_trackpad_mode_and_smooth_two_finger_screen_zoom(
+    make_page: Callable[..., Any], mock_server: MockServerHandle
+) -> None:
+    page = make_page(allow_console_errors=True)
+    # Default touch mode on Mac screen area is Di chuột (trackpad)
+    page.locator("#dock-btn-display").click()
+    assert page.locator("#btn-touch-trackpad").get_attribute("aria-pressed") == "true"
+    assert page.locator("#btn-touch-direct").get_attribute("aria-pressed") == "false"
+    page.locator("#sheet-display [data-close-sheet]").click()
+
+    page.locator("#btn-stream-cta").click()
+    page.wait_for_function(
+        "() => { const img = document.getElementById('screen-jpeg'); return img && !img.classList.contains('hidden') && img.naturalWidth > 0; }",
+        timeout=8000,
+    )
+    mock_server.clear()
+
+    # Smooth multi-frame 2-finger pinch from 1x up beyond 2x
+    scales = page.evaluate(
+        """async () => {
+            const el = document.getElementById('screen-stage');
+            const vp = document.getElementById('screen-viewport');
+            const r = el.getBoundingClientRect();
+            const cy = r.top + r.height / 2;
+            const cx = r.left + r.width / 2;
+            const mk = (id, x, y) => new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y });
+            const out = [];
+            const readScale = () => {
+              const m = (vp.style.transform || '').match(/scale\\(([-\\d.]+)\\)/);
+              return m ? Number(m[1]) : 1;
+            };
+            const t1 = mk(1, cx - 30, cy), t2 = mk(2, cx + 30, cy);
+            el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t1, t2], targetTouches: [t1, t2], changedTouches: [t1, t2] }));
+            for (const half of [45, 75, 120]) {
+              const a = mk(1, cx - half, cy), b = mk(2, cx + half, cy);
+              el.dispatchEvent(new TouchEvent('touchmove', { bubbles: true, cancelable: true, touches: [a, b], targetTouches: [a, b], changedTouches: [a, b] }));
+              await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+              out.push(readScale());
+            }
+            const a = mk(1, cx - 120, cy), b = mk(2, cx + 120, cy);
+            el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [a, b] }));
+            return out;
+        }"""
+    )
+    assert scales[0] > 1.2 and scales[1] > scales[0] and scales[2] > scales[1], scales
+    assert page.locator("#btn-zoom-reset").is_visible()
+    assert not [m for m in mock_server.ws_messages() if m.get("t") == "scroll"]
+
+    # Clicking 1x resets smoothly back to scale(1)
+    page.locator("#btn-zoom-reset").click()
+    page.wait_for_timeout(300)
+    assert not page.locator("#btn-zoom-reset").is_visible()
