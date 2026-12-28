@@ -1,5 +1,5 @@
 /* MacRemote Service Worker — caches app shell by VERSION, never /api/* or /ws */
-const CACHE_NAME = "macremote-shell-0.9.0-r29";
+const CACHE_NAME = "macremote-shell-0.9.0-r30";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -10,6 +10,11 @@ const APP_SHELL = [
   "./components/inputs.css",
   "./components/surfaces.css",
   "./components/overlays.css",
+  "./screens/control.css",
+  "./screens/keyboard.css",
+  "./screens/sheets.css",
+  "./screens/overlays.css",
+  "./screens/responsive.css",
   "./gallery.html",
   "./style.css",
   "./app.js",

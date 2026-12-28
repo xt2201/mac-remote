@@ -18,6 +18,8 @@ const PERSISTED_KEYS = {
   onboardingDone: { key: "mr_onboarding_done", type: "bool" },
   quality: { key: "mr_quality", type: "string" },
   transport: { key: "mr_transport", type: "string", allowed: ["auto", "webrtc", "jpeg"] },
+  showMouseButtons: { key: "mr_show_mouse_buttons", type: "bool" },
+  trackpadHintSeen: { key: "mr_trackpad_hint_seen", type: "bool" },
   theme: { key: "mr_theme", type: "string", allowed: ["dark", "light", "system"] },
   token: { key: "macremote_token", type: "string" },
 };
@@ -35,7 +37,7 @@ const STREAM_LABELS = {
   idle: "Đang chờ",
   connecting: "Đang mở luồng…",
   webrtc: "WebRTC H.264",
-  jpeg: "JPEG Trực tiếp",
+  jpeg: "Chế độ tương thích",
   reconnecting: "Đang nối lại…",
   error: "Lỗi luồng",
 };
@@ -166,6 +168,10 @@ export function getDefaultState() {
     token: "",
     cursorVisible: true,
     statsVisible: false,
+    showMouseButtons: false,
+    trackpadHintSeen: false,
+    cmdFilter: "all",
+    cmdEditMode: false,
   };
 }
 

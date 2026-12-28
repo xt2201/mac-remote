@@ -230,8 +230,8 @@ sent.length = 0;
 activeWS.onmessage({ data: JSON.stringify({ t: 'auth_ok', protocol: 1 }) });
 
 const input = getEl('kb-text-input');
-const sendBtn = getEl('kb-send-btn');
-const sendEnterBtn = getEl('kb-send-enter-btn');
+const sendBtn = getEl('kb-return-btn');
+const sendEnterBtn = getEl('kb-send-no-enter');
 const liveToggle = getEl('kb-live-toggle');
 const hud = getEl('gesture-hud');
 
@@ -292,10 +292,10 @@ assert.deepEqual(sent, [{ t: 'key', key: 's', mods: ['cmd'] }]);
 assert.equal(input.value, '');
 assert.equal(hud.textContent, 'Đã gửi phím tắt');
 
-// 8. Switch to Live mode
+// 8. Switch to Live (Trực tiếp) mode
 sent.length = 0;
 liveToggle.dispatch('click');
-assert.equal(liveToggle.textContent, 'Live');
+assert.equal(liveToggle.textContent, 'Trực tiếp');
 assert.equal(input.value, '');
 
 // 9. Live mode: rapid Vietnamese Telex input is debounced; Chữ button flushes immediately without Enter

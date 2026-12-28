@@ -1492,7 +1492,7 @@ export class ScreenClient {
       this.framesReceived += 1;
       if (this.framesReceived === 1) {
         this._setPlaceholder(false);
-        this._updateBadge("JPEG Trực tiếp");
+        this._updateBadge("Chế độ tương thích");
       }
       this._renderStats();
     };
