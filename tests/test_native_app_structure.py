@@ -21,12 +21,25 @@ def test_modular_swift_files_exist_and_legacy_launcher_removed():
         "RuntimeBootstrap.swift",
         "SystemIntegration.swift",
         "PairingWindow.swift",
+        "OnboardingWindow.swift",
         "AppDelegate.swift",
         "main.swift",
     }
     actual = {p.name for p in APP_SRC_DIR.glob("*.swift")}
     assert expected.issubset(actual)
     assert not (REPO_ROOT / "daemon" / "launcher.swift").exists()
+
+
+def test_onboarding_wizard_covers_all_four_steps():
+    content = (APP_SRC_DIR / "OnboardingWindow.swift").read_text(encoding="utf-8")
+    assert "class OnboardingWindowController" in content
+    assert "resumeStepKey" in content
+    assert "requestAccessibility" in content
+    assert "requestScreenRecording" in content
+    assert "enableServe" in content
+    assert "setLaunchAtLogin" in content
+    assert "makeQRImage" in content
+    assert "submitPin" in content
 
 
 def test_swift_sources_never_invoke_tailscale_funnel():
