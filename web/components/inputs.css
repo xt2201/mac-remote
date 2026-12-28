@@ -34,12 +34,13 @@
   height: 27px;
   border-radius: var(--radius-full);
   background: var(--switch-thumb);
-  box-shadow: 0 2px 4px var(--shadow-edge);
-  transition: transform var(--motion-press);
+  box-shadow: 0 2px 5px var(--shadow-edge);
+  transition: transform 240ms var(--ease-spring);
 }
 
 .ui-switch:checked {
   background: var(--primary);
+  box-shadow: 0 0 14px var(--shadow-glow-primary);
 }
 
 .ui-switch:checked::before {

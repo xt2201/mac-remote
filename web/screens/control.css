@@ -86,11 +86,25 @@ body.kb-open .topbar {
 
 .status-dot.connecting {
   background: var(--warning);
+  animation: status-breathe 1.6s var(--ease-out) infinite;
+}
+
+@keyframes status-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
 }
 
 .brand-title {
   font-size: var(--text-callout);
   font-weight: 600;
+  letter-spacing: -0.015em;
   color: var(--foreground);
   white-space: nowrap;
   overflow: hidden;
@@ -113,10 +127,11 @@ body.kb-open .topbar {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
+  padding: 5px 10px;
   border-radius: var(--radius-full);
-  background: var(--secondary);
-  border: 1px solid var(--border);
+  background: var(--medallion-bg);
+  border: 1px solid var(--surface-border-subtle);
+  box-shadow: inset 0 1px 0 var(--surface-rim);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   font-weight: 600;
@@ -273,11 +288,12 @@ body.kb-open .topbar {
 }
 
 .split-grip {
-  width: 38px;
-  height: 4px;
+  width: 36px;
+  height: 3.5px;
   border-radius: var(--radius-full);
   background: var(--border-strong);
-  transition: background var(--motion-press), transform var(--motion-press);
+  opacity: 0.72;
+  transition: background var(--motion-press), transform var(--motion-press), opacity var(--motion-press);
 }
 
 .split-handle.is-dragging .split-grip,
@@ -357,9 +373,10 @@ body.kb-open .topbar {
   border-radius: var(--radius-full);
   border: 1px solid var(--glass-hud-border);
   background: var(--glass-hud);
+  box-shadow: inset 0 1px 0 var(--surface-rim);
   color: var(--stage-foreground);
-  backdrop-filter: saturate(160%) blur(16px);
-  -webkit-backdrop-filter: saturate(160%) blur(16px);
+  backdrop-filter: saturate(160%) blur(18px);
+  -webkit-backdrop-filter: saturate(160%) blur(18px);
   font-size: var(--text-caption);
   font-weight: 600;
   white-space: nowrap;
@@ -401,18 +418,24 @@ body.kb-open .topbar {
 .cta-ring {
   position: absolute;
   border-radius: var(--radius-full);
-  border: 1px solid color-mix(in oklab, var(--primary) 32%, transparent);
+  border: 1px solid color-mix(in oklab, var(--primary) 26%, transparent);
   pointer-events: none;
 }
 
 .cta-ring.outer {
   inset: 0;
-  background: radial-gradient(circle, color-mix(in oklab, var(--primary) 16%, transparent) 0%, transparent 72%);
+  background: radial-gradient(circle, color-mix(in oklab, var(--primary) 18%, transparent) 0%, transparent 72%);
+  border-color: color-mix(in oklab, var(--primary) 18%, transparent);
+}
+
+.cta-ring.mid {
+  inset: 11px;
+  border-color: color-mix(in oklab, var(--primary) 34%, transparent);
 }
 
 .cta-ring.inner {
-  inset: 18px;
-  border-color: color-mix(in oklab, var(--primary) 52%, transparent);
+  inset: 22px;
+  border-color: color-mix(in oklab, var(--primary) 54%, transparent);
 }
 
 .cta-circle-btn {
@@ -423,11 +446,12 @@ body.kb-open .topbar {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  width: 96px;
-  height: 96px;
+  width: 94px;
+  height: 94px;
   border-radius: var(--radius-full);
-  border: 1px solid color-mix(in oklab, var(--primary) 80%, var(--stage-foreground));
-  background: var(--primary);
+  border: 1px solid color-mix(in oklab, var(--primary) 84%, var(--stage-foreground));
+  background-color: var(--primary);
+  background-image: radial-gradient(circle at 38% 28%, var(--cta-core-top), var(--cta-core-bot));
   color: var(--primary-foreground);
   font-family: var(--font-ui);
   font-size: var(--text-caption);
@@ -436,7 +460,7 @@ body.kb-open .topbar {
   text-align: center;
   padding: var(--space-2);
   cursor: pointer;
-  box-shadow: 0 10px 30px var(--shadow-glow-primary);
+  box-shadow: inset 0 1px 1px var(--surface-rim), 0 12px 34px var(--shadow-glow-primary);
   transition: transform var(--motion-press), box-shadow var(--motion-state);
   touch-action: manipulation;
 }
@@ -595,7 +619,8 @@ body.kb-open .topbar {
   min-height: 0;
   background-color: var(--trackpad-surface);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xl);
+  border-radius: 24px;
+  box-shadow: inset 0 1px 0 var(--surface-rim), inset 0 -1px 0 var(--surface-border-subtle);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -603,6 +628,17 @@ body.kb-open .topbar {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+}
+
+#trackpad::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, var(--trackpad-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
+  -webkit-mask-image: radial-gradient(ellipse 82% 76% at 50% 50%, white 18%, transparent 94%);
+  mask-image: radial-gradient(ellipse 82% 76% at 50% 50%, white 18%, transparent 94%);
+  pointer-events: none;
 }
 
 .trackpad-hint-bar {

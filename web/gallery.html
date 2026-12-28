@@ -225,24 +225,24 @@
       <div class="ui-list">
         <button class="ui-list-row" type="button">
           <span class="ui-list-row-lead">
-            <span data-icon="trackpad"></span>
+            <span class="ui-row-icon" data-icon="trackpad" data-icon-size="18"></span>
             <span class="ui-list-row-label">Trackpad</span>
           </span>
-          <span class="ui-list-row-value">1.3x <span data-icon="chevron-right" data-icon-size="16"></span></span>
+          <span class="ui-list-row-value">1.3x <span class="ui-row-trail" data-icon="chevron-right" data-icon-size="15"></span></span>
         </button>
         <button class="ui-list-row" type="button">
           <span class="ui-list-row-lead">
-            <span data-icon="activity"></span>
+            <span class="ui-row-icon" data-icon="activity" data-icon-size="18"></span>
             <span class="ui-list-row-label">Chẩn đoán</span>
           </span>
-          <span class="ui-list-row-value"><span class="ui-badge success">Ổn định</span><span data-icon="chevron-right" data-icon-size="16"></span></span>
+          <span class="ui-list-row-value"><span class="ui-badge success">Ổn định</span><span class="ui-row-trail" data-icon="chevron-right" data-icon-size="15"></span></span>
         </button>
         <button class="ui-list-row destructive" type="button">
           <span class="ui-list-row-lead">
-            <span data-icon="trash"></span>
+            <span class="ui-row-icon" data-icon="trash" data-icon-size="18"></span>
             <span class="ui-list-row-label">Xoá ghép nối</span>
           </span>
-          <span class="ui-list-row-value"><span data-icon="chevron-right" data-icon-size="16"></span></span>
+          <span class="ui-list-row-value"><span class="ui-row-trail" data-icon="chevron-right" data-icon-size="15"></span></span>
         </button>
       </div>
       <div class="gal-row">
@@ -254,15 +254,30 @@
     </section>
 
     <section class="gal-section">
-      <h2>StatTile (Light &amp; Dark)</h2>
+      <h2>TelemetryWave &amp; Vernier StatTile (Light &amp; Dark)</h2>
+      <div class="ui-telemetry-wave">
+        <div class="ui-telemetry-head">
+          <span class="ui-telemetry-title">Độ ổn định WebRTC</span>
+          <span class="ui-telemetry-meta">Rất mượt</span>
+        </div>
+        <svg class="ui-telemetry-svg" viewBox="0 0 320 42" preserveAspectRatio="none" aria-hidden="true">
+          <path class="ui-telemetry-area" d="M0 24 Q40 12 80 18 T160 15 T240 26 T320 14 L320 42 L0 42 Z" />
+          <path class="ui-telemetry-line" d="M0 24 Q40 12 80 18 T160 15 T240 26 T320 14" />
+          <circle class="ui-telemetry-node-halo" cx="160" cy="15" r="6" />
+          <circle class="ui-telemetry-node-core" cx="160" cy="15" r="2.75" />
+          <circle class="ui-telemetry-node-halo" cx="320" cy="14" r="6" />
+          <circle class="ui-telemetry-node-core" cx="320" cy="14" r="2.75" />
+        </svg>
+      </div>
       <div class="ui-stat-grid">
         <div class="ui-stat-tile light">
           <span class="ui-stat-label">Pin</span>
           <div>
             <div class="ui-stat-value">82%</div>
             <div class="ui-stat-sub">Đang sạc</div>
-            <div class="ui-stat-bars">
-              <span class="ui-stat-bar active mid"></span><span class="ui-stat-bar active mid"></span><span class="ui-stat-bar active tall"></span><span class="ui-stat-bar active tall"></span><span class="ui-stat-bar active tall"></span><span class="ui-stat-bar"></span>
+            <div class="ui-stat-ruler" id="gal-batt-ruler" data-empty="false" style="--needle-pct: 82%;">
+              <div class="ui-stat-ticks"></div>
+              <span class="ui-stat-needle"></span>
             </div>
           </div>
         </div>
@@ -271,8 +286,9 @@
           <div>
             <div class="ui-stat-value">24 ms</div>
             <div class="ui-stat-sub">WebRTC</div>
-            <div class="ui-stat-bars">
-              <span class="ui-stat-bar active"></span><span class="ui-stat-bar active mid"></span><span class="ui-stat-bar active"></span><span class="ui-stat-bar active tall"></span><span class="ui-stat-bar active mid"></span><span class="ui-stat-bar"></span>
+            <div class="ui-stat-ruler" id="gal-rtt-ruler" data-empty="false" style="--needle-pct: 32%;">
+              <div class="ui-stat-ticks"></div>
+              <span class="ui-stat-needle"></span>
             </div>
           </div>
         </div>
@@ -321,16 +337,20 @@
     </section>
 
     <section class="gal-section">
-      <h2>SheetHeader &amp; AlertDialog</h2>
-      <div class="gal-drawer-demo">
-        <div class="ui-sheet-header has-glow">
-          <svg class="ui-sheet-wave" viewBox="0 0 360 14" preserveAspectRatio="none" aria-hidden="true">
-            <path d="M0 7 Q45 0 90 7 T180 7 T270 7 T360 7" fill="none" stroke="currentColor" stroke-width="1.5" />
+      <h2>Concave SheetHeader &amp; AlertDialog</h2>
+      <div class="gal-drawer-demo ui-drawer has-luminous-wash" style="animation: none; max-width: 100%; height: auto;">
+        <div class="ui-sheet-cap" aria-hidden="true">
+          <svg class="ui-sheet-rim" viewBox="0 0 390 26" preserveAspectRatio="none">
+            <path d="M0 26 C0 10 12 2 32 2 L134 2 C158 2 172 15 195 15 C218 15 232 2 256 2 L358 2 C378 2 390 10 390 26" fill="none" stroke="var(--surface-rim)" stroke-width="1.25" vector-effect="non-scaling-stroke" />
           </svg>
           <div class="ui-sheet-grabber"></div>
-          <div class="ui-sheet-title-row">
-            <h3 class="ui-sheet-title">MacBook Pro</h3>
-            <button class="ui-icon-btn ghost" type="button" aria-label="Đóng" data-icon="close"></button>
+        </div>
+        <div class="ui-sheet-surface">
+          <div class="ui-sheet-header">
+            <div class="ui-sheet-title-row">
+              <h3 class="ui-sheet-title">MacBook Pro</h3>
+              <button class="ui-sheet-close" type="button" aria-label="Đóng" data-icon="close"></button>
+            </div>
           </div>
         </div>
       </div>
@@ -384,6 +404,15 @@
     }
     syncRuler();
     sensInput.addEventListener("input", syncRuler);
+
+    for (const id of ["gal-batt-ruler", "gal-rtt-ruler"]) {
+      const host = document.querySelector(`#${id} .ui-stat-ticks`);
+      for (let i = 0; i < 29; i++) {
+        const s = document.createElement("span");
+        s.className = `ui-stat-tick${i % 5 === 0 ? " major" : ""}`;
+        host.appendChild(s);
+      }
+    }
   </script>
 </body>
 </html>

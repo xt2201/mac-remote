@@ -362,3 +362,99 @@ export function createStore(initial = {}) {
 
 export const store = createStore();
 store.loadPersisted();
+
+/**
+ * Map battery percentage (0..100) to a vernier ruler needle position (4..96%).
+ * Returns null when battery percentage is missing or non-finite.
+ */
+export function computeBatteryNeedlePct(percent) {
+  if (percent === null || percent === undefined || percent === "") return null;
+  const n = Number(percent);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(4, Math.min(96, Math.round(n * 10) / 10));
+}
+
+/**
+ * Map RTT latency in ms to a smooth logarithmic vernier position (10..92%).
+ * Returns null when RTT has not been measured yet.
+ */
+export function computeLatencyNeedlePct(rttMs) {
+  if (rttMs === null || rttMs === undefined || rttMs === "") return null;
+  const n = Number(rttMs);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const ratio = Math.min(1, Math.log1p(n / 18) / Math.log1p(220 / 18));
+  return Math.min(92, Math.max(10, Math.round(10 + 82 * ratio)));
+}
+
+/**
+ * Build smooth quadratic-curve SVG sparkline paths and highlighted node coords.
+ */
+export function buildSparklinePath(samples = [], width = 320, height = 42) {
+  const clean = (Array.isArray(samples) ? samples : [])
+    .map((v) => Number(v))
+    .filter((v) => Number.isFinite(v) && v >= 0);
+  const w = Math.max(1, Number(width) || 320);
+  const h = Math.max(1, Number(height) || 42);
+  const padTop = 7;
+  const padBot = 7;
+  const usableH = Math.max(1, h - padTop - padBot);
+
+  if (clean.length === 0) {
+    const midY = Math.round((h / 2) * 10) / 10;
+    return {
+      linePath: `M0 ${midY} L${w} ${midY}`,
+      areaPath: `M0 ${midY} L${w} ${midY} L${w} ${h} L0 ${h} Z`,
+      points: [],
+      highlights: [],
+    };
+  }
+
+  if (clean.length === 1) {
+    const y = Math.round((h / 2) * 10) / 10;
+    const pt = { x: Math.round((w / 2) * 10) / 10, y, value: clean[0] };
+    return {
+      linePath: `M0 ${y} L${w} ${y}`,
+      areaPath: `M0 ${y} L${w} ${y} L${w} ${h} L0 ${h} Z`,
+      points: [pt],
+      highlights: [pt],
+    };
+  }
+
+  const minVal = Math.min(...clean);
+  const maxVal = Math.max(...clean);
+  const span = Math.max(10, maxVal - minVal);
+  const points = clean.map((value, idx) => {
+    const x = Math.round(((idx / (clean.length - 1)) * w) * 10) / 10;
+    // Lower RTT renders higher (better stability)
+    const norm = (value - minVal) / span;
+    const y = Math.round((padTop + norm * usableH) * 10) / 10;
+    return { x, y, value };
+  });
+
+  let linePath = `M${points[0].x} ${points[0].y}`;
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const midX = Math.round(((prev.x + curr.x) / 2) * 10) / 10;
+    const midY = Math.round(((prev.y + curr.y) / 2) * 10) / 10;
+    linePath += ` Q${prev.x} ${prev.y} ${midX} ${midY}`;
+  }
+  const last = points[points.length - 1];
+  linePath += ` T${last.x} ${last.y}`;
+  const areaPath = `${linePath} L${w} ${h} L0 ${h} Z`;
+
+  const highlights = [points[points.length - 1]];
+  if (points.length >= 4) {
+    let bestIdx = 0;
+    for (let i = 1; i < points.length - 1; i++) {
+      if (points[i].value < points[bestIdx].value) bestIdx = i;
+    }
+    highlights.unshift(points[bestIdx]);
+  }
+  if (points.length >= 8) {
+    const midIdx = Math.floor(points.length / 2);
+    if (!highlights.includes(points[midIdx])) highlights.splice(1, 0, points[midIdx]);
+  }
+
+  return { linePath, areaPath, points, highlights };
+}

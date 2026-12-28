@@ -228,6 +228,10 @@ activeWS.onopen();
 assert.equal(sent[0].t, 'auth');
 sent.length = 0;
 activeWS.onmessage({ data: JSON.stringify({ t: 'auth_ok', protocol: 1 }) });
+// auth_ok triggers an initial latency ping for Mac telemetry; clear before keyboard assertions.
+assert.equal(sent[0].t, 'ping');
+assert.equal(typeof sent[0].c, 'number');
+sent.length = 0;
 
 const input = getEl('kb-text-input');
 const sendBtn = getEl('kb-return-btn');

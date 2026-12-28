@@ -160,8 +160,18 @@
     height: 100dvh;
     max-height: 100dvh;
     border-top: none;
-    border-left: 1px solid var(--border);
+    border-left: 1px solid var(--surface-border-subtle);
     border-radius: var(--radius-sheet) 0 0 var(--radius-sheet);
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .ui-sheet-cap {
+    display: none;
+  }
+
+  .ui-sheet-header {
+    padding-top: var(--space-4);
   }
 }
 

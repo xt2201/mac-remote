@@ -1,5 +1,11 @@
 /** MacRemote PWA orchestrator — unified single-screen controller, Dock, Sheets, Keyboard & a11y. */
-import { store, getControlAvailability } from "./modules/store.js";
+import {
+  store,
+  getControlAvailability,
+  computeBatteryNeedlePct,
+  computeLatencyNeedlePct,
+  buildSparklinePath,
+} from "./modules/store.js";
 import { renderIcon, hydrateIcons } from "./modules/icons.js";
 import { ConnectionManager, PROTOCOL_VERSION, translateServerError } from "./modules/connection.js";
 import { UnifiedGestureEngine } from "./modules/gestures.js";
@@ -7,6 +13,7 @@ import { KeyboardController, bindHoldComboButton, computeLiveDiff } from "./modu
 import { ScreenClient } from "./modules/stream.js";
 
 export { computeLiveDiff };
+export { computeBatteryNeedlePct, computeLatencyNeedlePct, buildSparklinePath };
 
 const TOKEN_CACHE = "macremote-auth-v1";
 const TOKEN_CACHE_URL = "./.auth-token-store";
@@ -15,6 +22,9 @@ const SHEET_IDS = ["sheet-commands", "sheet-display", "sheet-mac"];
 const FOCUSABLE = 'button:not([disabled]):not(.hidden),[href],input:not([disabled]):not(.hidden),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
 const THEME_LABELS = { system: "Hệ thống", dark: "Tối", light: "Sáng" };
 const TICK_COUNT = 26;
+const STAT_TICK_COUNT = 29;
+const RTT_HISTORY_MAX = 16;
+const MAC_PING_INTERVAL_MS = 4000;
 
 const $ = (id) => document.getElementById(id);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -30,6 +40,7 @@ let lastFocus = null, activeOverlay = null, loggedOut = false;
 let modBarOpen = false, dockHideTimer = null;
 let shortcutsState = "idle"; // "idle" | "loading" | "error" | "ready"
 let shortcutsErrorMsg = "";
+let rttHistory = [], macPingTimer = null;
 
 function showHud(text, { isError = false } = {}) {
   const el = $("gesture-hud");
@@ -72,7 +83,33 @@ const focusables = (el) => !el?.querySelectorAll ? [] : [...el.querySelectorAll(
   !n.classList?.contains("hidden") && (n.offsetParent !== null || (typeof getComputedStyle === "function" && getComputedStyle(n).position === "fixed"))
 );
 
+function stopMacPingLoop() {
+  if (macPingTimer) {
+    clearInterval(macPingTimer);
+    macPingTimer = null;
+  }
+}
+
+function sendLatencyPing() {
+  if (store.getState().connState !== "online") return;
+  conn.send({ t: "ping", c: Math.round(performance.now()) });
+}
+
+function startMacPingLoop() {
+  stopMacPingLoop();
+  sendLatencyPing();
+  macPingTimer = setInterval(() => {
+    const macSheet = $("sheet-mac");
+    if (!macSheet || macSheet.classList.contains("hidden") || store.getState().connState !== "online") {
+      stopMacPingLoop();
+      return;
+    }
+    sendLatencyPing();
+  }, MAC_PING_INTERVAL_MS);
+}
+
 function closeAllSheets() {
+  stopMacPingLoop();
   SHEET_IDS.forEach((id) => {
     const el = $(id);
     if (el) el.classList.add("hidden");
@@ -91,6 +128,7 @@ function openOverlay(el, focusEl = null) {
   lastFocus = (typeof document !== "undefined" && document.activeElement) || null;
   activeOverlay = el;
   el.classList.remove("hidden");
+  if (el.id === "sheet-mac") startMacPingLoop();
   syncDockSelection();
   const target = focusEl || focusables(el)[0];
   if (target) setTimeout(() => target.focus?.(), 40);
@@ -99,6 +137,7 @@ function openOverlay(el, focusEl = null) {
 function closeOverlay(el) {
   if (!el) return;
   el.classList.add("hidden");
+  if (el.id === "sheet-mac") stopMacPingLoop();
   if (activeOverlay === el) {
     activeOverlay = null;
     lastFocus?.focus?.();
@@ -142,6 +181,18 @@ function syncKbInputAction() {
   const hasText = Boolean((input.value || "").length > 0);
   micBtn.classList.toggle("hidden", hasText);
   sendBtn.classList.toggle("hidden", !hasText);
+}
+
+function initStatRulers() {
+  for (const id of ["stat-battery-ruler", "stat-latency-ruler"]) {
+    const host = $(id)?.querySelector?.(".ui-stat-ticks");
+    if (!host?.children || !host.appendChild || host.children.length > 0) continue;
+    for (let i = 0; i < STAT_TICK_COUNT; i++) {
+      const s = document.createElement("span");
+      s.className = `ui-stat-tick${i % 5 === 0 ? " major" : ""}`;
+      host.appendChild(s);
+    }
+  }
 }
 
 function initSensitivityRuler() {
@@ -217,18 +268,21 @@ let screenClient = null, trackpadEngine = null, keyboard = null;
 const conn = new ConnectionManager({
   store,
   onMessage: (msg) => {
-    if (msg.t === "auth_ok") { loggedOut = false; syncDrag(false); screenClient?.resetCursorSync(); refreshAll(); }
+    if (msg.t === "auth_ok") { loggedOut = false; syncDrag(false); screenClient?.resetCursorSync(); refreshAll(); sendLatencyPing(); }
     else if (msg.t === "cursor") screenClient?.applyCursorSync(msg);
     else if (msg.t === "cursor_shape") screenClient?.applyCursorShape(msg);
     else if (msg.t === "focus_hint") keyboard?.applyFocusHint(msg);
     else if (msg.t === "pong" && typeof msg.c === "number" && screenClient) {
-      screenClient.metrics.moveRttMs = Math.max(0, Math.round(performance.now() - msg.c));
+      const rtt = Math.max(1, Math.round(performance.now() - msg.c));
+      screenClient.metrics.moveRttMs = rtt;
+      rttHistory.push(rtt);
+      if (rttHistory.length > RTT_HISTORY_MAX) rttHistory.shift();
       renderStatsTiles();
     }
   },
   onAuthRequired: openPairModal,
   onProtocolMismatch: () => $("banner-reload")?.classList.remove("hidden"),
-  onReleaseAll: () => { syncDrag(false); keyboard?.releaseAllMods(); },
+  onReleaseAll: () => { stopMacPingLoop(); syncDrag(false); keyboard?.releaseAllMods(); },
   onStatusUpdate: () => renderStatus(),
   onHud: showHud,
 });
@@ -396,6 +450,52 @@ function applyTheme(pref = store.getState().theme) {
   }
 }
 
+function syncStatRuler(id, pct) {
+  const el = $(id);
+  if (!el) return;
+  if (pct == null) {
+    el.setAttribute("data-empty", "true");
+    return;
+  }
+  el.setAttribute("data-empty", "false");
+  el.style?.setProperty?.("--needle-pct", `${pct}%`);
+}
+
+function renderTelemetrySparkline(st, rtt) {
+  const pathLabel = $("telemetry-path-label");
+  const statusPill = $("telemetry-status-pill");
+  const lineEl = $("telemetry-line");
+  const areaEl = $("telemetry-area");
+  const nodesEl = $("telemetry-nodes");
+
+  if (pathLabel) {
+    pathLabel.textContent = st.streamState === "webrtc"
+      ? "Độ ổn định WebRTC"
+      : (st.streamState === "jpeg" ? "Độ ổn định tương thích" : "Độ ổn định kết nối");
+  }
+  if (statusPill) {
+    if (st.connState !== "online") statusPill.textContent = "Chờ kết nối";
+    else if (rtt == null || rtt <= 0) statusPill.textContent = "Đang đo…";
+    else if (rtt < 60) statusPill.textContent = "Rất mượt";
+    else if (rtt < 150) statusPill.textContent = "Ổn định";
+    else statusPill.textContent = "Trễ cao";
+  }
+
+  if (!lineEl || !areaEl) return;
+  const { linePath, areaPath, highlights } = buildSparklinePath(rttHistory, 320, 42);
+  lineEl.setAttribute("d", linePath);
+  areaEl.setAttribute("d", areaPath);
+  if (nodesEl) {
+    nodesEl.innerHTML = highlights
+      .map(
+        (pt) =>
+          `<circle class="ui-telemetry-node-halo" cx="${pt.x}" cy="${pt.y}" r="6" />` +
+          `<circle class="ui-telemetry-node-core" cx="${pt.x}" cy="${pt.y}" r="2.75" />`
+      )
+      .join("");
+  }
+}
+
 function renderStatsTiles() {
   const st = store.getState();
   const battPct = st.battery?.percent != null ? `${st.battery.percent}%` : "—";
@@ -403,12 +503,16 @@ function renderStatsTiles() {
   if ($("stat-battery-sub")) {
     $("stat-battery-sub").textContent = st.battery?.percent == null ? "Chưa có dữ liệu" : (st.battery.charging ? "Đang sạc" : "Đang dùng pin");
   }
+  syncStatRuler("stat-battery-ruler", computeBatteryNeedlePct(st.battery?.percent));
+
   const rtt = screenClient?.metrics?.moveRttMs;
   if ($("stat-latency-val")) $("stat-latency-val").textContent = rtt != null && rtt > 0 ? `${rtt} ms` : "—";
   if ($("stat-latency-sub")) {
     const label = st.streamState === "webrtc" ? "WebRTC" : (st.streamState === "jpeg" ? "Chế độ tương thích" : (st.connState === "online" ? "Đã kết nối" : "Chưa đo"));
     $("stat-latency-sub").textContent = label;
   }
+  syncStatRuler("stat-latency-ruler", computeLatencyNeedlePct(rtt));
+  renderTelemetrySparkline(st, rtt);
 
   // Quality pill on HUD: hidden when idle; dot color by RTT; text only when abnormal
   const badge = $("stream-badge");
@@ -1331,6 +1435,7 @@ hydrateIcons();
 store.subscribe(renderUI);
 consumeFragmentToken();
 initSensitivityRuler();
+initStatRulers();
 wireUI();
 renderUI();
 renderDisplays();

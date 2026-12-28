@@ -95,6 +95,7 @@
           <div id="screen-placeholder" class="screen-placeholder">
             <div id="cta-ring-wrap" class="cta-ring-wrap">
               <span class="cta-ring outer" aria-hidden="true"></span>
+              <span class="cta-ring mid" aria-hidden="true"></span>
               <span class="cta-ring inner" aria-hidden="true"></span>
               <button id="btn-stream-cta" class="cta-circle-btn" type="button" aria-label="Xem màn hình">
                 <span data-icon="play" data-icon-size="24"></span>
@@ -193,14 +194,20 @@
   <!-- Sheet 1: Lệnh (Shortcuts + Combos + 3×3 GestureGrid + F1–F12) -->
   <div id="sheet-commands" class="ui-drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-commands-title">
     <div class="ui-drawer" data-detent="half">
-      <div class="ui-sheet-header">
-        <div class="ui-sheet-grabber" aria-hidden="true"></div>
-        <div class="ui-sheet-title-row">
-          <h2 id="sheet-commands-title" class="ui-sheet-title">Lệnh</h2>
-          <button class="ui-icon-btn ghost" type="button" data-close-sheet aria-label="Đóng" data-icon="close"></button>
-        </div>
+      <div class="ui-sheet-cap" aria-hidden="true">
+        <svg class="ui-sheet-rim" viewBox="0 0 390 26" preserveAspectRatio="none">
+          <path d="M0 26 C0 10 12 2 32 2 L134 2 C158 2 172 15 195 15 C218 15 232 2 256 2 L358 2 C378 2 390 10 390 26" fill="none" stroke="var(--surface-rim)" stroke-width="1.25" vector-effect="non-scaling-stroke" />
+        </svg>
+        <div class="ui-sheet-grabber"></div>
       </div>
-      <div class="ui-drawer-body">
+      <div class="ui-sheet-surface">
+        <div class="ui-sheet-header">
+          <div class="ui-sheet-title-row">
+            <h2 id="sheet-commands-title" class="ui-sheet-title">Lệnh</h2>
+            <button class="ui-sheet-close" type="button" data-close-sheet aria-label="Đóng" data-icon="close"></button>
+          </div>
+        </div>
+        <div class="ui-drawer-body">
         <div id="cmd-filter-strip" class="cmd-chip-strip" role="tablist" aria-label="Lọc lệnh">
           <button class="ui-chip active" type="button" role="tab" data-cmd-filter="all" aria-selected="true">Tất cả</button>
           <button class="ui-chip" type="button" role="tab" data-cmd-filter="combos" aria-selected="false">Phím tắt</button>
@@ -309,19 +316,26 @@
           <div id="shortcuts-grid" class="cmd-shortcut-list"></div>
         </section>
       </div>
+      </div>
     </div>
   </div>
 
   <!-- Sheet 2: Hiển thị (QualityPicker + Touch ToggleGroup + Audio/Privacy + Advanced subpage) -->
   <div id="sheet-display" class="ui-drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-display-title">
     <div class="ui-drawer" data-detent="half">
-      <div class="ui-sheet-header">
-        <div class="ui-sheet-grabber" aria-hidden="true"></div>
-        <div class="ui-sheet-title-row">
-          <h2 id="sheet-display-title" class="ui-sheet-title">Hiển thị</h2>
-          <button class="ui-icon-btn ghost" type="button" data-close-sheet aria-label="Đóng" data-icon="close"></button>
-        </div>
+      <div class="ui-sheet-cap" aria-hidden="true">
+        <svg class="ui-sheet-rim" viewBox="0 0 390 26" preserveAspectRatio="none">
+          <path d="M0 26 C0 10 12 2 32 2 L134 2 C158 2 172 15 195 15 C218 15 232 2 256 2 L358 2 C378 2 390 10 390 26" fill="none" stroke="var(--surface-rim)" stroke-width="1.25" vector-effect="non-scaling-stroke" />
+        </svg>
+        <div class="ui-sheet-grabber"></div>
       </div>
+      <div class="ui-sheet-surface">
+        <div class="ui-sheet-header">
+          <div class="ui-sheet-title-row">
+            <h2 id="sheet-display-title" class="ui-sheet-title">Hiển thị</h2>
+            <button class="ui-sheet-close" type="button" data-close-sheet aria-label="Đóng" data-icon="close"></button>
+          </div>
+        </div>
 
       <div id="display-page-main" class="ui-drawer-body">
         <section class="sheet-section">
@@ -358,15 +372,24 @@
           <h3 class="sheet-section-title">Âm thanh và riêng tư</h3>
           <div class="ui-list">
             <label class="ui-list-row" for="switch-audio">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Âm thanh</span></span>
+              <span class="ui-list-row-lead">
+                <span class="ui-row-icon" data-icon="volume" data-icon-size="18"></span>
+                <span class="ui-list-row-label">Âm thanh</span>
+              </span>
               <input id="switch-audio" class="ui-switch" type="checkbox" />
             </label>
             <label id="row-keep-quiet" class="ui-list-row" for="switch-keep-quiet">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Tắt tiếng Mac</span></span>
+              <span class="ui-list-row-lead">
+                <span class="ui-row-icon" data-icon="mute" data-icon-size="18"></span>
+                <span class="ui-list-row-label">Tắt tiếng Mac</span>
+              </span>
               <input id="switch-keep-quiet" class="ui-switch" type="checkbox" />
             </label>
             <label id="row-privacy-dim" class="ui-list-row" for="switch-privacy-dim">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Làm tối màn hình Mac</span></span>
+              <span class="ui-list-row-lead">
+                <span class="ui-row-icon" data-icon="eye-off" data-icon-size="18"></span>
+                <span class="ui-list-row-label">Làm tối màn hình Mac</span>
+              </span>
               <input id="switch-privacy-dim" class="ui-switch" type="checkbox" />
             </label>
           </div>
@@ -377,16 +400,25 @@
           <h3 class="sheet-section-title">Màn hình</h3>
           <div class="ui-list">
             <div class="ui-list-row">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Chọn màn hình</span></span>
-              <select id="select-display" class="ui-select" aria-label="Màn hình" style="width: auto; max-width: 58%;"></select>
+              <span class="ui-list-row-lead">
+                <span class="ui-row-icon" data-icon="display" data-icon-size="18"></span>
+                <span class="ui-list-row-label">Chọn màn hình</span>
+              </span>
+              <select id="select-display" class="ui-select" aria-label="Màn hình" style="width: auto; max-width: 52%;"></select>
             </div>
             <button id="btn-fullscreen-screen" class="ui-list-row" type="button">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Toàn màn hình</span></span>
-              <span class="ui-list-row-value"><span data-icon="chevron-right" data-icon-size="16"></span></span>
+              <span class="ui-list-row-lead">
+                <span class="ui-row-icon" data-icon="expand" data-icon-size="18"></span>
+                <span class="ui-list-row-label">Toàn màn hình</span>
+              </span>
+              <span class="ui-list-row-value"><span class="ui-row-trail" data-icon="chevron-right" data-icon-size="15"></span></span>
             </button>
             <button id="btn-display-advanced" class="ui-list-row" type="button" data-display-subpage="advanced">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Nâng cao</span></span>
-              <span class="ui-list-row-value"><span data-icon="chevron-right" data-icon-size="16"></span></span>
+              <span class="ui-list-row-lead">
+                <span class="ui-row-icon" data-icon="sliders" data-icon-size="18"></span>
+                <span class="ui-list-row-label">Nâng cao</span>
+              </span>
+              <span class="ui-list-row-value"><span class="ui-row-trail" data-icon="chevron-right" data-icon-size="15"></span></span>
             </button>
           </div>
         </section>
@@ -421,102 +453,141 @@
           </label>
         </div>
       </div>
+      </div>
     </div>
   </div>
 
-  <!-- Sheet 3: Mac (Wavy glowing header + StatTiles + Lock + Power + Settings subpages) -->
+  <!-- Sheet 3: Mac (Concave-Notch cap + Luminous wash + Telemetry sparkline + Vernier StatTiles + Medallion Rows) -->
   <div id="sheet-mac" class="ui-drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-mac-title">
-    <div class="ui-drawer" data-detent="full">
-      <div class="ui-sheet-header has-glow">
-        <svg class="ui-sheet-wave" viewBox="0 0 360 14" preserveAspectRatio="none" aria-hidden="true">
-          <path d="M0 7 Q45 0 90 7 T180 7 T270 7 T360 7" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <div class="ui-drawer has-luminous-wash" data-detent="full">
+      <div class="ui-sheet-cap" aria-hidden="true">
+        <svg class="ui-sheet-rim" viewBox="0 0 390 26" preserveAspectRatio="none">
+          <path d="M0 26 C0 10 12 2 32 2 L134 2 C158 2 172 15 195 15 C218 15 232 2 256 2 L358 2 C378 2 390 10 390 26" fill="none" stroke="var(--surface-rim)" stroke-width="1.25" vector-effect="non-scaling-stroke" />
         </svg>
-        <div class="ui-sheet-grabber" aria-hidden="true"></div>
-        <div class="ui-sheet-title-row">
-          <h2 id="sheet-mac-title" class="ui-sheet-title">Mac</h2>
-          <button class="ui-icon-btn ghost" type="button" data-close-sheet aria-label="Đóng" data-icon="close"></button>
-        </div>
-        <div class="sheet-host-status">
-          <span id="mac-sheet-dot" class="status-dot" aria-hidden="true"></span>
-          <span id="mac-sheet-status">Chưa kết nối</span>
-        </div>
+        <div class="ui-sheet-grabber"></div>
       </div>
+      <div class="ui-sheet-surface">
+        <div class="ui-sheet-header">
+          <div class="ui-sheet-title-row">
+            <h2 id="sheet-mac-title" class="ui-sheet-title">Mac</h2>
+            <button class="ui-sheet-close" type="button" data-close-sheet aria-label="Đóng" data-icon="close"></button>
+          </div>
+          <div class="sheet-host-status">
+            <span id="mac-sheet-dot" class="status-dot" aria-hidden="true"></span>
+            <span id="mac-sheet-status">Chưa kết nối</span>
+          </div>
+        </div>
 
-      <!-- Main Mac page -->
-      <div id="mac-page-main" class="ui-drawer-body">
-        <div class="ui-stat-grid">
-          <div class="ui-stat-tile light">
-            <span class="ui-stat-label">Pin</span>
-            <div>
-              <div id="stat-battery-val" class="ui-stat-value">—</div>
-              <div id="stat-battery-sub" class="ui-stat-sub">Chưa có dữ liệu</div>
-              <div class="ui-stat-bars" aria-hidden="true">
-                <span class="ui-stat-bar active mid"></span><span class="ui-stat-bar active mid"></span><span class="ui-stat-bar active tall"></span><span class="ui-stat-bar active tall"></span><span class="ui-stat-bar active"></span><span class="ui-stat-bar"></span>
+        <!-- Main Mac page -->
+        <div id="mac-page-main" class="ui-drawer-body">
+          <section id="mac-telemetry-wave" class="ui-telemetry-wave" aria-label="Đồ thị độ trễ kết nối">
+            <div class="ui-telemetry-head">
+              <span id="telemetry-path-label" class="ui-telemetry-title">Độ ổn định kết nối</span>
+              <span id="telemetry-status-pill" class="ui-telemetry-meta">—</span>
+            </div>
+            <svg id="telemetry-sparkline" class="ui-telemetry-svg" viewBox="0 0 320 42" preserveAspectRatio="none" aria-hidden="true">
+              <path id="telemetry-area" class="ui-telemetry-area" d="" />
+              <path id="telemetry-line" class="ui-telemetry-line" d="" />
+              <g id="telemetry-nodes"></g>
+            </svg>
+          </section>
+
+          <div class="ui-stat-grid">
+            <div class="ui-stat-tile light">
+              <span class="ui-stat-label">Pin</span>
+              <div>
+                <div id="stat-battery-val" class="ui-stat-value">—</div>
+                <div id="stat-battery-sub" class="ui-stat-sub">Chưa có dữ liệu</div>
+                <div id="stat-battery-ruler" class="ui-stat-ruler" data-empty="true" aria-hidden="true">
+                  <div class="ui-stat-ticks"></div>
+                  <span class="ui-stat-needle"></span>
+                </div>
+              </div>
+            </div>
+            <div class="ui-stat-tile dark">
+              <span class="ui-stat-label">Độ trễ</span>
+              <div>
+                <div id="stat-latency-val" class="ui-stat-value">—</div>
+                <div id="stat-latency-sub" class="ui-stat-sub">Chưa đo</div>
+                <div id="stat-latency-ruler" class="ui-stat-ruler" data-empty="true" aria-hidden="true">
+                  <div class="ui-stat-ticks"></div>
+                  <span class="ui-stat-needle"></span>
+                </div>
               </div>
             </div>
           </div>
-          <div class="ui-stat-tile dark">
-            <span class="ui-stat-label">Độ trễ</span>
-            <div>
-              <div id="stat-latency-val" class="ui-stat-value">—</div>
-              <div id="stat-latency-sub" class="ui-stat-sub">Chưa đo</div>
-              <div class="ui-stat-bars" aria-hidden="true">
-                <span class="ui-stat-bar active"></span><span class="ui-stat-bar active mid"></span><span class="ui-stat-bar active"></span><span class="ui-stat-bar active tall"></span><span class="ui-stat-bar active mid"></span><span class="ui-stat-bar"></span>
-              </div>
+
+          <button class="ui-btn primary lg pill block" type="button" data-power="lock">
+            <span data-icon="lock" data-icon-size="18"></span>
+            <span>Khoá màn hình</span>
+          </button>
+
+          <button id="btn-unlock-open" class="ui-btn secondary lg pill block hidden" type="button">
+            <span data-icon="lock-open" data-icon-size="18"></span>
+            <span>Mở khoá Mac (Face ID Keychain)</span>
+          </button>
+
+          <section class="sheet-section">
+            <h3 class="sheet-section-title">Nguồn</h3>
+            <div class="ui-list">
+              <label class="ui-list-row" for="switch-keep-awake">
+                <span class="ui-list-row-lead">
+                  <span class="ui-row-icon" data-icon="sun" data-icon-size="18"></span>
+                  <span class="ui-list-row-label">Giữ máy thức</span>
+                </span>
+                <input id="switch-keep-awake" class="ui-switch" type="checkbox" />
+              </label>
+              <button class="ui-list-row" type="button" data-power="display_sleep">
+                <span class="ui-list-row-lead">
+                  <span class="ui-row-icon" data-icon="monitor-off" data-icon-size="18"></span>
+                  <span class="ui-list-row-label">Tắt màn hình</span>
+                </span>
+                <span class="ui-list-row-value"><span class="ui-row-trail" data-icon="chevron-right" data-icon-size="15"></span></span>
+              </button>
+              <button id="btn-mac-sleep" class="ui-list-row destructive" type="button">
+                <span class="ui-list-row-lead">
+                  <span class="ui-row-icon" data-icon="moon" data-icon-size="18"></span>
+                  <span class="ui-list-row-label">Cho Mac ngủ</span>
+                </span>
+                <span class="ui-list-row-value"><span class="ui-row-trail" data-icon="chevron-right" data-icon-size="15"></span></span>
+              </button>
             </div>
-          </div>
+          </section>
+
+          <section class="sheet-section">
+            <h3 class="sheet-section-title">Cài đặt</h3>
+            <div class="ui-list">
+              <button class="ui-list-row" type="button" data-mac-subpage="trackpad">
+                <span class="ui-list-row-lead">
+                  <span class="ui-row-icon" data-icon="trackpad" data-icon-size="18"></span>
+                  <span class="ui-list-row-label">Trackpad</span>
+                </span>
+                <span class="ui-list-row-value"><span id="val-sensitivity-summary">1.3x</span><span class="ui-row-trail" data-icon="chevron-right" data-icon-size="15"></span></span>
+              </button>
+              <button class="ui-list-row" type="button" data-mac-subpage="theme">
+                <span class="ui-list-row-lead">
+                  <span class="ui-row-icon" data-icon="palette" data-icon-size="18"></span>
+                  <span class="ui-list-row-label">Giao diện</span>
+                </span>
+                <span class="ui-list-row-value"><span id="val-theme-summary">Hệ thống</span><span class="ui-row-trail" data-icon="chevron-right" data-icon-size="15"></span></span>
+              </button>
+              <button class="ui-list-row" type="button" data-mac-subpage="automation">
+                <span class="ui-list-row-lead">
+                  <span class="ui-row-icon" data-icon="workflow" data-icon-size="18"></span>
+                  <span class="ui-list-row-label">Tự động hoá</span>
+                </span>
+                <span class="ui-list-row-value"><span class="ui-row-trail" data-icon="chevron-right" data-icon-size="15"></span></span>
+              </button>
+              <button class="ui-list-row" type="button" data-mac-subpage="diagnostics">
+                <span class="ui-list-row-lead">
+                  <span class="ui-row-icon" data-icon="activity" data-icon-size="18"></span>
+                  <span class="ui-list-row-label">Chẩn đoán</span>
+                </span>
+                <span class="ui-list-row-value"><span class="ui-row-trail" data-icon="chevron-right" data-icon-size="15"></span></span>
+              </button>
+            </div>
+          </section>
         </div>
-
-        <button class="ui-btn primary lg pill block" type="button" data-power="lock">
-          <span data-icon="lock" data-icon-size="18"></span>
-          <span>Khoá màn hình</span>
-        </button>
-
-        <button id="btn-unlock-open" class="ui-btn secondary lg pill block hidden" type="button">
-          <span data-icon="lock-open" data-icon-size="18"></span>
-          <span>Mở khoá Mac (Face ID Keychain)</span>
-        </button>
-
-        <section class="sheet-section">
-          <h3 class="sheet-section-title">Nguồn</h3>
-          <div class="ui-list">
-            <label class="ui-list-row" for="switch-keep-awake">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Giữ máy thức</span></span>
-              <input id="switch-keep-awake" class="ui-switch" type="checkbox" />
-            </label>
-            <button class="ui-list-row" type="button" data-power="display_sleep">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Tắt màn hình</span></span>
-              <span class="ui-list-row-value"><span data-icon="chevron-right" data-icon-size="16"></span></span>
-            </button>
-            <button id="btn-mac-sleep" class="ui-list-row destructive" type="button">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Cho Mac ngủ</span></span>
-              <span class="ui-list-row-value"><span data-icon="chevron-right" data-icon-size="16"></span></span>
-            </button>
-          </div>
-        </section>
-
-        <section class="sheet-section">
-          <h3 class="sheet-section-title">Cài đặt</h3>
-          <div class="ui-list">
-            <button class="ui-list-row" type="button" data-mac-subpage="trackpad">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Trackpad</span></span>
-              <span class="ui-list-row-value"><span id="val-sensitivity-summary">1.3x</span><span data-icon="chevron-right" data-icon-size="16"></span></span>
-            </button>
-            <button class="ui-list-row" type="button" data-mac-subpage="theme">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Giao diện</span></span>
-              <span class="ui-list-row-value"><span id="val-theme-summary">Hệ thống</span><span data-icon="chevron-right" data-icon-size="16"></span></span>
-            </button>
-            <button class="ui-list-row" type="button" data-mac-subpage="automation">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Tự động hoá</span></span>
-              <span class="ui-list-row-value"><span data-icon="chevron-right" data-icon-size="16"></span></span>
-            </button>
-            <button class="ui-list-row" type="button" data-mac-subpage="diagnostics">
-              <span class="ui-list-row-lead"><span class="ui-list-row-label">Chẩn đoán</span></span>
-              <span class="ui-list-row-value"><span data-icon="chevron-right" data-icon-size="16"></span></span>
-            </button>
-          </div>
-        </section>
-      </div>
 
       <!-- Subpage: Trackpad -->
       <div id="mac-page-trackpad" class="ui-drawer-body hidden">
@@ -621,6 +692,7 @@
           <button id="btn-pair-open" class="ui-btn primary block" type="button">Ghép nối</button>
           <button id="btn-logout-token" class="ui-btn destructive-outline block" type="button">Xoá ghép nối trên máy này</button>
         </div>
+      </div>
       </div>
     </div>
   </div>

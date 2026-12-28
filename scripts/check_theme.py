@@ -190,6 +190,12 @@ TEXT_PAIRS = [
     ("--stat-light-muted", "--stat-light-bg"),
     ("--stat-dark-fg", "--stat-dark-bg"),
     ("--stat-dark-muted", "--stat-dark-bg"),
+    ("--stat-accent-light", "--stat-light-bg"),
+    ("--stat-accent-dark", "--stat-dark-bg"),
+    ("--foreground", "--popover"),
+    ("--muted-foreground", "--popover"),
+    ("--foreground", "--sheet-wash-a"),
+    ("--muted-foreground", "--sheet-wash-a"),
     ("--selected-fg", "--selected-bg"),
 ]
 

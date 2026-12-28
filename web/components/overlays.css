@@ -1,48 +1,56 @@
-/* MacRemote Components — SheetHeader, Drawer (2-detent), AlertDialog */
+/* MacRemote Components — Sculptural Concave-Notch Sheet, Drawer (2-detent), AlertDialog */
 
-/* SheetHeader — Wavy top edge around grabber + optional glow */
+@keyframes ui-sheet-enter {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Sculptural Concave-Notch Top Cap — houses glass specular rim & grabber */
+.ui-sheet-cap {
+  position: relative;
+  width: 100%;
+  height: 26px;
+  flex-shrink: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ui-sheet-rim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 26px;
+  display: block;
+  pointer-events: none;
+}
+
+.ui-sheet-grabber {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 38px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--muted-foreground);
+  opacity: 0.6;
+  z-index: 3;
+}
+
+/* SheetHeader — Title row + close medallion inside .ui-sheet-surface */
 .ui-sheet-header {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: var(--space-2) var(--space-4) var(--space-3);
-  overflow: hidden;
-  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
-}
-
-.ui-sheet-header.has-glow::before {
-  content: "";
-  position: absolute;
-  top: -42px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 115%;
-  height: 120px;
-  background: radial-gradient(ellipse at center top, var(--shadow-glow-primary) 0%, transparent 72%);
-  pointer-events: none;
-  z-index: 0;
-}
-
-.ui-sheet-wave {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 14px;
-  color: var(--primary);
-  opacity: 0.35;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.ui-sheet-grabber {
-  position: relative;
-  width: 36px;
-  height: 5px;
-  margin: var(--space-1) auto var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--muted-foreground);
-  opacity: 0.55;
-  z-index: 1;
+  padding: var(--space-1) var(--space-4) var(--space-3);
+  touch-action: none;
+  z-index: 2;
 }
 
 .ui-sheet-title-row {
@@ -58,18 +66,54 @@
   margin: 0;
   font-size: var(--text-display);
   font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.15;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
   color: var(--foreground);
 }
 
-/* Drawer — 2-detent bottom sheet */
+.ui-sheet-close {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--medallion-border);
+  background: var(--medallion-bg);
+  color: var(--foreground);
+  box-shadow: inset 0 1px 0 var(--surface-rim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform var(--motion-press), background var(--motion-state);
+}
+
+.ui-sheet-close:active:not(:disabled) {
+  transform: scale(0.92);
+  background: var(--control-fill);
+}
+
+.ui-sheet-close:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.ui-sheet-surface {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: -1px;
+}
+
+/* Drawer — 2-detent bottom sheet with genuine transparent concave top notch */
 .ui-drawer-backdrop {
   position: fixed;
   inset: 0;
   background: var(--backdrop);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -77,18 +121,40 @@
 }
 
 .ui-drawer {
+  position: relative;
   width: 100%;
   max-width: 540px;
-  max-height: calc(100dvh - var(--sat) - 16px);
+  max-height: calc(100dvh - var(--sat) - 10px);
   display: flex;
   flex-direction: column;
   background: var(--popover);
   color: var(--popover-foreground);
-  border-top: 1px solid var(--border);
-  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
-  box-shadow: 0 -10px 34px var(--shadow-edge);
+  border-radius: 0;
+  box-shadow: 0 -14px 44px var(--shadow-edge);
   transition: transform var(--motion-sheet), height var(--motion-sheet);
+  animation: ui-sheet-enter var(--motion-sheet) both;
   overflow: hidden;
+  -webkit-mask-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 390 26' preserveAspectRatio='none'%3E%3Cpath fill='white' d='M0 26 C0 10 12 2 32 2 L134 2 C158 2 172 15 195 15 C218 15 232 2 256 2 L358 2 C378 2 390 10 390 26 L390 26 L0 26 Z'/%3E%3C/svg%3E"),
+    linear-gradient(white, white);
+  -webkit-mask-size: 100% 26px, 100% calc(100% - 25px);
+  -webkit-mask-position: top center, bottom center;
+  -webkit-mask-repeat: no-repeat;
+  mask-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 390 26' preserveAspectRatio='none'%3E%3Cpath fill='white' d='M0 26 C0 10 12 2 32 2 L134 2 C158 2 172 15 195 15 C218 15 232 2 256 2 L358 2 C378 2 390 10 390 26 L390 26 L0 26 Z'/%3E%3C/svg%3E"),
+    linear-gradient(white, white);
+  mask-size: 100% 26px, 100% calc(100% - 25px);
+  mask-position: top center, bottom center;
+  mask-repeat: no-repeat;
+}
+
+.ui-drawer.has-luminous-wash {
+  background: radial-gradient(
+    ellipse 115% 42% at 50% 0%,
+    var(--sheet-wash-a) 0%,
+    var(--sheet-wash-b) 44%,
+    var(--popover) 80%
+  );
 }
 
 .ui-drawer[data-detent="half"] {
@@ -96,7 +162,7 @@
 }
 
 .ui-drawer[data-detent="full"] {
-  height: calc(100dvh - var(--sat) - 16px);
+  height: calc(100dvh - var(--sat) - 10px);
 }
 
 .ui-drawer-body {
@@ -115,8 +181,8 @@
   position: fixed;
   inset: 0;
   background: var(--backdrop);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -129,14 +195,14 @@
   max-width: 320px;
   background: var(--popover);
   color: var(--popover-foreground);
-  border: 1px solid var(--border);
+  border: 1px solid var(--surface-border-subtle);
   border-radius: var(--radius-sheet);
   padding: var(--space-6) var(--space-4) var(--space-4);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   text-align: center;
-  box-shadow: 0 18px 44px var(--shadow-edge);
+  box-shadow: inset 0 1px 0 var(--surface-rim), 0 22px 52px var(--shadow-edge);
 }
 
 .ui-alert-dialog h2 {
