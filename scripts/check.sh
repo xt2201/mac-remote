@@ -31,7 +31,9 @@ echo "==> [5/7] JSON & Swift build"
 .venv/bin/python -m json.tool daemon/shortcuts.json >/dev/null
 .venv/bin/python -m json.tool web/manifest.json >/dev/null
 mkdir -p build
-swiftc -O daemon/capture_helper.swift -o build/macremote-capture
+SWIFT_TARGET="${SWIFT_TARGET:-$(uname -m)-apple-macosx14.0}"
+swiftc -O -target "$SWIFT_TARGET" daemon/capture_helper.swift -o build/macremote-capture
+swiftc -O -target "$SWIFT_TARGET" macos/MacRemoteApp/*.swift -o build/MacRemote-check
 
 echo "==> [6/7] Theme contrast & hardcoded color check"
 .venv/bin/python scripts/check_theme.py

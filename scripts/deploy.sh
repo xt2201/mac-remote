@@ -52,6 +52,8 @@ rsync -a --delete --no-links \
   "$REPO_ROOT/daemon/" "$RUNTIME_DIR/daemon/"
 
 rsync -a --delete --no-links "$REPO_ROOT/web/" "$RUNTIME_DIR/web/"
+mkdir -p "$RUNTIME_DIR/macos/MacRemoteApp"
+rsync -a --delete --no-links "$REPO_ROOT/macos/MacRemoteApp/" "$RUNTIME_DIR/macos/MacRemoteApp/"
 
 for s in run.sh install_launchd.sh doctor.sh rotate_token.sh uninstall.sh fix_codesign_keychain.sh generate_icons.py svg_render.swift; do
   cp -p "$REPO_ROOT/scripts/$s" "$RUNTIME_DIR/scripts/$s"
@@ -128,7 +130,7 @@ compute_native_hash() {
     printf 'min_macos=14.0\n'
     printf 'swift_target=%s\n' "$SWIFT_TARGET"
     printf 'sign_id=%s\n' "$SIGN_ID"
-    for f in "$RUNTIME_DIR/daemon/capture_helper.swift" "$RUNTIME_DIR/daemon/launcher.swift" "$RUNTIME_DIR/web/icon.svg" "$RUNTIME_DIR/scripts/generate_icons.py" "$RUNTIME_DIR/scripts/svg_render.swift"; do
+    for f in "$RUNTIME_DIR/daemon/capture_helper.swift" "$RUNTIME_DIR/macos/MacRemoteApp/"*.swift "$RUNTIME_DIR/web/icon.svg" "$RUNTIME_DIR/scripts/generate_icons.py" "$RUNTIME_DIR/scripts/svg_render.swift"; do
       if [[ -f "$f" ]]; then
         printf '%s:%s\n' "$(basename "$f")" "$(shasum -a 256 "$f" | awk '{print $1}')"
       fi
@@ -234,7 +236,7 @@ else
 </dict>
 </plist>
 PLIST
-  swiftc -O -target "$SWIFT_TARGET" "$RUNTIME_DIR/daemon/launcher.swift" -o "$APP_TMP/Contents/MacOS/MacRemote"
+  swiftc -O -target "$SWIFT_TARGET" "$RUNTIME_DIR/macos/MacRemoteApp/"*.swift -o "$APP_TMP/Contents/MacOS/MacRemote"
   codesign --force --sign "$SIGN_REF" "$APP_TMP"
   codesign -v "$APP_TMP"
   rm -rf "$APP_DST"
