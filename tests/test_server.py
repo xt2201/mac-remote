@@ -303,6 +303,22 @@ def test_metrics_endpoint(client: TestClient):
     assert "mode" in body and "tailscale_path" in body and "jpeg_dropped" in body
 
 
+def test_webrtc_offer_rejects_unknown_display_id(client: TestClient):
+    resp = client.post(
+        "/api/webrtc/offer",
+        headers=_auth_header(),
+        json={
+            "sdp": SECRET_SDP,
+            "type": "offer",
+            "display_id": 99999,
+            "quality": "auto",
+            "audio": False,
+        },
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "Display not found"
+
+
 def test_sensitive_data_never_logged(
     client: TestClient, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ):

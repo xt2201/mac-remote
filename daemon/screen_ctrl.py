@@ -722,6 +722,9 @@ class ScreenController:
                 return frame
 
         async def _cleanup_pc() -> None:
+            r = reaper_ref[0]
+            if r is not None and not r.done():
+                r.cancel()
             async with self._lock:
                 self._peer_connections.discard(pc)
                 self._h264_queues.discard(h264_q)
@@ -733,6 +736,7 @@ class ScreenController:
                     await self._schedule_idle_stop_if_empty()
 
         disconnect_task: asyncio.Task[None] | None = None
+        reaper_ref: list[asyncio.Task[None] | None] = [None]
 
         @pc.on("iceconnectionstatechange")
         async def _on_ice_change() -> None:
@@ -774,7 +778,7 @@ class ScreenController:
 
         # Reap stale PCs that never finish ICE negotiation (avoid leaking clients).
         async def _reap_unconnected() -> None:
-            await asyncio.sleep(20.0)
+            await asyncio.sleep(12.0)
             if pc.connectionState not in ("connected", "completed"):
                 logger.warning(
                     "Closing stale WebRTC peer (state=%s ice=%s)",
@@ -786,6 +790,7 @@ class ScreenController:
                 await _cleanup_pc()
 
         reaper = asyncio.create_task(_reap_unconnected())
+        reaper_ref[0] = reaper
 
         def _cancel_reaper_on_connect() -> None:
             if pc.connectionState in ("connected", "completed") and not reaper.done():
