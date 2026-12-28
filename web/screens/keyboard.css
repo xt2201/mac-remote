@@ -82,7 +82,7 @@
 
 .kb-input-pill:focus-within {
   border-color: var(--ring);
-  box-shadow: 0 0 0 2px var(--primary-soft);
+  box-shadow: 0 0 0 2px var(--ring-soft);
 }
 
 .kb-input-action {

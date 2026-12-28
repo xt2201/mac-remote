@@ -190,6 +190,7 @@ TEXT_PAIRS = [
     ("--stat-light-muted", "--stat-light-bg"),
     ("--stat-dark-fg", "--stat-dark-bg"),
     ("--stat-dark-muted", "--stat-dark-bg"),
+    ("--selected-fg", "--selected-bg"),
 ]
 
 UI_PAIRS = [

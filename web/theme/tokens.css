@@ -19,6 +19,11 @@
   --destructive-bg: oklch(0.9550 0.0250 25.0);
   --destructive-text: oklch(0.4200 0.1800 27.0);
   --border-strong: oklch(0.5800 0.0160 255.5);
+  /* Neutral focus ring & selected state so red is reserved for primary CTA / destructive */
+  --ring: oklch(0.4600 0.0400 257.4);
+  --ring-soft: color-mix(in oklab, var(--ring) 22%, transparent);
+  --selected-bg: var(--foreground);
+  --selected-fg: var(--background);
 
   /* Semantic app colors (light) */
   --success: oklch(0.5200 0.1450 148.0);
@@ -118,6 +123,10 @@
   --destructive-bg: oklch(0.2200 0.0550 24.0);
   --destructive-text: oklch(0.8400 0.1000 22.0);
   --border-strong: oklch(0.5400 0 0);
+  --ring: oklch(0.8200 0.0100 286.0);
+  --ring-soft: color-mix(in oklab, var(--ring) 24%, transparent);
+  --selected-bg: var(--foreground);
+  --selected-fg: var(--background);
 
   /* Semantic app colors (dark) */
   --success: oklch(0.7400 0.1950 148.0);
