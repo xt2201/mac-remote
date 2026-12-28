@@ -56,7 +56,10 @@ CONTRAST_CHECK_JS = r"""
       }
       cur = cur.parentElement;
     }
-    let acc = { r: 11, g: 13, b: 16, a: 1 };
+    const rootBg = parseColor(getComputedStyle(document.body).backgroundColor)
+      || parseColor(getComputedStyle(document.documentElement).backgroundColor)
+      || { r: 0, g: 0, b: 0, a: 1 };
+    let acc = rootBg.a > 0 ? { ...rootBg, a: 1 } : { r: 0, g: 0, b: 0, a: 1 };
     for (let i = layers.length - 1; i >= 0; i--) {
       acc = blend(layers[i], acc);
     }
@@ -745,4 +748,61 @@ def test_touch_tap_stream_cta_starts_stream_without_prevent_default(
     page.wait_for_function(
         "() => { const img = document.getElementById('screen-jpeg'); return img && !img.classList.contains('hidden') && img.naturalWidth > 0; }",
         timeout=8000,
+    )
+
+
+def test_dual_theme_dark_light_system_contrast_and_meta(
+    make_page: Callable[..., Any],
+) -> None:
+    page = make_page()
+    page.locator(".tab-btn[data-tab='settings']").click()
+    page.locator("#select-theme").select_option("light")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "light"
+    assert (
+        page.evaluate("() => document.querySelector('meta[name=\"theme-color\"]')?.content")
+        == "#f2f2f7"
+    )
+    light_contrast = page.evaluate(CONTRAST_CHECK_JS)
+    low_light = [item for item in light_contrast if item["ratio"] < 4.5]
+    assert not low_light, f"Light theme contrast < 4.5:1: {low_light}"
+
+    page.locator("#select-theme").select_option("dark")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "dark"
+    assert (
+        page.evaluate("() => document.querySelector('meta[name=\"theme-color\"]')?.content")
+        == "#000000"
+    )
+    dark_contrast = page.evaluate(CONTRAST_CHECK_JS)
+    low_dark = [item for item in dark_contrast if item["ratio"] < 4.5]
+    assert not low_dark, f"Dark theme contrast < 4.5:1: {low_dark}"
+
+
+def test_no_duplicate_battery_or_triple_keyboard_icons(
+    make_page: Callable[..., Any],
+) -> None:
+    page = make_page()
+    host_name = page.locator("#host-name").text_content() or ""
+    host_meta = page.locator("#host-meta").text_content() or ""
+    assert not host_name.lower().endswith(".local"), f"Expected .local stripped: {host_name!r}"
+    assert "%" not in host_meta, f"Battery % must not duplicate inside #host-meta: {host_meta!r}"
+    assert not page.locator("#btn-kb-toggle").is_visible(), (
+        "Topbar #btn-kb-toggle should be hidden in screen mode when #btn-screen-kb is visible"
+    )
+    assert page.locator("#btn-screen-kb").is_visible()
+
+
+def test_contextual_stage_unlock_pill_on_lock_screen(
+    make_page: Callable[..., Any], mock_server: MockServerHandle
+) -> None:
+    mock_server.set_state(unlock_enabled=True, screen_locked=True)
+    page = make_page()
+    pill = page.locator("#btn-stage-unlock")
+    assert pill.is_visible(), "#btn-stage-unlock must show when unlock_enabled && screen_locked"
+    box = pill.bounding_box()
+    assert box is not None and box["height"] >= 43.5 and box["width"] >= 43.5, box
+    pill.click()
+    assert page.locator("#modal-unlock").is_visible(), (
+        "Clicking #btn-stage-unlock must open #modal-unlock"
     )
