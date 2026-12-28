@@ -36,6 +36,7 @@
 /* Landscape detected purely by aspect ratio (width > height), never device name */
 @media (orientation: landscape) {
   .app-shell:not(.is-duo-wide) .topbar,
+  .app-shell:not(.is-duo-wide) .split-handle,
   .app-shell:not(.is-duo-wide) .trackpad-panel,
   .app-shell:not(.is-duo-wide) .control-mod-bar {
     display: none;

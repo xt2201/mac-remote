@@ -7,6 +7,7 @@ const VALID_MODS = ["cmd", "ctrl", "opt", "shift"];
 
 const PERSISTED_KEYS = {
   mode: { key: "mr_mode", type: "string", allowed: ["screen", "trackpad", "type"] },
+  splitMode: { key: "mr_split", type: "string", allowed: ["balanced", "screen", "full"] },
   screenTouchMode: { key: "mr_screen_touch_mode", type: "string", allowed: ["direct", "trackpad"] },
   kbMode: { key: "mr_kb_mode", type: "string", allowed: ["compose", "live"] },
   naturalScroll: { key: "mr_natural_scroll", type: "bool" },
@@ -132,6 +133,7 @@ export function getDefaultState() {
     connState: "disconnected",
     streamState: "idle",
     mode: "screen",
+    splitMode: "screen",
     screenTouchMode: "trackpad",
     activeTab: "control",
     settingsSection: "power",

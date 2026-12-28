@@ -81,6 +81,7 @@ export class UnifiedGestureEngine {
       onHud = null,
       onZoomChange = null,
       onZoomEnd = null,
+      onZoomToggle = null,
       onPanChange = null,
       getScreenBox = null,
       getZoomState = null,
@@ -106,6 +107,7 @@ export class UnifiedGestureEngine {
     this.onHud = onHud;
     this.onZoomChange = onZoomChange;
     this.onZoomEnd = onZoomEnd;
+    this.onZoomToggle = onZoomToggle;
     this.onPanChange = onPanChange;
     this.getScreenBox = getScreenBox;
     this.getZoomState = getZoomState;
@@ -148,6 +150,7 @@ export class UnifiedGestureEngine {
     this.pinchStartTy = 0;
     this._pendingPinch = null;
     this._pinchRaf = null;
+    this._last2fTapAt = 0;
 
     this.lastTapTime = 0;
     this.lastTapPos = null;
@@ -1034,8 +1037,20 @@ export class UnifiedGestureEngine {
     }
 
     if (this.surface === "screen" && (this.pinchZooming || this.maxFingers === 2)) {
+      const now = performance.now();
+      const isQuick2fTap =
+        !this.pinchZooming && this.maxFingers === 2 && elapsed < 220 && this.movedDist < 12;
       this._flushPinch();
-      this.onZoomEnd?.();
+      if (isQuick2fTap && this.onZoomToggle) {
+        if (this._last2fTapAt > 0 && now - this._last2fTapAt <= 320) {
+          this._last2fTapAt = 0;
+          this.onZoomToggle(this.pinchStartMid || this.startPos);
+        } else {
+          this._last2fTapAt = now;
+        }
+      } else {
+        this.onZoomEnd?.();
+      }
       this._finishTouch();
       return;
     }
