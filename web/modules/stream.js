@@ -902,7 +902,10 @@ export class ScreenClient {
   }
 
   _updateBadge(text) {
-    if (this.badgeEl) this.badgeEl.textContent = text;
+    const labelEl =
+      (typeof document !== "undefined" && document.getElementById("stream-badge-text")) ||
+      this.badgeEl;
+    if (labelEl) labelEl.textContent = text;
   }
 
   _setPlaceholder(visible, text = "", showCta = false) {

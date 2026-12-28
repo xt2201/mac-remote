@@ -235,7 +235,22 @@ const conn = new ConnectionManager({
 
 const sendControl = (payload) => conn.send(payload);
 
+function triggerClickRipple() {
+  const ripple = $("click-ripple");
+  const vp = $("screen-viewport");
+  if (!ripple || !vp || !screenClient?.active) return;
+  const rect = vp.getBoundingClientRect();
+  const x = (screenClient.cursorNx ?? 0.5) * rect.width;
+  const y = (screenClient.cursorNy ?? 0.5) * rect.height;
+  ripple.style.setProperty("--rx", `${x.toFixed(1)}px`);
+  ripple.style.setProperty("--ry", `${y.toFixed(1)}px`);
+  ripple.classList.remove("show");
+  void ripple.offsetWidth;
+  ripple.classList.add("show");
+}
+
 function maybeOpenKeyboardOnTap(btn) {
+  triggerClickRipple();
   if (btn !== "left" || !store.getState().autoKeyboard) return;
   if (!screenClient?.cursorIsIBeam && !store.getState().focusHintLocked) return;
   if (store.getState().focusHintLocked) store.setState({ secureInput: true });
@@ -394,6 +409,24 @@ function renderStatsTiles() {
     const label = st.streamState === "webrtc" ? "WebRTC" : (st.streamState === "jpeg" ? "Chế độ tương thích" : (st.connState === "online" ? "Đã kết nối" : "Chưa đo"));
     $("stat-latency-sub").textContent = label;
   }
+
+  // Quality pill on HUD: hidden when idle; dot color by RTT; text only when abnormal
+  const badge = $("stream-badge");
+  const dot = $("stream-quality-dot");
+  const txt = $("stream-badge-text");
+  const live = st.streamState === "webrtc" || st.streamState === "jpeg";
+  if (badge) badge.classList.toggle("hidden", !live && st.connState !== "reconnecting");
+  if (dot) {
+    dot.classList.remove("warn", "bad");
+    if (st.connState === "reconnecting" || (rtt != null && rtt >= 150)) dot.classList.add("bad");
+    else if (st.streamState === "jpeg" || (rtt != null && rtt >= 60)) dot.classList.add("warn");
+  }
+  if (txt) {
+    if (st.connState === "reconnecting") txt.textContent = "Đang nối lại";
+    else if (st.streamState === "jpeg") txt.textContent = "Tương thích";
+    else if (rtt != null && rtt > 0) txt.textContent = `${rtt} ms`;
+    else txt.textContent = "Đang xem";
+  }
 }
 
 function renderActiveChips() {
@@ -509,13 +542,26 @@ function renderUI() {
     if (btn) setPressed(btn, active);
   });
 
-  // Unified 2-position touch mode selector
+  // Unified 2-position touch mode selector + HUD touch chip
   const isDirect = st.screenTouchMode !== "trackpad";
   setPressed($("btn-touch-direct"), isDirect);
   setPressed($("btn-touch-trackpad"), !isDirect);
   if ($("dock-btn-touch-mode")) {
     $("dock-btn-touch-mode").setAttribute("aria-pressed", String(isDirect));
     $("dock-btn-touch-mode").setAttribute("aria-label", isDirect ? "Chạm thẳng" : "Di chuột");
+  }
+  const hudTouch = $("btn-hud-touch-mode");
+  const hudTouchLabel = $("hud-touch-label");
+  if (hudTouch && hudTouchLabel) {
+    if (st.dragging) {
+      hudTouch.classList.add("is-dragging");
+      hudTouchLabel.textContent = "Đang kéo";
+      hudTouch.setAttribute("aria-label", "Đang kéo thả — chạm để thả");
+    } else {
+      hudTouch.classList.remove("is-dragging");
+      hudTouchLabel.textContent = isDirect ? "Chạm thẳng" : "Di chuột";
+      hudTouch.setAttribute("aria-label", `Đổi chế độ chạm: ${isDirect ? "Chạm thẳng" : "Di chuột"}`);
+    }
   }
 
   // Switches in Display & Mac sheets
@@ -852,6 +898,26 @@ function wireUI() {
   });
   on($("dock-btn-exit-fs"), "click", exitFullscreen);
   on($("dock-reveal-edge"), "click", scheduleDockAutoHide);
+
+  // Quality pill opens Hiển thị > Nâng cao
+  on($("stream-badge"), "click", () => {
+    setDisplaySubpage("advanced");
+    openOverlay($("sheet-display"));
+  });
+
+  // HUD touch-mode chip toggles Di chuột <-> Chạm thẳng, or releases drag
+  on($("btn-hud-touch-mode"), "click", () => {
+    if (store.getState().dragging) {
+      sendControl({ t: "up", btn: "left" });
+      syncDrag(false);
+      showHud("Đã thả chuột");
+      return;
+    }
+    screenClient.setScreenAsTrackpad(store.getState().screenTouchMode !== "trackpad");
+  });
+
+  // Quick right-click button inside Chuột bar
+  on($("btn-quick-right-click"), "click", () => sendClick("right"));
 
   // Sheet triggers + 2-detent swipe-to-dismiss Drawer
   $$("[data-open-sheet]").forEach((t) => on(t, "click", () => {
