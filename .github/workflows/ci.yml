@@ -55,6 +55,14 @@ jobs:
           mkdir -p build
           swiftc -O daemon/capture_helper.swift -o build/macremote-capture
 
+      - name: Verify theme contrast and forbid hardcoded colors
+        run: |
+          .venv/bin/python scripts/check_theme.py
+          if grep -rnE '#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|oklch\(' web/ --exclude-dir=theme --exclude='icon.svg' --exclude='manifest.json' --exclude='*.png' --exclude='*.ico' --exclude='*.woff2'; then
+            echo "Hardcoded color found outside web/theme/!"
+            exit 1
+          fi
+
       - name: Secret scan (basic)
         run: |
           if git grep -nE 'MAC_REMOTE_TOKEN=[0-9a-f]{16,}' -- ':!*.example'; then

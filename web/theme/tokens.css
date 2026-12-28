@@ -1,0 +1,142 @@
+/*
+ * MacRemote App Tokens (Layer 2)
+ * Extends web/theme/theme.css (tweakcn Concept 3) with derived radii, spacing,
+ * Dynamic Type scale, motion, safe areas, semantic app tokens, and WCAG AA
+ * contrast adjustments (verified by scripts/check_theme.py).
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Contrast-verified overrides for tweakcn Concept 3 (light) */
+  --primary-foreground: oklch(0.1450 0 0);
+  --accent-foreground: oklch(0.1450 0 0);
+  --primary-text: oklch(0.4900 0.2100 27.0);
+  --primary-hover: oklch(0.5750 0.2300 25.5);
+  --primary-soft: color-mix(in oklab, var(--primary) 14%, transparent);
+  --muted-foreground: oklch(0.4600 0.0400 257.4);
+  --destructive-hover: oklch(0.5100 0.2250 27.3);
+  --destructive-bg: oklch(0.9550 0.0250 25.0);
+  --destructive-text: oklch(0.4200 0.1800 27.0);
+  --border-strong: oklch(0.5800 0.0160 255.5);
+
+  /* Semantic app colors (light) */
+  --success: oklch(0.5200 0.1450 148.0);
+  --success-foreground: oklch(0.9850 0 0);
+  --warning: oklch(0.5500 0.1750 48.0);
+  --warning-foreground: oklch(0.9850 0 0);
+  --warning-bg: oklch(0.9600 0.0350 78.0);
+  --warning-border: color-mix(in oklab, var(--warning) 45%, transparent);
+  --warning-text: oklch(0.3900 0.1150 52.0);
+
+  /* Always-dark cinema stage & frosted surfaces */
+  --stage: oklch(0 0 0);
+  --stage-foreground: oklch(0.9850 0 0);
+  --stage-muted: oklch(0.1600 0 0);
+  --stage-cursor-fill: oklch(1 0 0);
+  --stage-cursor-stroke: oklch(0 0 0);
+  --glass: color-mix(in oklab, var(--popover) 82%, transparent);
+  --glass-hud: color-mix(in oklab, oklch(0.1600 0 0) 80%, transparent);
+  --glass-border: color-mix(in oklab, var(--foreground) 14%, transparent);
+  --glass-hud-border: color-mix(in oklab, oklch(1 0 0) 18%, transparent);
+  --backdrop: color-mix(in oklab, oklch(0 0 0) 56%, transparent);
+  --control-fill: color-mix(in oklab, var(--foreground) 9%, transparent);
+  --seg-thumb: var(--card);
+  --hairline: 0.5px solid var(--border);
+  --mono-bg: var(--muted);
+  --mono-fg: var(--foreground);
+  --trackpad-surface: var(--muted);
+  --stat-light-bg: oklch(0.9850 0 0);
+  --stat-light-fg: oklch(0.1450 0 0);
+  --stat-light-muted: oklch(0.4500 0.0100 255.0);
+  --stat-dark-bg: oklch(0.1850 0.0050 285.8);
+  --stat-dark-fg: oklch(0.9850 0 0);
+  --stat-dark-muted: oklch(0.7600 0.0050 285.8);
+  --switch-track-off: oklch(0.6200 0.0100 255.0);
+  --switch-thumb: oklch(1 0 0);
+  --shadow-edge: color-mix(in oklab, oklch(0 0 0) 24%, transparent);
+  --shadow-glow-primary: color-mix(in oklab, var(--primary) 34%, transparent);
+  --shadow-success-glow: color-mix(in oklab, var(--success) 55%, transparent);
+
+  /* Typography scale — Dynamic Type (rem) */
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", var(--font-sans);
+  --text-display: 1.75rem;
+  --text-title: 1.25rem;
+  --text-body: 1.0625rem;
+  --text-callout: 0.9375rem;
+  --text-footnote: 0.8125rem;
+  --text-caption: 0.6875rem;
+
+  /* 4pt spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Derived radii (Tailwind @theme inline not executed in vanilla CSS) */
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 8px);
+  --radius-sheet: 24px;
+  --radius-full: 9999px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-press: 150ms var(--ease-out);
+  --motion-state: 220ms var(--ease-out);
+  --motion-sheet: 300ms var(--ease-out);
+
+  /* Touch & layout constants */
+  --touch-min: 44px;
+  --dock-height: 76px;
+  --dock-compact-height: 58px;
+
+  /* Safe area insets */
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --kb-bottom-offset: var(--sab);
+}
+
+.dark,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Contrast-verified overrides for tweakcn Concept 3 (dark) */
+  --primary-foreground: oklch(0.1450 0 0);
+  --accent-foreground: oklch(0.1450 0 0);
+  --primary-text: oklch(0.7150 0.1950 25.0);
+  --primary-hover: oklch(0.7000 0.2150 25.3);
+  --primary-soft: color-mix(in oklab, var(--primary) 22%, transparent);
+  --muted-foreground: oklch(0.7600 0.0080 286.0);
+  --destructive-foreground: oklch(0.1450 0 0);
+  --destructive-hover: oklch(0.6400 0.2050 22.2);
+  --destructive-bg: oklch(0.2200 0.0550 24.0);
+  --destructive-text: oklch(0.8400 0.1000 22.0);
+  --border-strong: oklch(0.5400 0 0);
+
+  /* Semantic app colors (dark) */
+  --success: oklch(0.7400 0.1950 148.0);
+  --success-foreground: oklch(0.1450 0 0);
+  --warning: oklch(0.7800 0.1650 75.0);
+  --warning-foreground: oklch(0.1450 0 0);
+  --warning-bg: oklch(0.2400 0.0450 75.0);
+  --warning-border: color-mix(in oklab, var(--warning) 55%, transparent);
+  --warning-text: oklch(0.8700 0.1150 82.0);
+
+  --glass: color-mix(in oklab, var(--card) 82%, transparent);
+  --glass-hud: color-mix(in oklab, oklch(0.1450 0 0) 80%, transparent);
+  --glass-border: color-mix(in oklab, var(--foreground) 14%, transparent);
+  --backdrop: color-mix(in oklab, oklch(0 0 0) 68%, transparent);
+  --control-fill: color-mix(in oklab, var(--foreground) 14%, transparent);
+  --seg-thumb: oklch(0.3900 0 0);
+  --mono-bg: oklch(0.1200 0 0);
+  --mono-fg: var(--foreground);
+  --trackpad-surface: oklch(0.1680 0.0040 285.8);
+  --switch-track-off: oklch(0.4500 0 0);
+  --shadow-edge: color-mix(in oklab, oklch(0 0 0) 48%, transparent);
+}

@@ -69,7 +69,7 @@ def test_bug6_trackpad_uses_theme_token_without_dark_gradient() -> None:
     assert m, "Missing #trackpad rule"
     block = m.group(1)
     assert "linear-gradient" not in block, "#trackpad must not hardcode a dark gradient"
-    assert "var(--surface-trackpad)" in block
+    assert "var(--trackpad-surface)" in block
 
 
 def test_bug7_touch_mode_buttons_unified_labels_and_active_state() -> None:
