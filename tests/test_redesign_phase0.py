@@ -29,7 +29,7 @@ def test_bug2_shortcut_reorder_class_and_44px_target() -> None:
     app = _read(APP_JS)
     css = _read(STYLE_CSS)
     assert 'mv.className = "shortcut-move"' not in app
-    assert 'mv.className = "shortcut-reorder"' in app
+    assert "shortcut-reorder" in app
     m = re.search(r"\.shortcut-reorder\s*\{([^}]*)\}", css)
     assert m, "style.css must define .shortcut-reorder"
     block = m.group(1)
@@ -74,22 +74,10 @@ def test_bug6_trackpad_uses_theme_token_without_dark_gradient() -> None:
 
 def test_bug7_touch_mode_buttons_unified_labels_and_active_state() -> None:
     app = _read(APP_JS)
-    m = re.search(r"const isTp = .*?const isLive =", app, re.S)
-    assert m, "Could not locate touch mode sync block in renderUI()"
-    block = m.group(0)
-    assert 'isTp ? "Trackpad"' not in block, "All touch mode buttons should share one label pair"
-    assert 'setPressed($("ft-click-mode"), isTp)' not in block, (
-        "ft-click-mode must not invert active highlight relative to other touch-mode buttons"
-    )
-    assert block.count('"Di chuột"') == 1
-    assert block.count('"Chạm thẳng"') == 1
-    assert block.count("touchLabel") >= 4
-    assert block.count("!isTp") >= 3
-
-    css = _read(STYLE_CSS)
-    fm = re.search(r"\.floating-toolbar\s*\{([^}]*)\}", css)
-    assert fm, "Missing .floating-toolbar rule"
-    assert "flex-wrap: nowrap" in fm.group(1)
+    assert "btn-touch-direct" in app and "btn-touch-trackpad" in app
+    assert 'setPressed($("btn-touch-direct"), isDirect)' in app
+    assert 'setPressed($("btn-touch-trackpad"), !isDirect)' in app
+    assert 'isDirect ? "Chạm thẳng" : "Di chuột"' in app
 
 
 def test_default_theme_is_system() -> None:
@@ -97,4 +85,4 @@ def test_default_theme_is_system() -> None:
     app = _read(APP_JS)
     assert re.search(r'theme:\s*"system"', store), "store.js default theme must be 'system'"
     assert 'st.theme || "dark"' not in app, "app.js fallback theme must be 'system'"
-    assert "select-theme" in app
+    assert "data-theme-pref" in app

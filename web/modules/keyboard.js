@@ -434,7 +434,8 @@ export class KeyboardController {
     const isLive = this.store?.getState().kbMode === "live";
     if (toggle) {
       toggle.classList?.toggle("active", isLive);
-      toggle.textContent = isLive ? "Live" : "Soạn";
+      toggle.textContent = isLive ? "Trực tiếp" : "Soạn";
+      toggle.setAttribute?.("aria-pressed", String(isLive));
       toggle.setAttribute?.(
         "title",
         isLive
@@ -445,11 +446,11 @@ export class KeyboardController {
     if (sendBtn) {
       sendBtn.setAttribute?.(
         "aria-label",
-        isLive ? "Đồng bộ và gửi Enter" : "Gửi văn bản kèm Enter"
+        isLive ? "Đồng bộ và gửi Enter" : "Gửi kèm Enter hoặc phím Return"
       );
     }
     if (sendTextBtn) {
-      sendTextBtn.setAttribute?.("aria-label", "Chỉ gửi chữ (không Enter)");
+      sendTextBtn.setAttribute?.("aria-label", "Gửi không Enter");
     }
   }
 
@@ -463,9 +464,9 @@ export class KeyboardController {
     } else if (st.secureInput) {
       input.placeholder = "Nhập mật khẩu (ẩn ký tự, gửi trực tiếp)…";
     } else if (st.kbMode === "live") {
-      input.placeholder = "Gõ trực tiếp sang Mac (hỗ trợ Telex)…";
+      input.placeholder = "Gõ trực tiếp (Telex)…";
     } else {
-      input.placeholder = "Soạn văn bản tiếng Việt rồi bấm Gửi…";
+      input.placeholder = "Nhập văn bản…";
     }
   }
 
@@ -486,6 +487,7 @@ export class KeyboardController {
   open({ focus = true } = {}) {
     const { drawer, input } = this._els();
     drawer?.classList?.remove("hidden");
+    if (typeof document !== "undefined") document.body?.classList?.add("kb-open");
     const st = this.store?.getState();
     if (input && st && !st.secureInput && st.keyboardDraft && !input.value) {
       input.value = st.keyboardDraft;
@@ -505,6 +507,7 @@ export class KeyboardController {
       this._flushPendingLiveSync();
     }
     drawer?.classList?.add("hidden");
+    if (typeof document !== "undefined") document.body?.classList?.remove("kb-open");
     this.releaseAllMods();
 
     if (st?.secureInput) {

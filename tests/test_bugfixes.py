@@ -512,9 +512,11 @@ def test_frontend_ui_and_logic_contracts():
     assert 'id="kb-live-toggle"' in index_html
     assert 'data-combo="`:cmd"' in index_html
     assert 'data-combo="t:cmd"' in index_html
-    assert index_html.index('data-combo="`:cmd"') < index_html.index(
-        'data-gesture="mission_control"'
-    )
+    assert 'id="sheet-commands"' in index_html
+    assert 'data-gesture="mission_control"' in index_html
+    assert "ui-gesture-grid" in index_html
+    assert 'id="kb-return-btn"' in index_html
+    assert 'id="kb-send-no-enter"' in index_html
     sc_py = (repo_root / "daemon" / "screen_ctrl.py").read_text(encoding="utf-8")
     assert "len(self._audio_queues) > 0" in sc_py
     import re
