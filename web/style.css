@@ -1074,21 +1074,24 @@ body.is-fullscreen .stats-overlay {
   display: none;
 }
 
-/* Keyboard Drawer */
+/* Keyboard Drawer — iOS Accessory Bar */
 .keyboard-drawer {
   position: fixed;
   left: 0;
   right: 0;
   bottom: var(--kb-bottom-offset, var(--sab));
-  background: var(--surface);
-  border-top: 1px solid var(--border-strong);
-  padding: 8px 10px calc(var(--sab) + 8px);
+  background: var(--material-bar);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  border-top: var(--hairline);
+  padding: 8px 12px calc(var(--sab) + 8px);
   z-index: 80;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   max-height: calc(100dvh - var(--sat) - 20px);
   overflow-y: auto;
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.28);
 }
 
 .kb-top-row {
@@ -1221,20 +1224,22 @@ body.is-fullscreen .stats-overlay {
   gap: 12px;
 }
 
+/* iOS Inset Grouped Cards */
 .card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 12px;
+  background: var(--surface-primary);
+  border: var(--hairline);
+  border-radius: 14px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .card-title {
-  font-size: 13.5px;
+  font-size: 15px;
   font-weight: 600;
-  color: var(--text);
+  letter-spacing: -0.01em;
+  color: var(--label-primary);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1448,21 +1453,53 @@ body.is-fullscreen .stats-overlay {
   color: var(--text);
 }
 
+/* Native iOS UISwitch (51x31px) */
 .toggle-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  gap: 12px;
   min-height: 44px;
-  font-size: 13px;
-  color: var(--text);
+  font-size: 14px;
+  color: var(--label-primary);
   cursor: pointer;
 }
 
 .toggle-row input[type="checkbox"] {
-  width: 20px;
-  height: 20px;
-  accent-color: var(--primary);
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 51px;
+  height: 31px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--fill-tertiary);
+  border: none;
+  cursor: pointer;
   flex-shrink: 0;
+  transition: background var(--motion-fast);
+}
+
+.toggle-row input[type="checkbox"]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+  transition: transform var(--motion-fast);
+}
+
+.toggle-row input[type="checkbox"]:checked {
+  background: var(--system-green);
+}
+
+.toggle-row input[type="checkbox"]:checked::before {
+  transform: translateX(20px);
 }
 
 .hint-text {
@@ -1582,31 +1619,44 @@ body.is-fullscreen .stats-overlay {
   color: var(--tint);
 }
 
-/* Bottom Sheets */
+/* iOS Bottom Sheets with grabber */
 .sheet-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.68);
+  background: rgba(0, 0, 0, 0.52);
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 16px 10px calc(var(--sab) + 10px);
+  padding: 24px 0 0;
   z-index: 110;
 }
 
 .sheet {
   width: 100%;
-  max-width: 480px;
-  max-height: calc(100dvh - var(--sat) - var(--sab) - 32px);
+  max-width: 520px;
+  max-height: calc(100dvh - var(--sat) - 24px);
   overflow-y: auto;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 18px;
-  padding: 14px;
+  background: var(--surface-primary);
+  border-top: var(--hairline);
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  padding: 8px 16px calc(var(--sab) + 18px);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.32);
+  transition: transform var(--motion-fast);
+}
+
+.sheet-grabber {
+  width: 36px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--label-tertiary);
+  opacity: 0.55;
+  margin: 0 auto 2px;
+  flex-shrink: 0;
 }
 
 .sheet-header {
