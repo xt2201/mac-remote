@@ -15,6 +15,7 @@ daemon/.env
 
 # Build & runtime artifacts
 build/
+dist/
 spikes/
 logs/
 *.log
