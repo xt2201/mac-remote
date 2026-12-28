@@ -5,18 +5,24 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-COMPONENTS_DIR = ROOT / "web" / "components"
 SW_JS = ROOT / "web" / "sw.js"
 GALLERY_HTML = ROOT / "web" / "gallery.html"
 
 
 def test_component_css_files_cached_in_sw() -> None:
     sw = SW_JS.read_text(encoding="utf-8")
-    css_files = sorted(COMPONENTS_DIR.glob("*.css"))
-    assert len(css_files) >= 5
-    for f in css_files:
-        assert f"./components/{f.name}" in sw, f"{f.name} missing from sw.js APP_SHELL"
+    index_html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    for folder in ("theme", "components", "screens"):
+        css_files = sorted((ROOT / "web" / folder).glob("*.css"))
+        assert css_files, f"Expected CSS files in web/{folder}"
+        for f in css_files:
+            rel = f"./{folder}/{f.name}"
+            assert rel in sw, f"{rel} missing from sw.js APP_SHELL"
+            assert rel in index_html, f"{rel} not linked in web/index.html"
     assert "./gallery.html" in sw
+    assert not (ROOT / "web" / "style.css").exists(), "Legacy web/style.css should be removed"
+    assert "./style.css" not in sw
+    assert "./style.css" not in index_html
 
 
 def test_gallery_covers_all_core_components() -> None:

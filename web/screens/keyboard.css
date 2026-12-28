@@ -39,6 +39,7 @@
   white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
+  touch-action: manipulation;
 }
 
 .kb-mode-chip.active {
@@ -98,6 +99,7 @@
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+  touch-action: manipulation;
 }
 
 .kb-input-action.send-mode {
@@ -129,6 +131,7 @@
   min-height: 44px;
   padding: 0 2px;
   font-size: var(--text-footnote);
+  touch-action: manipulation;
 }
 
 .kb-grid-row .ui-key.is-symbol {

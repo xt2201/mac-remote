@@ -375,11 +375,11 @@ process.exit(0);
 
 
 def test_keyboard_send_css_touch_action():
-    """Buttons in .kb-input-row should disable double-tap delay on iOS Safari."""
-    style_css = (REPO_ROOT / "web" / "style.css").read_text(encoding="utf-8")
-    idx = style_css.index(".kb-input-row .btn")
-    block = style_css[idx : style_css.index("}", idx)]
-    assert "touch-action: manipulation;" in block
+    """Keyboard accessory controls should disable double-tap delay on iOS Safari."""
+    kb_css = (REPO_ROOT / "web" / "screens" / "keyboard.css").read_text(encoding="utf-8")
+    assert "touch-action: manipulation;" in kb_css
+    assert ".kb-input-action" in kb_css
+    assert ".kb-grid-row .ui-key" in kb_css
 
 
 def test_focus_hint_and_ibeam_backend_contract():

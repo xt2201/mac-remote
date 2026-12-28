@@ -7,7 +7,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_JS = ROOT / "web" / "app.js"
-STYLE_CSS = ROOT / "web" / "style.css"
+STYLE_CSS = ROOT / "web" / "screens" / "sheets.css"
+CONTROL_CSS = ROOT / "web" / "screens" / "control.css"
+BUTTONS_CSS = ROOT / "web" / "components" / "buttons.css"
 STORE_JS = ROOT / "web" / "modules" / "store.js"
 
 
@@ -48,9 +50,9 @@ def test_bug3_dictation_button_preserves_svg_icon() -> None:
 
 
 def test_bug4_danger_outline_uses_theme_token_not_hardcoded_pink() -> None:
-    css = _read(STYLE_CSS)
-    m = re.search(r"\.chip-btn\.danger-outline\s*\{([^}]*)\}", css)
-    assert m, "Missing .chip-btn.danger-outline rule"
+    css = _read(BUTTONS_CSS)
+    m = re.search(r"\.ui-chip\.destructive-outline\s*\{([^}]*)\}", css)
+    assert m, "Missing .ui-chip.destructive-outline rule"
     assert "#ffb8b3" not in m.group(1).lower()
     assert "var(" in m.group(1)
 
@@ -64,7 +66,7 @@ def test_bug5_audio_warning_uses_theme_token() -> None:
 
 
 def test_bug6_trackpad_uses_theme_token_without_dark_gradient() -> None:
-    css = _read(STYLE_CSS)
+    css = _read(CONTROL_CSS)
     m = re.search(r"#trackpad\s*\{([^}]*)\}", css)
     assert m, "Missing #trackpad rule"
     block = m.group(1)

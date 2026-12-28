@@ -494,7 +494,11 @@ def test_frontend_ui_and_logic_contracts():
     screen_js = (repo_root / "web" / "modules" / "stream.js").read_text(encoding="utf-8")
     store_js = (repo_root / "web" / "modules" / "store.js").read_text(encoding="utf-8")
     index_html = (repo_root / "web" / "index.html").read_text(encoding="utf-8")
-    style_css = (repo_root / "web" / "style.css").read_text(encoding="utf-8")
+    style_css = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((repo_root / "web" / "screens").glob("*.css"))
+        + sorted((repo_root / "web" / "components").glob("*.css"))
+    )
     sw_js = (repo_root / "web" / "sw.js").read_text(encoding="utf-8")
 
     assert "if (this.ws !== ws) return;" in conn_js
@@ -504,8 +508,8 @@ def test_frontend_ui_and_logic_contracts():
     assert 'data-combo="a:cmd"' in index_html
     assert 'data-combo="q:cmd"' in index_html
     assert "min-width: 0;" in style_css
-    assert "flex-wrap: wrap;" in style_css
-    assert "grid-template-columns: 52% 48%;" in style_css
+    assert "flex-direction: row;" in style_css
+    assert "grid-template-columns: repeat(6, minmax(0, 1fr));" in style_css
     assert "function syncDrag(" in app_js
     assert "doubleTapCandidate" in gestures_js
     assert "syncLiveDiff(" in kb_js
