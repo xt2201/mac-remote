@@ -23,3 +23,5 @@ logs/
 # IDE / editors
 .vscode/
 .idea/
+
+docs/temp/*
