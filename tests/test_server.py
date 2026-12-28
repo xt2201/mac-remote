@@ -304,7 +304,16 @@ def test_metrics_endpoint(client: TestClient):
 
 
 def test_pwa_shell_assets_send_no_cache_header(client: TestClient):
-    for path in ("/", "/sw.js", "/app.js", "/style.css"):
+    for path in (
+        "/",
+        "/sw.js",
+        "/app.js",
+        "/theme/theme.css",
+        "/theme/tokens.css",
+        "/components/buttons.css",
+        "/screens/control.css",
+        "/gallery.html",
+    ):
         resp = client.get(path)
         assert resp.status_code == 200, path
         assert "no-cache" in resp.headers.get("cache-control", ""), (path, resp.headers)

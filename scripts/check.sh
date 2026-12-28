@@ -9,25 +9,25 @@ if [[ ! -x ".venv/bin/pytest" || ! -x ".venv/bin/ruff" ]]; then
   exit 1
 fi
 
-echo "==> [1/6] Ruff lint & format"
+echo "==> [1/7] Ruff lint & format"
 .venv/bin/ruff check .
 .venv/bin/ruff format --check .
 
-echo "==> [2/6] Pytest (MACREMOTE_DRY_RUN=1)"
+echo "==> [2/7] Pytest (MACREMOTE_DRY_RUN=1)"
 MACREMOTE_DRY_RUN=1 .venv/bin/pytest -q
 
-echo "==> [3/6] JavaScript syntax"
+echo "==> [3/7] JavaScript syntax"
 for f in web/*.js web/modules/*.js; do
   node --check "$f"
 done
 
-echo "==> [4/6] Shell syntax"
+echo "==> [4/7] Shell syntax"
 for f in scripts/*.sh .githooks/*; do
   [[ -f "$f" ]] || continue
   bash -n "$f"
 done
 
-echo "==> [5/6] JSON & Swift build"
+echo "==> [5/7] JSON & Swift build"
 .venv/bin/python -m json.tool daemon/shortcuts.json >/dev/null
 .venv/bin/python -m json.tool web/manifest.json >/dev/null
 mkdir -p build

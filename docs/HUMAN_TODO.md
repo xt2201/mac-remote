@@ -41,3 +41,11 @@ Giả lập Chromium không thể trả lời chắc chắn 5 hành vi riêng c�
 - [ ] **CHƯA KIỂM CHỨNG:** Chạm đúp trên khung hình ở chế độ Màn hình (`count: 2` tuần tự `clickState=1, 2`) có mở được thư mục trong Finder thật không.
 - [ ] **CHƯA KIỂM CHỨNG:** Đổi giao thức (WebRTC ↔ JPEG) khi đang bật **Che màn hình** (Privacy Dim) thì màn hình Mac thật có giữ tối không.
 - [ ] **CHƯA KIỂM CHỨNG:** Cử chỉ 3–4 ngón có bị iOS chiếm mất trên PWA thật không.
+
+## 5. Kiểm chứng trên iPhone thật / Simulator sau Redesign bản 4 (`sw.js r31`)
+- [ ] **CHƯA KIỂM CHỨNG:** Dynamic Type cỡ lớn (`rem` scale) trên iPhone thật không bị vỡ chữ hay cắt nút.
+- [ ] **CHƯA KIỂM CHỨNG:** Reduce Motion tắt đúng xung nhịp vòng đồng tâm nút `Xem màn hình` và chuyển động sheet.
+- [ ] **CHƯA KIỂM CHỨNG:** VoiceOver đọc đúng nhãn `aria-label` cho Dock 5 nút tròn, thước vạch `TickRuler`, bộ nút `QualityPicker`, `InputOTP`, và 2 hàng phím 2×6.
+- [ ] **CHƯA KIỂM CHỨNG:** Bàn phím iOS thật nằm khớp dưới thanh phụ 2×6 (`--kb-bottom-offset`), nút Micro ↔ Gửi (không Enter) và `↵` hoạt động mượt với bộ gõ Telex/VNI.
+- [ ] **CHƯA KIỂM CHỨNG:** AutoFill mật khẩu Face ID khi mở modal **Mở khoá Mac**.
+- [ ] **CHƯA KIỂM CHỨNG:** Kích thước thực tế iPhone Duo trên Simulator (hiện đo theo thông số WebKit Safari 27.1).

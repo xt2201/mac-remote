@@ -948,7 +948,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def _pwa_no_cache_middleware(request: Request, call_next: Any) -> Any:
         response = await call_next(request)
         path = request.url.path
-        if path in ("/", "/index.html", "/sw.js") or path.endswith((".js", ".css")):
+        if path in ("/", "/sw.js") or path.endswith((".html", ".js", ".css")):
             response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return response
 
