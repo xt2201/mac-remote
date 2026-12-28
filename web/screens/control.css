@@ -450,7 +450,8 @@ body.kb-open .topbar {
   height: 94px;
   border-radius: var(--radius-full);
   border: 1px solid color-mix(in oklab, var(--primary) 84%, var(--stage-foreground));
-  background: radial-gradient(circle at 38% 28%, var(--cta-core-top), var(--cta-core-bot));
+  background-color: var(--primary);
+  background-image: radial-gradient(circle at 38% 28%, var(--cta-core-top), var(--cta-core-bot));
   color: var(--primary-foreground);
   font-family: var(--font-ui);
   font-size: var(--text-caption);

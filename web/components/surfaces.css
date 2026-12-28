@@ -435,7 +435,8 @@ button.ui-list-row:active:not(:disabled) {
 }
 
 .ui-gesture-btn.center {
-  background: radial-gradient(circle at 38% 28%, var(--cta-core-top), var(--cta-core-bot));
+  background-color: var(--primary);
+  background-image: radial-gradient(circle at 38% 28%, var(--cta-core-top), var(--cta-core-bot));
   border-color: color-mix(in oklab, var(--primary) 82%, var(--stage-foreground));
   color: var(--primary-foreground);
   box-shadow: inset 0 1px 0 var(--surface-rim), 0 8px 22px var(--shadow-glow-primary);

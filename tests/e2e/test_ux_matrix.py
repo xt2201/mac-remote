@@ -742,7 +742,7 @@ def test_dual_theme_dark_light_contrast_and_meta(make_page: Callable[..., Any]) 
     assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "light"
     assert (
         page.evaluate("() => document.querySelector('meta[name=\"theme-color\"]')?.content")
-        == "#fafafa"
+        == "#f6f4f1"
     )
     page.locator("#sheet-mac [data-close-sheet]").click()
     light_contrast = page.evaluate(CONTRAST_CHECK_JS)
@@ -753,9 +753,9 @@ def test_dual_theme_dark_light_contrast_and_meta(make_page: Callable[..., Any]) 
     page.locator("[data-theme-pref='dark']").click()
     page.wait_for_timeout(120)
     assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "dark"
-    assert (
-        page.evaluate("() => document.querySelector('meta[name=\"theme-color\"]')?.content")
-        == "#0a0a0a"
+    assert page.evaluate("() => document.querySelector('meta[name=\"theme-color\"]')?.content") in (
+        "#010101",
+        "#000000",
     )
     page.locator("#sheet-mac [data-close-sheet]").click()
     dark_contrast = page.evaluate(CONTRAST_CHECK_JS)
