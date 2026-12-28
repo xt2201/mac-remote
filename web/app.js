@@ -227,19 +227,47 @@ function renderActiveChips() {
   }
 }
 
+function formatHostName(raw) {
+  const name = String(raw || "MacRemote").trim();
+  return name.replace(/\.local$/i, "") || "MacRemote";
+}
+
+function resolveEffectiveTheme(pref) {
+  if (pref === "light" || pref === "dark") return pref;
+  if (typeof window !== "undefined" && window.matchMedia) {
+    return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  }
+  return "dark";
+}
+
+function applyTheme(pref = store.getState().theme) {
+  const resolved = resolveEffectiveTheme(pref);
+  if (typeof document !== "undefined") {
+    document.documentElement?.setAttribute("data-theme", resolved);
+    const meta = document.querySelector?.('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", resolved === "light" ? "#f2f2f7" : "#000000");
+  }
+}
+
 function renderUI() {
   const st = store.getState();
   const avail = getControlAvailability(st);
+  applyTheme(st.theme);
   const dot = $("conn-dot");
   if (dot) {
     dot.classList.remove("online", "connecting");
     if (st.connState === "online") dot.classList.add("online");
     else if (st.connState === "connecting" || st.connState === "reconnecting") dot.classList.add("connecting");
   }
-  if ($("host-name")) $("host-name").textContent = st.hostName || "MacRemote";
-  const batt = st.battery?.percent != null ? `${st.battery.percent}%${st.battery.charging ? " ⚡" : ""}` : "";
-  if ($("host-meta")) $("host-meta").textContent = [avail.connLabel, batt].filter(Boolean).join(" · ");
-  if ($("battery-badge")) { $("battery-badge").textContent = batt; $("battery-badge").classList.toggle("hidden", !batt); }
+  if ($("host-name")) $("host-name").textContent = formatHostName(st.hostName);
+  const battPct = st.battery?.percent != null ? `${st.battery.percent}%` : "";
+  if ($("host-meta")) $("host-meta").textContent = avail.connLabel;
+  if ($("battery-badge")) {
+    const icon = renderIcon(st.battery?.charging ? "battery-charging" : "battery", "battery-svg");
+    $("battery-badge").innerHTML = battPct ? `${icon}<span>${esc(battPct)}</span>` : "";
+    $("battery-badge").classList.toggle("hidden", !battPct);
+  }
+  if ($("select-theme")) $("select-theme").value = st.theme || "dark";
 
   const shell = document.querySelector?.(".app-shell");
   shell?.classList.toggle("is-offline", !avail.canControl);
@@ -669,6 +697,7 @@ function wireUI() {
   on($("chk-natural-override"), "change", (e) => store.setState({ naturalScroll: Boolean(e.target.checked) }));
   on($("chk-auto-keyboard"), "change", (e) => store.setState({ autoKeyboard: Boolean(e.target.checked) }));
   on($("select-gesture-fingers"), "change", (e) => store.setState({ gestureFingers: e.target.value }));
+  on($("select-theme"), "change", (e) => { store.setState({ theme: e.target.value }); applyTheme(e.target.value); });
   on($("btn-sync-trackpad"), "click", async () => {
     try {
       const profile = await conn.apiFetch("/api/trackpad-profile/refresh", { method: "POST" });
@@ -731,6 +760,8 @@ function wireUI() {
     });
   }
   if (typeof window !== "undefined" && window.matchMedia) {
+    const themeMq = window.matchMedia("(prefers-color-scheme: light)");
+    themeMq.addEventListener?.("change", () => { if (store.getState().theme === "system") applyTheme("system"); });
     const mq = window.matchMedia("(orientation: landscape) and (max-height: 500px)");
     const update = () => { const st = store.getState(); document.body?.classList.toggle("is-landscape-screen", Boolean(mq.matches && st.mode === "screen" && st.activeTab === "control")); };
     update(); mq.addEventListener?.("change", update); window.addEventListener?.("orientationchange", update);

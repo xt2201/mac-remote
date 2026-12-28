@@ -18,6 +18,7 @@ const PERSISTED_KEYS = {
   onboardingDone: { key: "mr_onboarding_done", type: "bool" },
   quality: { key: "mr_quality", type: "string" },
   transport: { key: "mr_transport", type: "string", allowed: ["auto", "webrtc", "jpeg"] },
+  theme: { key: "mr_theme", type: "string", allowed: ["dark", "light", "system"] },
   token: { key: "macremote_token", type: "string" },
 };
 
@@ -155,6 +156,7 @@ export function getDefaultState() {
     onboardingDone: false,
     quality: "auto",
     transport: "auto",
+    theme: "dark",
     displayId: null,
     displays: [],
     shortcuts: [],

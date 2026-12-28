@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="MacRemote" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#0b0d10" />
+  <meta name="theme-color" content="#000000" />
   <title>MacRemote</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./favicon.ico" sizes="48x48" />
@@ -224,6 +224,17 @@
                 <button id="btn-mac-sleep" class="btn danger" type="button">Cho Mac ngủ</button>
               </div>
               <button id="btn-unlock-open" class="btn primary hidden" type="button">Mở khóa Mac (Face ID Keychain)</button>
+            </div>
+            <div class="card">
+              <div class="card-title"><span>Giao diện</span></div>
+              <div class="form-row">
+                <label for="select-theme">Chế độ màu</label>
+                <select id="select-theme" aria-label="Chế độ màu">
+                  <option value="dark">Tối (OLED)</option>
+                  <option value="light">Sáng</option>
+                  <option value="system">Theo hệ thống</option>
+                </select>
+              </div>
             </div>
           </div>
 
