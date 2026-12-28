@@ -977,7 +977,15 @@ body.is-fullscreen .stats-overlay {
   display: flex;
   gap: 5px;
   overflow-x: auto;
-  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 0 12px 2px 0;
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+}
+
+.kb-row::-webkit-scrollbar {
+  display: none;
 }
 
 .kb-key {
@@ -1428,6 +1436,10 @@ body.is-fullscreen .stats-overlay {
 
 .sheet-chip-grid.gestures-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.sheet-chip-grid.gestures-grid > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .sheet-details {
