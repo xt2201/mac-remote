@@ -33,7 +33,24 @@ echo "==> [5/6] JSON & Swift build"
 mkdir -p build
 swiftc -O daemon/capture_helper.swift -o build/macremote-capture
 
-echo "==> [6/6] Secret & artifact scan"
+echo "==> [6/7] Theme contrast & hardcoded color check"
+.venv/bin/python scripts/check_theme.py
+HARDCODED_COLORS="$(
+  grep -rnE '#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|oklch\(' web/ \
+    --exclude-dir=theme \
+    --exclude='icon.svg' \
+    --exclude='manifest.json' \
+    --exclude='*.png' \
+    --exclude='*.ico' \
+    --exclude='*.woff2' || true
+)"
+if [[ -n "$HARDCODED_COLORS" ]]; then
+  echo "ERROR: Hardcoded color found outside web/theme/:" >&2
+  echo "$HARDCODED_COLORS" >&2
+  exit 1
+fi
+
+echo "==> [7/7] Secret & artifact scan"
 if git ls-files --error-unmatch daemon/.env .env >/dev/null 2>&1; then
   echo "ERROR: .env file is tracked by git!" >&2
   exit 1

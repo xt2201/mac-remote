@@ -1,108 +1,3 @@
-:root,
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  /* Apple HIG iOS 18 OLED Dark Semantic Tokens */
-  --bg-canvas: #000000;
-  --bg-grouped: #000000;
-  --bg-stage: #000000;
-  --surface-primary: #1c1c1e;
-  --surface-secondary: #2c2c2e;
-  --surface-tertiary: #3a3a3c;
-  --fill-tertiary: rgba(118, 118, 128, 0.24);
-  --fill-quaternary: rgba(118, 118, 128, 0.16);
-  --seg-thumb: #636366;
-  --material-bar: rgba(20, 20, 22, 0.8);
-  --material-hud: rgba(28, 28, 30, 0.72);
-  --separator: rgba(84, 84, 88, 0.48);
-  --hairline: 0.5px solid var(--separator);
-  --label-primary: #ffffff;
-  --label-secondary: #aeaeb2;
-  --label-tertiary: #98989f;
-  --tint: #0a84ff;
-  --tint-solid: #0066cc;
-  --tint-pressed: #0052a3;
-  --tint-soft: rgba(10, 132, 255, 0.2);
-  --system-green: #30d158;
-  --system-orange: #ff9f0a;
-  --system-red: #d73a32;
-  --system-red-pressed: #b02a23;
-
-  /* Compatibility aliases mapped to semantic tokens */
-  --bg: var(--bg-canvas);
-  --surface: var(--surface-primary);
-  --surface-2: var(--surface-secondary);
-  --surface-trackpad: #121214;
-  --surface-glass: var(--material-hud);
-  --border: var(--separator);
-  --border-strong: rgba(120, 120, 128, 0.36);
-  --text: var(--label-primary);
-  --text-muted: var(--label-secondary);
-  --text-hint: var(--label-tertiary);
-  --primary: var(--tint-solid);
-  --primary-hover: var(--tint-pressed);
-  --accent: var(--tint-solid);
-  --accent-soft: var(--tint-soft);
-  --ok: var(--system-green);
-  --warn: var(--system-orange);
-  --danger: var(--system-red);
-  --danger-hover: var(--system-red-pressed);
-  --banner-warn-bg: #2a1e07;
-  --banner-warn-border: rgba(255, 159, 10, 0.55);
-  --banner-warn-fg: #ffd580;
-  --banner-err-bg: #2e1110;
-  --banner-err-fg: #ffb8b3;
-  --mono-bg: #111113;
-  --mono-fg: #e5e5ea;
-  --radius: 12px;
-  --radius-sm: 10px;
-  --radius-sheet: 20px;
-  --motion-fast: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  --motion-std: 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  --sat: env(safe-area-inset-top, 0px);
-  --sab: env(safe-area-inset-bottom, 0px);
-  --sal: env(safe-area-inset-left, 0px);
-  --sar: env(safe-area-inset-right, 0px);
-  --kb-bottom-offset: var(--sab);
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  /* Apple HIG iOS 18 Light Semantic Tokens */
-  --bg-canvas: #f2f2f7;
-  --bg-grouped: #f2f2f7;
-  --bg-stage: #000000;
-  --surface-primary: #ffffff;
-  --surface-secondary: #e5e5ea;
-  --surface-tertiary: #d1d1d6;
-  --fill-tertiary: rgba(118, 118, 128, 0.14);
-  --fill-quaternary: rgba(118, 118, 128, 0.08);
-  --seg-thumb: #ffffff;
-  --material-bar: rgba(249, 249, 251, 0.86);
-  --material-hud: rgba(28, 28, 30, 0.76);
-  --separator: rgba(60, 60, 67, 0.22);
-  --hairline: 0.5px solid var(--separator);
-  --label-primary: #000000;
-  --label-secondary: #545458;
-  --label-tertiary: #636366;
-  --tint: #007aff;
-  --tint-solid: #0066cc;
-  --tint-pressed: #0052a3;
-  --tint-soft: rgba(0, 122, 255, 0.14);
-  --system-green: #248a3d;
-  --system-orange: #c93400;
-  --system-red: #c92a2a;
-  --system-red-pressed: #a61e1e;
-  --surface-trackpad: #e9e9ee;
-  --border-strong: rgba(60, 60, 67, 0.28);
-  --banner-warn-bg: #fff4e0;
-  --banner-warn-border: rgba(201, 52, 0, 0.35);
-  --banner-warn-fg: #6b3800;
-  --banner-err-bg: #ffe9e8;
-  --banner-err-fg: #7a1414;
-  --mono-bg: #e9e9ef;
-  --mono-fg: #1c1c1e;
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -123,9 +18,9 @@ body {
   padding: 0;
   width: 100%;
   height: 100%;
-  background: var(--bg);
-  color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-ui);
   font-size: 14px;
   line-height: 1.4;
   overflow: hidden;
@@ -144,7 +39,7 @@ select {
 }
 
 input::placeholder {
-  color: var(--text-hint);
+  color: var(--muted-foreground);
   opacity: 1;
 }
 
@@ -152,7 +47,7 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 summary:focus-visible {
-  outline: 2px solid #5cb3ff;
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
@@ -182,7 +77,7 @@ summary:focus-visible {
   min-height: 48px;
   padding: 2px 12px;
   border-bottom: var(--hairline);
-  background: var(--material-bar);
+  background: var(--glass);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   flex-shrink: 0;
@@ -221,17 +116,17 @@ summary:focus-visible {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--danger);
+  background: var(--destructive);
   flex-shrink: 0;
 }
 
 .status-dot.online {
-  background: var(--ok);
-  box-shadow: 0 0 8px rgba(48, 209, 88, 0.55);
+  background: var(--success);
+  box-shadow: 0 0 8px var(--shadow-success-glow);
 }
 
 .status-dot.connecting {
-  background: var(--warn);
+  background: var(--warning);
 }
 
 .brand-title {
@@ -244,7 +139,7 @@ summary:focus-visible {
 
 .status-meta {
   font-size: 11.5px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -263,9 +158,9 @@ summary:focus-visible {
   gap: 4px;
   padding: 4px 9px;
   border-radius: 999px;
-  background: var(--fill-tertiary);
+  background: var(--control-fill);
   border: none;
-  color: var(--label-secondary);
+  color: var(--muted-foreground);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -285,7 +180,7 @@ summary:focus-visible {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  background: var(--surface);
+  background: var(--card);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -301,9 +196,9 @@ summary:focus-visible {
   min-height: 36px;
   padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: #fff;
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -318,21 +213,21 @@ summary:focus-visible {
   min-height: 44px;
   padding: 0;
   border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
+  background: var(--card);
+  color: var(--foreground);
   border-radius: 10px;
   cursor: pointer;
   flex-shrink: 0;
 }
 
 .icon-btn:active {
-  background: var(--surface-2);
+  background: var(--secondary);
 }
 
 .pill-btn {
   border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
+  background: var(--card);
+  color: var(--foreground);
   border-radius: 999px;
   min-width: 44px;
   min-height: 44px;
@@ -349,25 +244,25 @@ summary:focus-visible {
 }
 
 .pill-btn:active {
-  background: var(--surface-2);
+  background: var(--secondary);
 }
 
 .pill-btn.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .pill-btn.danger {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #fff;
+  background: var(--destructive);
+  border-color: var(--destructive);
+  color: var(--destructive-foreground);
 }
 
 .btn {
   border: 1px solid var(--border-strong);
-  background: var(--surface-2);
-  color: var(--text);
+  background: var(--secondary);
+  color: var(--foreground);
   border-radius: 10px;
   min-width: 44px;
   min-height: 44px;
@@ -391,15 +286,15 @@ summary:focus-visible {
 }
 
 .btn.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .btn.primary {
   background: var(--primary);
   border-color: var(--primary);
-  color: #fff;
+  color: var(--primary-foreground);
 }
 
 .btn.primary:hover {
@@ -408,14 +303,14 @@ summary:focus-visible {
 }
 
 .btn.danger {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #fff;
+  background: var(--destructive);
+  border-color: var(--destructive);
+  color: var(--destructive-foreground);
 }
 
 .btn.danger:hover {
-  background: var(--danger-hover);
-  border-color: var(--danger-hover);
+  background: var(--destructive-hover);
+  border-color: var(--destructive-hover);
 }
 
 /* Banners */
@@ -429,20 +324,20 @@ summary:focus-visible {
   justify-content: space-between;
   gap: 8px;
   border: 1px solid var(--border);
-  background: var(--surface-2);
+  background: var(--secondary);
   flex-shrink: 0;
 }
 
 .banner.warn {
-  border-color: var(--banner-warn-border);
-  background: var(--banner-warn-bg);
-  color: var(--banner-warn-fg);
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
 .banner.error {
-  border-color: var(--danger);
-  background: var(--banner-err-bg);
-  color: var(--banner-err-fg);
+  border-color: var(--destructive);
+  background: var(--destructive-bg);
+  color: var(--destructive-text);
 }
 
 /* Main Tab Views */
@@ -485,7 +380,7 @@ summary:focus-visible {
   gap: 2px;
   margin: 6px 12px;
   padding: 2px;
-  background: var(--fill-tertiary);
+  background: var(--control-fill);
   border-radius: 12px;
   border: none;
   flex-shrink: 0;
@@ -502,12 +397,12 @@ summary:focus-visible {
   border: none;
   border-radius: 10px;
   background: transparent;
-  color: var(--label-secondary);
+  color: var(--muted-foreground);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background var(--motion-fast), color var(--motion-fast), transform var(--motion-fast), box-shadow var(--motion-fast);
+  transition: background var(--motion-press), color var(--motion-press), transform var(--motion-press), box-shadow var(--motion-press);
 }
 
 .mode-btn:active {
@@ -516,8 +411,8 @@ summary:focus-visible {
 
 .mode-btn.active {
   background: var(--seg-thumb);
-  color: var(--label-primary);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  color: var(--foreground);
+  box-shadow: 0 2px 6px var(--shadow-edge);
 }
 
 /* Chromeless Cinema Stage & Floating Glass HUD */
@@ -527,7 +422,7 @@ summary:focus-visible {
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  background: var(--bg-stage);
+  background: var(--stage);
   border-bottom: none;
   overflow: hidden;
   touch-action: none;
@@ -551,7 +446,7 @@ summary:focus-visible {
   pointer-events: none;
   flex-shrink: 0;
   z-index: 6;
-  transition: opacity var(--motion-std);
+  transition: opacity var(--motion-state);
 }
 
 .screen-stage[data-stream-live="true"] .screen-controls-bar {
@@ -569,9 +464,9 @@ summary:focus-visible {
 }
 
 .screen-controls-bar .pill-btn {
-  background: var(--material-hud);
-  border: 0.5px solid rgba(255, 255, 255, 0.14);
-  color: #fff;
+  background: var(--glass-hud);
+  border: 0.5px solid var(--glass-hud-border);
+  color: var(--stage-foreground);
   backdrop-filter: saturate(180%) blur(18px);
   -webkit-backdrop-filter: saturate(180%) blur(18px);
 }
@@ -583,14 +478,14 @@ summary:focus-visible {
   min-height: 28px;
   padding: 2px 10px;
   border-radius: 999px;
-  background: var(--material-hud);
-  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  background: var(--glass-hud);
+  border: 0.5px solid var(--glass-hud-border);
   backdrop-filter: saturate(180%) blur(18px);
   -webkit-backdrop-filter: saturate(180%) blur(18px);
   font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: #fff;
+  color: var(--stage-foreground);
   white-space: nowrap;
 }
 
@@ -603,11 +498,11 @@ summary:focus-visible {
   min-height: 44px;
   padding: 0 18px;
   border-radius: 999px;
-  border: 0.5px solid rgba(255, 255, 255, 0.22);
-  background: rgba(28, 28, 30, 0.82);
+  border: 0.5px solid var(--glass-hud-border);
+  background: var(--glass-hud);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
-  color: #fff;
+  color: var(--stage-foreground);
   font-size: 13.5px;
   font-weight: 600;
   display: inline-flex;
@@ -615,7 +510,7 @@ summary:focus-visible {
   gap: 7px;
   cursor: pointer;
   white-space: nowrap;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 6px 20px var(--shadow-edge);
   touch-action: manipulation;
 }
 
@@ -626,7 +521,7 @@ summary:focus-visible {
 .retry-rtc {
   background: var(--primary);
   border-color: var(--primary);
-  color: #fff;
+  color: var(--primary-foreground);
 }
 
 .screen-viewport {
@@ -661,11 +556,11 @@ summary:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
   font-size: 13px;
   text-align: center;
   padding: 16px;
-  background: #050608;
+  background: var(--stage);
   touch-action: manipulation;
 }
 
@@ -684,7 +579,7 @@ summary:focus-visible {
   transform-origin: 0 0;
   transform: translate3d(-100px, -100px, 0);
   will-change: transform;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.75));
+  filter: drop-shadow(0 1px 2px var(--shadow-edge));
 }
 
 .local-cursor img {
@@ -701,10 +596,10 @@ summary:focus-visible {
   margin: 0;
   padding: 6px 9px;
   border-radius: 8px;
-  background: rgba(11, 13, 16, 0.88);
+  background: var(--glass-hud);
   border: 1px solid var(--border-strong);
-  color: #8be9a8;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--success);
+  font-family: var(--font-mono);
   font-size: 10.5px;
   line-height: 1.35;
   pointer-events: none;
@@ -719,7 +614,7 @@ summary:focus-visible {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   padding: 8px 12px 2px;
-  background: var(--bg-canvas);
+  background: var(--background);
   flex-shrink: 0;
 }
 
@@ -729,8 +624,8 @@ summary:focus-visible {
   justify-content: center;
   gap: 3px;
   border: var(--hairline);
-  background: var(--surface-primary);
-  color: var(--label-primary);
+  background: var(--card);
+  color: var(--foreground);
   border-radius: 10px;
   min-width: 44px;
   min-height: 44px;
@@ -738,8 +633,8 @@ summary:focus-visible {
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
-  transition: background var(--motion-fast), color var(--motion-fast), transform var(--motion-fast);
+  box-shadow: 0 1px 0 var(--shadow-edge);
+  transition: background var(--motion-press), color var(--motion-press), transform var(--motion-press);
 }
 
 .mod-btn:active {
@@ -752,9 +647,9 @@ summary:focus-visible {
 }
 
 .mod-btn.active {
-  background: var(--tint-soft);
-  border-color: var(--tint);
-  color: var(--tint);
+  background: var(--primary-soft);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
 }
 
 .mod-btn.active .mod-glyph {
@@ -762,10 +657,10 @@ summary:focus-visible {
 }
 
 .mod-btn.locked {
-  background: var(--tint-solid);
-  border-color: var(--tint);
-  color: #fff;
-  box-shadow: inset 0 -2px 0 rgba(255, 255, 255, 0.85);
+  background: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-foreground);
+  box-shadow: inset 0 -2px 0 var(--primary-foreground);
 }
 
 /* Screen Mode Unified Action Dock */
@@ -774,7 +669,7 @@ summary:focus-visible {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.15fr) 44px;
   gap: 6px;
   padding: 6px 12px 8px;
-  background: var(--bg-canvas);
+  background: var(--background);
   border-top: none;
   flex-shrink: 0;
 }
@@ -789,13 +684,13 @@ summary:focus-visible {
   padding: 0 8px;
   border: var(--hairline);
   border-radius: 10px;
-  background: var(--surface-primary);
-  color: var(--label-primary);
+  background: var(--card);
+  color: var(--foreground);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background var(--motion-fast), transform var(--motion-fast);
+  transition: background var(--motion-press), transform var(--motion-press);
 }
 
 .action-bar-btn:active {
@@ -807,9 +702,9 @@ summary:focus-visible {
 }
 
 .action-bar-btn.active {
-  background: var(--tint-soft);
-  border-color: var(--tint);
-  color: var(--tint);
+  background: var(--primary-soft);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
 }
 
 /* Trackpad Panel */
@@ -820,14 +715,14 @@ summary:focus-visible {
   flex-direction: column;
   padding: 6px 10px;
   gap: 6px;
-  background: var(--bg);
+  background: var(--background);
 }
 
 #trackpad {
   position: relative;
   flex: 1;
   min-height: 0;
-  background-color: var(--surface-trackpad);
+  background-color: var(--trackpad-surface);
   border: 1px solid var(--border-strong);
   border-radius: 16px;
   touch-action: none;
@@ -842,7 +737,7 @@ summary:focus-visible {
 .trackpad-hint {
   font-size: 12.5px;
   line-height: 1.45;
-  color: var(--text-hint);
+  color: var(--muted-foreground);
   pointer-events: none;
   text-align: center;
   padding: 0 16px;
@@ -861,8 +756,8 @@ summary:focus-visible {
   justify-content: center;
   gap: 4px;
   border: var(--hairline);
-  background: var(--surface-primary);
-  color: var(--label-primary);
+  background: var(--card);
+  color: var(--foreground);
   border-radius: 10px;
   min-width: 44px;
   min-height: 44px;
@@ -871,7 +766,7 @@ summary:focus-visible {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background var(--motion-fast), transform var(--motion-fast);
+  transition: background var(--motion-press), transform var(--motion-press);
 }
 
 .pad-btn:active {
@@ -883,13 +778,13 @@ summary:focus-visible {
 }
 
 .pad-btn.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .pad-btn:active {
-  background: var(--surface-2);
+  background: var(--secondary);
 }
 
 /* Mode Visibility Rules */
@@ -951,7 +846,7 @@ summary:focus-visible {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--danger);
+  background: var(--destructive);
   transform-origin: left center;
   transform: scaleX(var(--hold-progress, 0));
   opacity: 0.78;
@@ -960,8 +855,8 @@ summary:focus-visible {
 }
 
 [data-hold="true"].holding {
-  border-color: var(--danger);
-  color: #fff;
+  border-color: var(--destructive);
+  color: var(--destructive-foreground);
 }
 
 /* Gesture HUD */
@@ -970,18 +865,18 @@ summary:focus-visible {
   top: calc(var(--sat) + 56px);
   left: 50%;
   transform: translateX(-50%) scale(0.96);
-  background: var(--material-hud);
+  background: var(--glass-hud);
   border: var(--hairline);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
-  color: #fff;
+  color: var(--stage-foreground);
   padding: 8px 14px;
   border-radius: 999px;
   font-size: 13px;
   font-weight: 600;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--motion-fast), transform var(--motion-fast);
+  transition: opacity var(--motion-press), transform var(--motion-press);
   z-index: 95;
   max-width: calc(100vw - 24px);
   text-align: center;
@@ -993,9 +888,9 @@ summary:focus-visible {
 }
 
 .gesture-hud.error {
-  border-color: var(--danger);
-  background: var(--banner-err-bg);
-  color: var(--banner-err-fg);
+  border-color: var(--destructive);
+  background: var(--destructive-bg);
+  color: var(--destructive-text);
 }
 
 /* Fullscreen Screen-as-Trackpad */
@@ -1065,7 +960,7 @@ body.is-fullscreen .stats-overlay {
   gap: 3px;
   padding: 4px;
   border-radius: 16px;
-  background: var(--surface-glass);
+  background: var(--glass-hud);
   border: 1px solid var(--border-strong);
   backdrop-filter: blur(18px);
   z-index: 70;
@@ -1092,7 +987,7 @@ body.is-fullscreen .stats-overlay {
   left: 0;
   right: 0;
   bottom: var(--kb-bottom-offset, var(--sab));
-  background: var(--material-bar);
+  background: var(--glass);
   backdrop-filter: saturate(180%) blur(24px);
   -webkit-backdrop-filter: saturate(180%) blur(24px);
   border-top: var(--hairline);
@@ -1103,7 +998,7 @@ body.is-fullscreen .stats-overlay {
   gap: 8px;
   max-height: calc(100dvh - var(--sat) - 20px);
   overflow-y: auto;
-  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 -6px 24px var(--shadow-edge);
 }
 
 .kb-top-row {
@@ -1116,7 +1011,7 @@ body.is-fullscreen .stats-overlay {
 .kb-segmented {
   display: inline-grid;
   grid-template-columns: repeat(2, auto);
-  background: var(--bg);
+  background: var(--background);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 2px;
@@ -1127,7 +1022,7 @@ body.is-fullscreen .stats-overlay {
 .kb-seg-btn {
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
   border-radius: 8px;
   min-height: 40px;
   padding: 0 10px;
@@ -1138,8 +1033,8 @@ body.is-fullscreen .stats-overlay {
 }
 
 .kb-seg-btn.active {
-  background: var(--accent);
-  color: #fff;
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .kb-top-actions {
@@ -1159,13 +1054,13 @@ body.is-fullscreen .stats-overlay {
 .kb-input-row input {
   width: 100%;
   min-width: 0;
-  background: var(--surface-2);
+  background: var(--secondary);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   min-height: 44px;
   padding: 0 12px;
   font-size: 15px;
-  color: var(--text);
+  color: var(--foreground);
 }
 
 .kb-send-group {
@@ -1193,8 +1088,8 @@ body.is-fullscreen .stats-overlay {
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   padding: 0 12px 2px 0;
-  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - 18px), transparent);
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 18px), transparent);
 }
 
 .kb-row::-webkit-scrollbar {
@@ -1205,8 +1100,8 @@ body.is-fullscreen .stats-overlay {
   min-width: 44px;
   min-height: 44px;
   border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
+  background: var(--secondary);
+  color: var(--foreground);
   border-radius: 8px;
   padding: 0 10px;
   font-size: 12.5px;
@@ -1216,16 +1111,16 @@ body.is-fullscreen .stats-overlay {
 }
 
 .kb-key.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .kb-key.locked {
   background: var(--primary);
-  border-color: #66b2ff;
-  color: #fff;
-  box-shadow: inset 0 -2px 0 #fff;
+  border-color: var(--ring);
+  color: var(--primary-foreground);
+  box-shadow: inset 0 -2px 0 var(--primary-foreground);
 }
 
 /* Shortcuts Tab */
@@ -1238,7 +1133,7 @@ body.is-fullscreen .stats-overlay {
 
 /* iOS Inset Grouped Cards */
 .card {
-  background: var(--surface-primary);
+  background: var(--card);
   border: var(--hairline);
   border-radius: 14px;
   padding: 14px;
@@ -1251,7 +1146,7 @@ body.is-fullscreen .stats-overlay {
   font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: var(--label-primary);
+  color: var(--foreground);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1280,7 +1175,7 @@ body.is-fullscreen .stats-overlay {
   display: flex;
   align-items: stretch;
   gap: 6px;
-  background: var(--surface-2);
+  background: var(--secondary);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 4px;
@@ -1292,7 +1187,7 @@ body.is-fullscreen .stats-overlay {
   min-height: 44px;
   border: none;
   background: transparent;
-  color: var(--text);
+  color: var(--foreground);
   border-radius: 9px;
   padding: 6px 8px;
   display: flex;
@@ -1303,19 +1198,19 @@ body.is-fullscreen .stats-overlay {
 }
 
 .shortcut-run:active {
-  background: var(--accent-soft);
+  background: var(--primary-soft);
 }
 
 .shortcut-icon {
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: var(--surface);
+  background: var(--card);
   border: 1px solid var(--border);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--text);
+  color: var(--foreground);
   flex-shrink: 0;
 }
 
@@ -1328,13 +1223,13 @@ body.is-fullscreen .stats-overlay {
 
 .shortcut-group {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
 }
 
 .shortcut-label {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--text);
+  color: var(--foreground);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1354,7 +1249,7 @@ body.is-fullscreen .stats-overlay {
   border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1363,7 +1258,7 @@ body.is-fullscreen .stats-overlay {
 
 .shortcut-pin:active,
 .shortcut-reorder:active {
-  background: var(--surface);
+  background: var(--card);
 }
 
 .shortcut-reorder:disabled {
@@ -1372,14 +1267,14 @@ body.is-fullscreen .stats-overlay {
 }
 
 .shortcut-pin.pinned {
-  color: var(--warn);
+  color: var(--warning);
 }
 
 /* Legacy shortcut-tile styling */
 .shortcut-tile {
   position: relative;
   border: 1px solid var(--border);
-  background: var(--surface-2);
+  background: var(--secondary);
   border-radius: 12px;
   padding: 14px 10px;
   text-align: left;
@@ -1390,13 +1285,13 @@ body.is-fullscreen .stats-overlay {
 }
 
 .shortcut-tile:active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--primary);
+  background: var(--primary-soft);
 }
 
 .shortcut-tile .sc-group {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
 }
 
 .shortcut-tile .sc-label {
@@ -1410,7 +1305,7 @@ body.is-fullscreen .stats-overlay {
   gap: 4px;
   overflow-x: auto;
   padding: 6px 10px;
-  background: var(--bg);
+  background: var(--background);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -1422,8 +1317,8 @@ body.is-fullscreen .stats-overlay {
   padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--surface);
-  color: var(--text-muted);
+  background: var(--card);
+  color: var(--muted-foreground);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -1431,9 +1326,9 @@ body.is-fullscreen .stats-overlay {
 }
 
 .subnav-btn.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .settings-panel {
@@ -1456,18 +1351,18 @@ body.is-fullscreen .stats-overlay {
 
 .form-row label {
   font-size: 12.5px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
 }
 
 .form-row input,
 .form-row select {
-  background: var(--surface-2);
+  background: var(--secondary);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   min-height: 44px;
   padding: 8px 12px;
   font-size: 14px;
-  color: var(--text);
+  color: var(--foreground);
 }
 
 /* Native iOS UISwitch (51x31px) */
@@ -1479,7 +1374,7 @@ body.is-fullscreen .stats-overlay {
   gap: 12px;
   min-height: 44px;
   font-size: 14px;
-  color: var(--label-primary);
+  color: var(--foreground);
   cursor: pointer;
 }
 
@@ -1491,11 +1386,11 @@ body.is-fullscreen .stats-overlay {
   height: 31px;
   margin: 0;
   border-radius: 999px;
-  background: var(--fill-tertiary);
+  background: var(--control-fill);
   border: none;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background var(--motion-fast);
+  transition: background var(--motion-press);
 }
 
 .toggle-row input[type="checkbox"]::before {
@@ -1506,13 +1401,13 @@ body.is-fullscreen .stats-overlay {
   width: 27px;
   height: 27px;
   border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
-  transition: transform var(--motion-fast);
+  background: var(--switch-thumb);
+  box-shadow: 0 2px 4px var(--shadow-edge);
+  transition: transform var(--motion-press);
 }
 
 .toggle-row input[type="checkbox"]:checked {
-  background: var(--system-green);
+  background: var(--success);
 }
 
 .toggle-row input[type="checkbox"]:checked::before {
@@ -1522,15 +1417,15 @@ body.is-fullscreen .stats-overlay {
 .hint-text {
   margin: 0;
   font-size: 12.5px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
 }
 
 .warn-text {
-  color: var(--banner-warn-fg);
+  color: var(--warning-text);
 }
 
 .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   background: var(--mono-bg);
   border: var(--hairline);
@@ -1561,13 +1456,13 @@ body.is-fullscreen .stats-overlay {
 }
 
 .kv-key {
-  color: var(--text-muted);
+  color: var(--muted-foreground);
 }
 
 .chip-btn {
   border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
+  background: var(--secondary);
+  color: var(--foreground);
   border-radius: 10px;
   min-width: 44px;
   min-height: 44px;
@@ -1583,14 +1478,14 @@ body.is-fullscreen .stats-overlay {
 
 .chip-btn:active,
 .chip-btn.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .chip-btn.danger-outline {
-  border-color: var(--danger);
-  color: var(--banner-err-fg);
+  border-color: var(--destructive);
+  color: var(--destructive-text);
 }
 
 /* Native iOS UITabBar — frosted glass, hairline top, tint-only active state */
@@ -1598,7 +1493,7 @@ body.is-fullscreen .stats-overlay {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   border-top: var(--hairline);
-  background: var(--material-bar);
+  background: var(--glass);
   backdrop-filter: saturate(180%) blur(24px);
   -webkit-backdrop-filter: saturate(180%) blur(24px);
   padding: 4px 8px calc(var(--sab) + 4px);
@@ -1610,7 +1505,7 @@ body.is-fullscreen .stats-overlay {
 .tab-btn {
   border: none;
   background: transparent;
-  color: var(--label-secondary);
+  color: var(--muted-foreground);
   border-radius: 10px;
   min-width: 44px;
   min-height: 44px;
@@ -1623,7 +1518,7 @@ body.is-fullscreen .stats-overlay {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  transition: color var(--motion-fast), transform var(--motion-fast);
+  transition: color var(--motion-press), transform var(--motion-press);
 }
 
 .tab-btn:active {
@@ -1633,14 +1528,14 @@ body.is-fullscreen .stats-overlay {
 .tab-btn.active {
   background: transparent;
   border-color: transparent;
-  color: var(--tint);
+  color: var(--primary-text);
 }
 
 /* iOS Bottom Sheets with grabber */
 .sheet-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.52);
+  background: var(--backdrop);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   display: flex;
@@ -1655,22 +1550,22 @@ body.is-fullscreen .stats-overlay {
   max-width: 520px;
   max-height: calc(100dvh - var(--sat) - 24px);
   overflow-y: auto;
-  background: var(--surface-primary);
+  background: var(--card);
   border-top: var(--hairline);
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   padding: 8px 16px calc(var(--sab) + 18px);
   display: flex;
   flex-direction: column;
   gap: 14px;
-  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.32);
-  transition: transform var(--motion-fast);
+  box-shadow: 0 -8px 30px var(--shadow-edge);
+  transition: transform var(--motion-press);
 }
 
 .sheet-grabber {
   width: 36px;
   height: 5px;
   border-radius: 999px;
-  background: var(--label-tertiary);
+  background: var(--muted-foreground);
   opacity: 0.55;
   margin: 0 auto 2px;
   flex-shrink: 0;
@@ -1697,7 +1592,7 @@ body.is-fullscreen .stats-overlay {
 .sheet-section-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
 }
 
 .sheet-chip-grid {
@@ -1717,7 +1612,7 @@ body.is-fullscreen .stats-overlay {
 .sheet-details {
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--bg);
+  background: var(--background);
   padding: 4px 10px;
 }
 
@@ -1727,7 +1622,7 @@ body.is-fullscreen .stats-overlay {
   align-items: center;
   font-size: 13px;
   font-weight: 600;
-  color: var(--text);
+  color: var(--foreground);
   cursor: pointer;
 }
 
@@ -1742,7 +1637,7 @@ body.is-fullscreen .stats-overlay {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.72);
+  background: var(--backdrop);
   backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
@@ -1756,7 +1651,7 @@ body.is-fullscreen .stats-overlay {
   max-width: 400px;
   max-height: calc(100dvh - var(--sat) - var(--sab) - 32px);
   overflow-y: auto;
-  background: var(--surface);
+  background: var(--card);
   border: 1px solid var(--border-strong);
   border-radius: 18px;
   padding: 18px;
@@ -1773,14 +1668,14 @@ body.is-fullscreen .stats-overlay {
 .modal p {
   margin: 0;
   font-size: 13px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
 }
 
 .modal code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
-  color: var(--text);
-  background: var(--surface-2);
+  color: var(--foreground);
+  background: var(--secondary);
   padding: 1px 5px;
   border-radius: 5px;
 }
@@ -1799,16 +1694,16 @@ body.is-fullscreen .stats-overlay {
   flex-direction: column;
   gap: 8px;
   font-size: 13px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
 }
 
 .onboarding-list strong {
-  color: var(--text);
+  color: var(--foreground);
 }
 
 .pair-code-input {
   text-align: center;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 24px !important;
   font-weight: 700;
   letter-spacing: 4px;
@@ -1819,15 +1714,15 @@ body.is-fullscreen .stats-overlay {
   display: flex;
   align-items: center;
   font-size: 12.5px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
   cursor: pointer;
 }
 
 .pair-error {
   font-size: 12.5px;
-  color: var(--banner-err-fg);
-  background: var(--banner-err-bg);
-  border: 1px solid var(--danger);
+  color: var(--destructive-text);
+  background: var(--destructive-bg);
+  border: 1px solid var(--destructive);
   border-radius: 8px;
   padding: 8px 10px;
 }
@@ -1901,7 +1796,7 @@ body.is-fullscreen .stats-overlay {
     align-content: start;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     border-top: none;
-    background: var(--bg);
+    background: var(--background);
   }
 
   #view-control[data-active-mode="trackpad"] .trackpad-wrap {
@@ -1927,4 +1822,9 @@ body.is-fullscreen .stats-overlay {
     width: auto;
     flex-shrink: 0;
   }
+}
+
+#local-cursor-svg path {
+  fill: var(--stage-cursor-fill);
+  stroke: var(--stage-cursor-stroke);
 }

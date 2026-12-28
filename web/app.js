@@ -240,12 +240,37 @@ function resolveEffectiveTheme(pref) {
   return "dark";
 }
 
+function cssColorToHex(raw) {
+  const val = String(raw || "").trim();
+  if (/^#[0-9a-f]{6}$/i.test(val)) return val.toLowerCase();
+  if (typeof document === "undefined") return "";
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    ctx.fillStyle = val;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+    return `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+  } catch {
+    return "";
+  }
+}
+
 function applyTheme(pref = store.getState().theme) {
   const resolved = resolveEffectiveTheme(pref);
   if (typeof document !== "undefined") {
-    document.documentElement?.setAttribute("data-theme", resolved);
+    const root = document.documentElement;
+    root?.classList?.toggle("dark", resolved === "dark");
+    root?.setAttribute("data-theme", resolved);
     const meta = document.querySelector?.('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", resolved === "light" ? "#f2f2f7" : "#000000");
+    if (meta && typeof getComputedStyle === "function" && root) {
+      const bg = getComputedStyle(root).getPropertyValue("--background").trim();
+      const hex = cssColorToHex(bg);
+      if (hex) meta.setAttribute("content", hex);
+    }
   }
 }
 

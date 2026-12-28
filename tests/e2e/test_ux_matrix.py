@@ -761,7 +761,7 @@ def test_dual_theme_dark_light_system_contrast_and_meta(
     assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "light"
     assert (
         page.evaluate("() => document.querySelector('meta[name=\"theme-color\"]')?.content")
-        == "#f2f2f7"
+        == "#fafafa"
     )
     light_contrast = page.evaluate(CONTRAST_CHECK_JS)
     low_light = [item for item in light_contrast if item["ratio"] < 4.5]
@@ -772,7 +772,7 @@ def test_dual_theme_dark_light_system_contrast_and_meta(
     assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "dark"
     assert (
         page.evaluate("() => document.querySelector('meta[name=\"theme-color\"]')?.content")
-        == "#000000"
+        == "#0a0a0a"
     )
     dark_contrast = page.evaluate(CONTRAST_CHECK_JS)
     low_dark = [item for item in dark_contrast if item["ratio"] < 4.5]
