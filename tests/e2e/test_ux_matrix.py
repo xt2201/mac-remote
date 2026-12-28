@@ -768,7 +768,46 @@ def test_header_clean_no_local_or_duplicate_battery(make_page: Callable[..., Any
     host_meta = page.locator("#host-meta").text_content() or ""
     assert not host_name.lower().endswith(".local")
     assert "%" not in host_meta
-    assert not page.locator("#host-meta").is_visible()
+    assert page.locator("#host-meta").is_visible() is False
+
+
+def test_v5_hud_quality_pill_touch_chip_and_dock_chuot(
+    make_page: Callable[..., Any], mock_server: MockServerHandle
+) -> None:
+    page = make_page(allow_console_errors=True)
+    # Idle state hides technical quality pill
+    assert not page.locator("#stream-badge").is_visible()
+    # Dock Chuột replaces Phím; Hiển thị uses distinct sliders icon
+    assert "Chuột" in (page.locator("#dock-item-keys").text_content() or "")
+    assert page.locator("#dock-btn-display").get_attribute("data-icon") == "sliders"
+
+    # HUD touch-mode chip toggles Di chuột <-> Chạm thẳng directly
+    chip = page.locator("#btn-hud-touch-mode")
+    assert chip.is_visible()
+    assert "Di chuột" in (chip.text_content() or "")
+    chip.click()
+    assert "Chạm thẳng" in (chip.text_content() or "")
+    chip.click()
+    assert "Di chuột" in (chip.text_content() or "")
+
+    # Chuột quick bar includes Phải (right click), Kéo, and symbol modifiers
+    page.locator("#dock-btn-keys").click()
+    assert page.locator("#btn-quick-right-click").is_visible()
+    mock_server.clear()
+    page.locator("#btn-quick-right-click").click()
+    rc = _wait_for_ws_msg(mock_server, lambda m: m.get("t") == "click" and m.get("btn") == "right")
+    assert rc["btn"] == "right"
+    page.locator("#dock-btn-keys").click()
+
+    # Streaming shows quality pill; clicking it opens Hiển thị > Nâng cao
+    page.locator("#btn-stream-cta").click()
+    page.wait_for_function(
+        "() => { const img = document.getElementById('screen-jpeg'); return img && !img.classList.contains('hidden') && img.naturalWidth > 0; }",
+        timeout=8000,
+    )
+    assert page.locator("#stream-badge").is_visible()
+    page.locator("#stream-badge").click()
+    assert page.locator("#display-page-advanced").is_visible()
 
 
 def test_default_trackpad_mode_and_smooth_two_finger_screen_zoom(

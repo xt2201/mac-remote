@@ -58,10 +58,17 @@
       <section id="screen-stage" class="control-stage" aria-label="Màn hình Mac">
         <div id="screen-hud-top" class="screen-hud-top">
           <div class="screen-hud-left">
-            <span id="stream-badge" class="ui-badge on-stage">Đang chờ</span>
+            <button id="stream-badge" class="ui-badge on-stage quality-pill hidden" type="button" aria-label="Chất lượng kết nối — mở cài đặt nâng cao">
+              <span id="stream-quality-dot" class="quality-dot" aria-hidden="true"></span>
+              <span id="stream-badge-text">Đang chờ</span>
+            </button>
             <button id="btn-retry-webrtc" class="stage-action-pill primary hidden" type="button">Thử lại chất lượng cao</button>
           </div>
           <div class="screen-hud-right">
+            <button id="btn-hud-touch-mode" class="stage-action-pill hud-chip" type="button" aria-label="Đổi chế độ chạm: Di chuột">
+              <span data-icon="pointer" data-icon-size="14"></span>
+              <span id="hud-touch-label">Di chuột</span>
+            </button>
             <div class="zoom-pill-wrap">
               <button id="btn-zoom-reset" class="stage-action-pill hidden" type="button" aria-label="Đặt lại thu phóng">1x</button>
               <div id="zoom-menu" class="zoom-menu hidden" role="menu" aria-label="Chọn mức thu phóng">
@@ -76,6 +83,7 @@
         <div id="screen-viewport" class="screen-viewport">
           <video id="screen-video" autoplay playsinline muted class="hidden"></video>
           <img id="screen-jpeg" alt="Màn hình Mac" class="hidden" />
+          <div id="click-ripple" class="click-ripple" aria-hidden="true"></div>
           <div id="local-cursor" class="local-cursor hidden" aria-hidden="true">
             <img id="local-cursor-img" class="hidden" alt="" draggable="false" />
             <svg id="local-cursor-svg" viewBox="0 0 24 24" width="18" height="18">
@@ -134,20 +142,21 @@
         </div>
       </section>
 
-      <!-- Collapsible Modifier Strip toggled by Dock "Phím" -->
-      <div id="control-mod-bar" class="control-mod-bar hidden" role="group" aria-label="Phím bổ trợ">
-        <button class="ui-key" type="button" data-mod="cmd" aria-pressed="false">⌘ Cmd</button>
-        <button class="ui-key" type="button" data-mod="opt" aria-pressed="false">⌥ Opt</button>
-        <button class="ui-key" type="button" data-mod="ctrl" aria-pressed="false">⌃ Ctrl</button>
-        <button class="ui-key" type="button" data-mod="shift" aria-pressed="false">⇧ Shift</button>
+      <!-- Collapsible Mouse & Modifier Quick Bar toggled by Dock "Chuột" -->
+      <div id="control-mod-bar" class="control-mod-bar hidden" role="group" aria-label="Thao tác chuột và phím bổ trợ">
+        <button id="btn-quick-right-click" class="ui-key" type="button" aria-label="Chuột phải">Phải</button>
         <button id="btn-drag-lock" class="ui-key" type="button" aria-pressed="false" aria-label="Kéo thả">Kéo</button>
+        <button class="ui-key is-symbol" type="button" data-mod="cmd" aria-pressed="false" aria-label="Command">⌘</button>
+        <button class="ui-key is-symbol" type="button" data-mod="opt" aria-pressed="false" aria-label="Option">⌥</button>
+        <button class="ui-key is-symbol" type="button" data-mod="ctrl" aria-pressed="false" aria-label="Control">⌃</button>
+        <button class="ui-key is-symbol" type="button" data-mod="shift" aria-pressed="false" aria-label="Shift">⇧</button>
       </div>
 
       <!-- 5 Detached Circular Dock Buttons -->
       <nav id="control-dock" class="ui-dock control-dock" aria-label="Thanh điều khiển chính">
         <div class="ui-dock-item" id="dock-item-keys">
-          <button id="dock-btn-keys" class="ui-circle-btn" type="button" aria-label="Phím bổ trợ" aria-expanded="false" data-icon="command"></button>
-          <span class="ui-dock-label">Phím</span>
+          <button id="dock-btn-keys" class="ui-circle-btn" type="button" aria-label="Thao tác chuột và phím bổ trợ" aria-expanded="false" data-icon="mouse-left"></button>
+          <span class="ui-dock-label">Chuột</span>
         </div>
         <div class="ui-dock-item" id="dock-item-commands">
           <button id="dock-btn-commands" class="ui-circle-btn" type="button" aria-label="Lệnh" data-open-sheet="sheet-commands" aria-controls="sheet-commands" data-icon="zap"></button>
@@ -158,7 +167,7 @@
           <span class="ui-dock-label">Gõ</span>
         </div>
         <div class="ui-dock-item" id="dock-item-display">
-          <button id="dock-btn-display" class="ui-circle-btn" type="button" aria-label="Hiển thị" data-open-sheet="sheet-display" aria-controls="sheet-display" data-icon="display"></button>
+          <button id="dock-btn-display" class="ui-circle-btn" type="button" aria-label="Hiển thị" data-open-sheet="sheet-display" aria-controls="sheet-display" data-icon="sliders"></button>
           <span class="ui-dock-label">Hiển thị</span>
         </div>
         <div class="ui-dock-item" id="dock-item-mac">

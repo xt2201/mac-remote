@@ -658,13 +658,87 @@ body.kb-open .topbar {
   flex-shrink: 0;
 }
 
-/* Collapsible Modifier Strip toggled by Dock "Phím" */
+/* Quality pill & HUD touch chip */
+.quality-pill {
+  cursor: pointer;
+  min-height: 36px;
+  touch-action: manipulation;
+}
+
+.quality-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--success);
+  flex-shrink: 0;
+}
+
+.quality-dot.warn {
+  background: var(--warning);
+}
+
+.quality-dot.bad {
+  background: var(--destructive);
+}
+
+.hud-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hud-chip.is-dragging {
+  background: var(--selected-bg);
+  border-color: var(--selected-bg);
+  color: var(--selected-fg);
+}
+
+/* Click ripple feedback on Mac stage */
+.click-ripple {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 26px;
+  height: 26px;
+  margin-left: -13px;
+  margin-top: -13px;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--stage-foreground);
+  background: color-mix(in oklab, var(--stage-foreground) 20%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 6;
+  transform: translate3d(-100px, -100px, 0) scale(0.4);
+}
+
+.click-ripple.show {
+  animation: click-ripple-anim 260ms var(--ease-out) forwards;
+}
+
+@keyframes click-ripple-anim {
+  0% {
+    opacity: 0.9;
+    transform: translate3d(var(--rx, 0px), var(--ry, 0px), 0) scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--rx, 0px), var(--ry, 0px), 0) scale(1.6);
+  }
+}
+
+/* Collapsible Mouse & Modifier Strip toggled by Dock "Chuột" */
 .control-mod-bar {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--space-1);
   padding: var(--space-2) var(--space-3) 0;
   flex-shrink: 0;
+}
+
+.control-mod-bar .ui-key {
+  min-width: 0;
+  padding: 0 2px;
+  font-size: var(--text-footnote);
 }
 
 /* Bottom 5-button detached circular Dock */

@@ -438,9 +438,11 @@ export class KeyboardController {
       toggle.setAttribute?.("aria-pressed", String(isLive));
       toggle.setAttribute?.(
         "title",
-        isLive
-          ? "Đang đồng bộ từng phím — bấm để chuyển sang chế độ Soạn"
-          : "Đang ở chế độ Soạn — bấm Gửi để gửi toàn bộ"
+        isLive ? "Gõ thẳng sang Mac" : "Soạn rồi gửi"
+      );
+      toggle.setAttribute?.(
+        "aria-label",
+        isLive ? "Trực tiếp — gõ thẳng sang Mac" : "Soạn — soạn rồi gửi"
       );
     }
     if (sendBtn) {
