@@ -31,7 +31,10 @@ echo "==> [2/7] Frontend typecheck, lint, test & build"
 )
 
 echo "==> [3/7] Pytest (MACREMOTE_DRY_RUN=1)"
-MACREMOTE_DRY_RUN=1 .venv/bin/pytest -q
+MACREMOTE_DRY_RUN=1 .venv/bin/pytest -q --ignore=tests/e2e
+if .venv/bin/python -c "import playwright" 2>/dev/null; then
+  MACREMOTE_DRY_RUN=1 .venv/bin/pytest tests/e2e -q
+fi
 
 echo "==> [4/7] Shell syntax"
 for f in install.sh scripts/*.sh .githooks/*; do

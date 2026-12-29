@@ -85,7 +85,7 @@ export const vi = {
   statsConnecting: "đang nối (ice:{ice})",
   statsDropped: "rớt",
   hudQualityAria: "Chất lượng kết nối — mở cài đặt nâng cao",
-  hudRetryHigh: "Thử lại chất lượng cao",
+  hudRetryHigh: "Thử lại",
   hudDragReleaseAria: "Đang kéo thả — chạm để thả",
   hudTouchSwitchAria: "Đổi chế độ chạm: {mode}",
   hudZoomResetAria: "Đặt lại thu phóng (nhấn giữ để chọn mức)",
