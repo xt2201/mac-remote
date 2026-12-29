@@ -51,14 +51,14 @@ struct MenuBarPopoverView: View {
 
                 Button {
                     onDismiss()
-                    state.onOpenCompanion?(.dashboard)
+                    state.onOpenCompanion?(.settings)
                 } label: {
-                    Image(systemName: "qrcode")
+                    Image(systemName: "gearshape")
                         .font(.system(size: 14, weight: .medium))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.bordered)
-                .help(L10n.t("Pair iPhone", vi: "Ghép nối iPhone"))
+                .help(L10n.t("Settings", vi: "Cài đặt"))
 
                 Button {
                     onDismiss()

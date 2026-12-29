@@ -30,6 +30,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private var tailscaleEnableURL: URL?
 
     // Layout views
+    private let stepPillViews: [NSView] = (0..<4).map { _ in NSView() }
     private let stepPills: [NSTextField] = (0..<4).map { _ in NSTextField(labelWithString: "") }
     private let cardTitle = NSTextField(labelWithString: "")
     private let cardBody = NSTextField(wrappingLabelWithString: "")
@@ -62,7 +63,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         self.onRelaunchRequested = onRelaunchRequested
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 590),
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 660),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -152,14 +153,25 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         pillRow.widthAnchor.constraint(equalToConstant: 488).isActive = true
 
         for (idx, pill) in stepPills.enumerated() {
+            let container = stepPillViews[idx]
+            container.wantsLayer = true
+            container.layer?.cornerRadius = 8
+            container.translatesAutoresizingMaskIntoConstraints = false
+            container.heightAnchor.constraint(equalToConstant: 28).isActive = true
+
             pill.stringValue = stepTitles[idx]
             pill.alignment = .center
             pill.font = .systemFont(ofSize: 11.5, weight: .semibold)
-            pill.wantsLayer = true
-            pill.layer?.cornerRadius = 8
+            pill.lineBreakMode = .byTruncatingTail
             pill.translatesAutoresizingMaskIntoConstraints = false
-            pill.heightAnchor.constraint(equalToConstant: 26).isActive = true
-            pillRow.addArrangedSubview(pill)
+            container.addSubview(pill)
+            NSLayoutConstraint.activate([
+                pill.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+                pill.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+                pill.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 4),
+                pill.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -4),
+            ])
+            pillRow.addArrangedSubview(container)
         }
         root.addArrangedSubview(pillRow)
 
@@ -403,14 +415,15 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let doneFlags = [ax, sr, ts, false]
 
         for (idx, pill) in stepPills.enumerated() {
+            let container = stepPillViews[idx]
             if idx == currentStep {
-                pill.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+                container.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
                 pill.textColor = .white
             } else if doneFlags[idx] {
-                pill.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.18).cgColor
+                container.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.18).cgColor
                 pill.textColor = .systemGreen
             } else {
-                pill.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+                container.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
                 pill.textColor = .secondaryLabelColor
             }
         }
