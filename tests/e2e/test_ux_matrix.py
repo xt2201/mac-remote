@@ -913,7 +913,7 @@ def test_craft_regression_flex_layouts_wide_landscape_sheet_and_unlock(
 
     # 3. Wide landscape (1024x768) keeps TopBar visible and no phone dock padding-right
     wide = make_page(viewport={"width": 1024, "height": 768})
-    assert wide.locator("#topbar").is_visible()
+    assert wide.locator(".topbar").is_visible()
     stage_pad = wide.locator("#screen-stage").evaluate("el => getComputedStyle(el).paddingRight")
     assert stage_pad == "0px", stage_pad
 
