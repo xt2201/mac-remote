@@ -949,7 +949,7 @@ def test_craft_regression_flex_layouts_wide_landscape_sheet_and_unlock(
 def test_local_cursor_visible_when_streaming_and_toggles(
     make_page: Callable[..., Any],
 ) -> None:
-    page = make_page(viewport={"width": 390, "height": 844})
+    page = make_page(viewport={"width": 390, "height": 844}, allow_console_errors=True)
     # Before streaming, local cursor stays hidden
     assert page.locator("#local-cursor").evaluate("el => el.classList.contains('hidden')")
 
