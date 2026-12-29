@@ -123,7 +123,7 @@ export function SplitHandle() {
           {SPLIT_LABELS[previewMode]}
         </span>
       ) : showOnceCue ? (
-        <span className="split-cue" aria-hidden="true">
+        <span className="split-cue is-once" aria-hidden="true">
           Kéo hoặc chạm đúp để đổi tỉ lệ
         </span>
       ) : null}
