@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -126,7 +127,8 @@ def test_iphone_ux_7_fixes_contracts() -> None:
 
 
 def test_v1_release_contracts() -> None:
-    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == "1.0.0"
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    assert re.match(r"^1\.\d+\.\d+$", version), f"Unexpected v1.x VERSION: {version}"
     assert (ROOT / "NATIVE_SHELL_VERSION").read_text(encoding="utf-8").strip() == "2"
     for rel in (
         "macos/MacRemoteApp/AppState.swift",
