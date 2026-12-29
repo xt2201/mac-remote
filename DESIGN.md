@@ -39,3 +39,7 @@
 
 ## 5. Iconography
 - Toàn bộ icon sử dụng **Lucide React** với `strokeWidth={1.55}` (chevron / UI nhỏ `1.7–1.8`), đảm bảo đồng nhất quang học trên nền Obsidian & Light.
+
+## 6. v1.0.0 Native macOS & Song ngữ EN/VI
+- **Native macOS (`macos/MacRemoteApp/`):** SwiftUI thuần (`@Observable`, `NavigationSplitView`, `.ultraThinMaterial`, SF Symbols) biên dịch 1 lệnh `swiftc -O -target arm64-apple-macosx14.0`; `MenuBarPopoverView` rộng `320pt` (3 tầng) + `CompanionWindowController` 2 cột (`DashboardView`, `ShortcutsStudioView`, `DevicesSecurityView`, `MacSettingsView`).
+- **Song ngữ EN/VI:** Cả Mac app (`L10n.swift`) và iPhone PWA (`frontend/src/i18n/{vi,en,index}.ts`) hỗ trợ `Hệ thống / Tiếng Việt / English` đổi tức thì không cần reload.

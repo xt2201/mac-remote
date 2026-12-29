@@ -426,7 +426,7 @@ def test_frontend_ui_and_logic_contracts():
     sc_py = (repo_root / "daemon" / "screen_ctrl.py").read_text(encoding="utf-8")
     assert "len(self._audio_queues) > 0" in sc_py
 
-    m = re.search(r"macremote-shell-0\.9\.0-r(\d+)", sw_js)
+    m = re.search(r"macremote-shell-\d+\.\d+\.\d+-r(\d+)", sw_js)
     assert m is not None and int(m.group(1)) >= 38
 
 

@@ -78,7 +78,7 @@ def test_manifest_and_png_icons():
 
 def test_sw_cache_bumped_and_assets_served():
     sw = (WEB_DIR / "sw.js").read_text(encoding="utf-8")
-    m = re.search(r'CACHE_NAME\s*=\s*"macremote-shell-0\.9\.0-r(\d+)"', sw)
+    m = re.search(r'CACHE_NAME\s*=\s*"macremote-shell-\d+\.\d+\.\d+-r(\d+)"', sw)
     assert m is not None and int(m.group(1)) >= 5
     for asset in ("./favicon.ico", "./apple-touch-icon.png", "./icon-192.png", "./icon-512.png"):
         assert asset in sw
