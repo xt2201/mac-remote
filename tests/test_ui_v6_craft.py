@@ -88,7 +88,41 @@ def test_phase2_to_4_craft_contracts() -> None:
     assert "is-dragging" in sheet_tsx
     assert "unlock-error" in unlock_tsx
     assert "ui-spinner" in unlock_tsx
-    assert "user-scalable=no" not in index_html
+    assert "maximum-scale=1.0" in index_html
+    assert "user-scalable=no" in index_html
+
+
+def test_iphone_ux_7_fixes_contracts() -> None:
+    glass_css = (ROOT / "frontend" / "src" / "styles" / "glass.css").read_text(encoding="utf-8")
+    kb_tsx = (
+        ROOT / "frontend" / "src" / "components" / "keyboard" / "KeyboardDrawer.tsx"
+    ).read_text(encoding="utf-8")
+    stage_tsx = (ROOT / "frontend" / "src" / "components" / "stage" / "ScreenStage.tsx").read_text(
+        encoding="utf-8"
+    )
+    display_tsx = (
+        ROOT / "frontend" / "src" / "components" / "sheets" / "DisplaySheet.tsx"
+    ).read_text(encoding="utf-8")
+    stream_ts = (ROOT / "frontend" / "src" / "services" / "StreamController.ts").read_text(
+        encoding="utf-8"
+    )
+
+    # HUD optical height 32px with 44px button hit-area
+    assert ".hud-pill-face {" in glass_css
+    assert "height: 32px;" in glass_css
+    assert "hud-pill-btn" in stage_tsx
+    # Keyboard drawer height synced & mini-trackpad shown when iOS kb is hidden
+    assert "--kb-drawer-height" in kb_tsx
+    assert "--kb-drawer-height" in glass_css
+    assert "kb-ios-active" in kb_tsx
+    assert "kb-ios-active" in glass_css
+    # Toggle icon on Soạn/Trực tiếp chip
+    assert "ArrowLeftRight" in kb_tsx
+    # High-latency / relay alert card in DisplaySheet
+    assert "relay-latency-alert-" in display_tsx
+    assert "btn-switch-low-quality-" in display_tsx
+    # Minimum optical cursor size on screen
+    assert "minScreenPx" in stream_ts
 
 
 def test_local_cursor_not_hardcoded_hidden() -> None:

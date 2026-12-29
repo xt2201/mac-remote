@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, LockOpen, Play, Pointer } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, LockOpen, Play, Pointer } from "lucide-react";
 import { GestureEngine } from "../../services/GestureEngine";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState, useAppStateRef } from "../../state/AppContext";
@@ -79,7 +79,12 @@ export function ScreenStage() {
       onTapClick: (btn) => notifyTapClick(btn),
       getScreenBox: () => stream.getScreenBox(),
       getZoomState: () => stream.getZoomState(),
-      getTouchMode: () => stateRef.current.screenTouchMode,
+      getTouchMode: () => {
+        const st = stateRef.current;
+        return st.keyboardOpen && stream.active
+          ? (st.kbTouchOverride ?? "direct")
+          : st.screenTouchMode;
+      },
       getConnected: () => stateRef.current.connState === "online",
       getDragging: () => stateRef.current.dragging,
       setDragging: (active) => dispatch({ type: "PATCH", patch: { dragging: active } }),
@@ -129,7 +134,11 @@ export function ScreenStage() {
     stream.active &&
     ((state.streamState === "jpeg" && state.transport !== "jpeg") || state.streamState === "error");
 
-  const isDirect = state.screenTouchMode !== "trackpad";
+  const effectiveTouchMode =
+    state.keyboardOpen && stream.active
+      ? (state.kbTouchOverride ?? "direct")
+      : state.screenTouchMode;
+  const isDirect = effectiveTouchMode !== "trackpad";
 
   const statusData = state.statusData;
   const missingPerms = [
@@ -165,7 +174,8 @@ export function ScreenStage() {
           <button
             id="stream-badge"
             className={cn(
-              "ui-badge on-stage cursor-pointer",
+              "hud-pill-btn",
+              qualityBad && "is-bad",
               !live && state.connState !== "reconnecting" && "hidden",
             )}
             type="button"
@@ -175,31 +185,31 @@ export function ScreenStage() {
               dispatch({ type: "PATCH", patch: { displaySubpage: "advanced" } });
             }}
           >
-            <span
-              id="stream-quality-dot"
-              className={cn("quality-dot", qualityBad ? "bad" : qualityWarn && "warn")}
-              aria-hidden="true"
-            />
-            <span id="stream-badge-text">{pillText}</span>
+            <span className="hud-pill-face">
+              <span
+                id="stream-quality-dot"
+                className={cn("quality-dot", qualityBad ? "bad" : qualityWarn && "warn")}
+                aria-hidden="true"
+              />
+              <span id="stream-badge-text">{pillText}</span>
+              <ChevronRight size={12} strokeWidth={1.9} className="opacity-70" aria-hidden="true" />
+            </span>
           </button>
 
           <button
             id="btn-retry-webrtc"
-            className={cn("stage-action-pill primary", !showRetry && "hidden")}
+            className={cn("hud-pill-btn primary", !showRetry && "hidden")}
             type="button"
             onClick={() => stream.retryWebRTC()}
           >
-            Thử lại chất lượng cao
+            <span className="hud-pill-face">Thử lại chất lượng cao</span>
           </button>
         </div>
 
         <div className="pointer-events-auto flex items-center gap-1">
           <button
             id="btn-hud-touch-mode"
-            className={cn(
-              "stage-action-pill hud-chip inline-flex items-center gap-1.5",
-              state.dragging && "is-dragging",
-            )}
+            className={cn("hud-pill-btn", state.dragging && "is-dragging")}
             type="button"
             aria-label={
               state.dragging
@@ -213,21 +223,25 @@ export function ScreenStage() {
                 dispatch({ type: "SHOW_HUD", text: "Đã thả chuột" });
                 return;
               }
-              dispatch({
-                type: "PATCH",
-                patch: { screenTouchMode: isDirect ? "trackpad" : "direct" },
-              });
+              const nextMode = isDirect ? "trackpad" : "direct";
+              if (state.keyboardOpen && stream.active) {
+                dispatch({ type: "PATCH", patch: { kbTouchOverride: nextMode } });
+              } else {
+                dispatch({ type: "PATCH", patch: { screenTouchMode: nextMode } });
+              }
             }}
           >
-            <Pointer size={14} strokeWidth={1.55} aria-hidden="true" />
-            <span id="hud-touch-label">{state.dragging ? "Đang kéo" : isDirect ? "Chạm thẳng" : "Di chuột"}</span>
+            <span className="hud-pill-face">
+              <Pointer size={13} strokeWidth={1.65} aria-hidden="true" />
+              <span id="hud-touch-label">{state.dragging ? "Đang kéo" : isDirect ? "Chạm thẳng" : "Di chuột"}</span>
+            </span>
           </button>
 
           <div ref={zoomWrapRef} className="relative inline-flex items-center">
             <button
               id="btn-zoom-reset"
               ref={zoomBtnRef}
-              className="stage-action-pill hidden inline-flex items-center gap-1"
+              className="hud-pill-btn hidden"
               type="button"
               aria-label="Đặt lại thu phóng (nhấn giữ để chọn mức)"
               aria-expanded={zoomMenuOpen}
@@ -257,8 +271,10 @@ export function ScreenStage() {
                 stream.resetZoom();
               }}
             >
-              <span data-zoom-label>1x</span>
-              <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
+              <span className="hud-pill-face">
+                <span data-zoom-label>1x</span>
+                <ChevronDown size={12} strokeWidth={1.9} aria-hidden="true" />
+              </span>
             </button>
             <div
               id="zoom-menu"
@@ -322,7 +338,7 @@ export function ScreenStage() {
           <svg id="local-cursor-svg" ref={cursorSvgRef} viewBox="0 0 24 24" width="18" height="18">
             <path
               d="M1 1 L1 19 L6 14 L9.5 21 L12 19.8 L8.6 12.9 L15 12.5 Z"
-              strokeWidth="1.6"
+              strokeWidth="1.8"
               strokeLinejoin="round"
               fill="var(--stage-cursor-fill)"
               stroke="var(--stage-cursor-stroke)"

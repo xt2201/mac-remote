@@ -97,6 +97,8 @@ export class StreamController {
   private cursorShapes = new Map<string, CursorShape>();
   private cursorHotX = 1;
   private cursorHotY = 1;
+  private cursorHeight = 18;
+  private cursorIsBitmap = false;
 
   private scale = 1;
   private tx = 0;
@@ -498,6 +500,8 @@ export class StreamController {
     if (!shape) return;
     this.cursorHotX = shape.hotX;
     this.cursorHotY = shape.hotY;
+    this.cursorHeight = Math.max(1, shape.h);
+    this.cursorIsBitmap = true;
     this.cursorIsIBeam = Boolean(msg.is_ibeam);
     img.src = shape.url;
     img.style.width = `${shape.w}px`;
@@ -609,6 +613,17 @@ export class StreamController {
     this.applyTransform({ rubberBand: false, animate: true });
   }
 
+  recenterIfZoomed(): void {
+    if (!this.active) return;
+    requestAnimationFrame(() => {
+      if (!this.active) return;
+      if (this.scale > this.fitMinScale() + 0.05) {
+        this.centerOnCursor(this.scale);
+      }
+      this.applyTransform({ rubberBand: false, animate: false });
+    });
+  }
+
   resetZoom(): void {
     const minS = this.fitMinScale();
     this.scale = minS;
@@ -715,7 +730,10 @@ export class StreamController {
     const px = box.offX + this.cursorNx * box.drawW;
     const py = box.offY + this.cursorNy * box.drawH;
     const ratio = Math.max(0.55, Math.min(1.0, box.drawW / Math.max(1, this.displayWidth)));
-    const invScale = ratio / Math.max(1, this.scale);
+    // Keep cursor optically legible (>= 20px on screen) even when zoomed in on iPhone.
+    const minScreenPx = this.cursorIsBitmap ? 22 : 20;
+    const targetScreenScale = Math.min(1.4, Math.max(ratio, minScreenPx / Math.max(1, this.cursorHeight)));
+    const invScale = targetScreenScale / Math.max(1, this.scale);
     this.dom.cursor.style.transform = `translate3d(${(px - this.cursorHotX * invScale).toFixed(1)}px, ${(py - this.cursorHotY * invScale).toFixed(1)}px, 0) scale(${invScale.toFixed(3)})`;
   }
 

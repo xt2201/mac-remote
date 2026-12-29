@@ -102,13 +102,13 @@ function MacRemoteShell() {
 
   const handleToggleKeyboard = useCallback(() => {
     const nextOpen = !stateRef.current.keyboardOpen;
-    dispatch({ type: "PATCH", patch: { keyboardOpen: nextOpen } });
+    dispatch({ type: "PATCH", patch: { keyboardOpen: nextOpen, kbTouchOverride: null } });
     if (nextOpen) stream.enterKeyboardZoom();
     else stream.exitKeyboardZoom();
   }, [dispatch, stateRef, stream]);
 
   const handleCloseKeyboard = useCallback(() => {
-    dispatch({ type: "PATCH", patch: { keyboardOpen: false } });
+    dispatch({ type: "PATCH", patch: { keyboardOpen: false, kbTouchOverride: null } });
     stream.exitKeyboardZoom();
   }, [dispatch, stream]);
 

@@ -970,3 +970,74 @@ def test_local_cursor_visible_when_streaming_and_toggles(
     # Toggling back on restores #local-cursor
     page.locator("#switch-cursor").click()
     assert not page.locator("#local-cursor").evaluate("el => el.classList.contains('hidden')")
+
+
+def test_iphone_ux_7_fixes_hud_alignment_kb_layout_and_direct_override(
+    make_page: Callable[..., Any],
+) -> None:
+    page = make_page(viewport={"width": 390, "height": 844}, allow_console_errors=True)
+    # Default touch mode before opening keyboard is Di chuột
+    assert "Di chuột" in (page.locator("#hud-touch-label").text_content() or "")
+
+    # Start stream & zoom in with keyboard open
+    page.locator("#btn-stream-cta").click()
+    page.wait_for_function(
+        "() => { const img = document.getElementById('screen-jpeg'); return img && !img.classList.contains('hidden') && img.naturalWidth > 0; }",
+        timeout=8000,
+    )
+    page.locator("#dock-btn-type").click()
+    page.wait_for_timeout(160)
+
+    # 1. HUD pill faces align at exactly 32px while buttons keep >= 44px hit-target
+    hud_metrics = page.evaluate(
+        """() => {
+            const out = {};
+            for (const id of ['stream-badge', 'btn-hud-touch-mode', 'btn-zoom-reset']) {
+                const btn = document.getElementById(id);
+                const face = btn?.querySelector('.hud-pill-face');
+                if (!btn || !face) continue;
+                const br = btn.getBoundingClientRect();
+                const fr = face.getBoundingClientRect();
+                out[id] = { btnH: br.height, faceH: fr.height };
+            }
+            return out;
+        }"""
+    )
+    for id_name, m in hud_metrics.items():
+        assert m["btnH"] >= 43.5, f"{id_name} hit-target < 44px: {m}"
+        assert abs(m["faceH"] - 32.0) <= 0.5, f"{id_name} optical face != 32px: {m}"
+
+    # 2. KeyboardDrawer sets --kb-drawer-height & mini-trackpad stays visible when iOS kb is hidden
+    kb_h = page.evaluate(
+        "() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--kb-drawer-height')) || 0"
+    )
+    assert kb_h > 80, f"Expected --kb-drawer-height > 80, got {kb_h}"
+    assert page.locator("#trackpad").is_visible()
+    assert page.locator("#kb-live-toggle svg").count() == 1
+
+    # 3. Opening keyboard on live stream auto-switches HUD touch mode to Chạm thẳng (temporary)
+    assert "Chạm thẳng" in (page.locator("#hud-touch-label").text_content() or "")
+    # Cursor keeps legible optical screen size even when zoomed >= 2x
+    cursor_px = page.evaluate(
+        """() => {
+            const vp = document.getElementById('screen-viewport');
+            const cur = document.getElementById('local-cursor');
+            const vpM = (vp?.style.transform || '').match(/scale\\(([-\\d.]+)\\)/);
+            const curM = (cur?.style.transform || '').match(/scale\\(([-\\d.]+)\\)/);
+            const vpS = vpM ? Number(vpM[1]) : 1;
+            const curS = curM ? Number(curM[1]) : 1;
+            return 18 * vpS * curS;
+        }"""
+    )
+    assert cursor_px >= 19.0, f"Cursor too small on screen: {cursor_px:.2f}px"
+
+    # Closing keyboard restores saved Di chuột mode
+    page.locator("#kb-close-btn").click()
+    page.wait_for_timeout(120)
+    assert "Di chuột" in (page.locator("#hud-touch-label").text_content() or "")
+
+    # 4. JPEG fallback shows actionable relay/quality alert card with low-quality switch
+    page.locator("#stream-badge").click()
+    assert page.locator("#relay-latency-alert-advanced").is_visible()
+    page.locator("#btn-switch-low-quality-advanced").click()
+    assert not page.locator("#btn-switch-low-quality-advanced").is_visible()

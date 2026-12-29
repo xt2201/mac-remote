@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { Mic, SendHorizontal, X } from "lucide-react";
+import { ArrowLeftRight, Mic, SendHorizontal, X } from "lucide-react";
 import { computeLiveDiff } from "../../core/liveDiff";
 import type { ModKey, ServerMessage } from "../../core/protocol";
 import { useServices } from "../../services/ServicesContext";
@@ -42,7 +42,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
   const state = useAppState();
   const stateRef = useAppStateRef();
   const dispatch = useAppDispatch();
-  const { sendControl, dictation, registerFocusHintHandler } = useServices();
+  const { sendControl, dictation, registerFocusHintHandler, stream } = useServices();
 
   const inputRef = useRef<HTMLInputElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
@@ -198,6 +198,8 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
       const offset = vv ? Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop))) : 0;
       setBottomOffset(offset);
       document.documentElement.style.setProperty("--kb-bottom-offset", `${offset}px`);
+      document.body.classList.toggle("kb-ios-active", stateRef.current.keyboardOpen && offset > 100);
+      if (stateRef.current.keyboardOpen) stream.recenterIfZoomed();
     };
     updateOffset();
     const vv = window.visualViewport;
@@ -206,8 +208,36 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
     return () => {
       vv?.removeEventListener("resize", updateOffset);
       vv?.removeEventListener("scroll", updateOffset);
+      document.body.classList.remove("kb-ios-active");
     };
-  }, []);
+  }, [stateRef, stream]);
+
+  // Measure actual KeyboardDrawer height so .app-shell shrinks cleanly above it (no dead black gap).
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!state.keyboardOpen) {
+      root.style.setProperty("--kb-drawer-height", "0px");
+      document.body.classList.remove("kb-ios-active");
+      return;
+    }
+    const el = drawerRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      root.style.setProperty("--kb-drawer-height", `${h}px`);
+      stream.recenterIfZoomed();
+    };
+    syncHeight();
+    const vv = window.visualViewport;
+    const offset = vv ? Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop))) : 0;
+    document.body.classList.toggle("kb-ios-active", offset > 100);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+    };
+  }, [state.keyboardOpen, stream]);
 
   // Register daemon focus_hint handler (P0: always mask secure input regardless of autoKeyboard).
   useEffect(() => {
@@ -273,11 +303,12 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
     }
   }, [state.keyboardOpen, cancelLiveTimer, dispatch, hasNonShiftMod, resetLiveBuffer, stateRef, syncLiveDiff, value]);
 
-  // Cleanup timer and body class on unmount.
+  // Cleanup timer, layout vars, and body classes on unmount.
   useEffect(() => {
     return () => {
       cancelLiveTimer();
-      document.body.classList.remove("kb-open");
+      document.body.classList.remove("kb-open", "kb-ios-active");
+      document.documentElement.style.setProperty("--kb-drawer-height", "0px");
     };
   }, [cancelLiveTimer]);
 
@@ -445,12 +476,17 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
           type="button"
           aria-pressed={isLive}
           title={isLive ? "Gõ thẳng sang Mac" : "Soạn rồi gửi"}
-          aria-label={isLive ? "Trực tiếp — gõ thẳng sang Mac" : "Soạn — soạn rồi gửi"}
+          aria-label={
+            isLive
+              ? "Đang ở chế độ Trực tiếp — chạm để chuyển sang Soạn"
+              : "Đang ở chế độ Soạn — chạm để chuyển sang Trực tiếp"
+          }
           onPointerDown={(e) => e.preventDefault()}
           onMouseDown={(e) => e.preventDefault()}
           onClick={toggleMode}
         >
-          {isLive ? "Trực tiếp" : "Soạn"}
+          <ArrowLeftRight size={13} strokeWidth={1.75} aria-hidden="true" />
+          <span>{isLive ? "Trực tiếp" : "Soạn"}</span>
         </button>
 
         <div className="kb-input-pill">

@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and SemV
 
 ## [Unreleased]
 ### Fixed
+- **Khắc phục 7 vấn đề UX/UI thực tế trên iPhone PWA:**
+  - **Khóa outer page zoom (`frontend/index.html`):** khôi phục `maximum-scale=1.0, user-scalable=no` vì app có pinch-zoom riêng cho màn hình Mac; chặn triệt để lỗi iOS tự phóng nhẹ outer viewport làm cắt mép phải ~20px (`2.6x v`, nút `X`, `⇧`, `↵`).
+  - **Chống mảng đen chết 40% khi `kb-open` (`KeyboardDrawer.tsx`, `glass.css`, `StreamController.ts`):** đo `--kb-drawer-height` bằng `ResizeObserver` để `.app-shell` thu gọn vừa khít phía trên `KeyboardDrawer` và gọi `recenterIfZoomed()`; thêm cờ `body.kb-ios-active` (`visualViewport` offset > 100px) để khi bàn phím iOS hạ xuống ở portrait, mini-trackpad hiện lại gọn gàng ngay phía trên `KeyboardDrawer`.
+  - **Đồng nhất chiều cao quang học HUD (`ScreenStage.tsx`, `glass.css`):** tạo `.hud-pill-btn` (khung chạm thật `≥ 44×44px`) + `.hud-pill-face` (`32px`) đồng đều cho `#stream-badge`, `#btn-hud-touch-mode`, `#btn-zoom-reset`, và `#btn-retry-webrtc`.
+  - **Tự chuyển tạm sang `Chạm thẳng` khi mở bàn phím (`ScreenStage.tsx`, `App.tsx`, `reducer.ts`, `types.ts`):** thêm `kbTouchOverride` (không ghi đè `mr_screen_touch_mode` đã lưu) để đặt con trỏ trực tiếp vào đúng chữ khi sửa văn bản; đóng bàn phím tự quay lại `Di chuột`.
+  - **Kích thước tối thiểu cho con trỏ (`StreamController.ts`, `ScreenStage.tsx`):** đảm bảo con trỏ hiển thị trên iPhone luôn đạt tối thiểu `20–22px` quang học bất kể mức zoom, tăng `strokeWidth` SVG lên `1.8`.
+  - **Chấm dứt telemetry "ngõ cụt" (`ScreenStage.tsx`, `DisplaySheet.tsx`, `glass.css`):** thêm chevron chỉ báo chạm được và viền cảnh báo trên `#stream-badge`; hiện hộp cảnh báo `.relay-alert-card` kèm nút 1 chạm **Chuyển sang Tiết kiệm** khi RTT `≥ 300ms` hoặc đang chạy chế độ tương thích JPEG.
+  - **Làm rõ nút chuyển chế độ `Soạn` / `Trực tiếp` (`KeyboardDrawer.tsx`):** thêm icon `ArrowLeftRight` để thể hiện rõ đây là nút toggle mode.
 - **Khôi phục hiển thị con trỏ trên màn hình Mac khi xem stream (P0):**
   - Xoá class `hidden` viết cứng khỏi `#local-cursor` trong `ScreenStage.tsx` (chỉ giữ điều kiện `(!state.cursorVisible || !live) && "hidden"`).
   - Xoá `this.dom.cursor?.classList.add("hidden")` trong `StreamController.ts` (`stop()`) để React là nguồn sự thật duy nhất khi stream dừng/chạy lại.
