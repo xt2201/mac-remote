@@ -2,8 +2,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppProvider } from "./state/AppContext";
 import { App } from "./App";
-import "./styles/theme/theme.css";
-import "./styles/theme/tokens.css";
+import "./styles/app.css";
+import "./styles/glass.css";
 
 const rootEl = document.getElementById("root");
 if (rootEl) {
