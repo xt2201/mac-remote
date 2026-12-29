@@ -1,21 +1,24 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { SplitMode } from "../../core/protocol";
+import { useI18n } from "../../i18n";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState } from "../../state/AppContext";
 import { cn } from "../ui/cn";
 
 const ORDER: readonly SplitMode[] = ["balanced", "screen", "full"];
-const SPLIT_LABELS: Record<SplitMode, string> = {
-  balanced: "Cân bằng",
-  screen: "Ưu tiên màn hình",
-  full: "Toàn màn hình",
-};
 const SPLIT_HINT_KEY = "mr_split_hint_seen";
 
 export function SplitHandle() {
   const { splitMode } = useAppState();
   const dispatch = useAppDispatch();
   const { stream } = useServices();
+  const { t } = useI18n();
+
+  const splitLabels: Record<SplitMode, string> = {
+    balanced: t("splitBalanced"),
+    screen: t("splitScreen"),
+    full: t("splitFull"),
+  };
 
   const [dragging, setDragging] = useState(false);
   const [previewMode, setPreviewMode] = useState<SplitMode | null>(null);
@@ -97,7 +100,7 @@ export function SplitHandle() {
     }
   };
 
-  const activeLabel = SPLIT_LABELS[previewMode ?? splitMode];
+  const activeLabel = splitLabels[previewMode ?? splitMode];
 
   return (
     <div
@@ -105,7 +108,7 @@ export function SplitHandle() {
       className={cn("split-handle", dragging && "is-dragging")}
       role="separator"
       aria-orientation="horizontal"
-      aria-label="Kéo hoặc chạm đúp để chia màn hình và trackpad"
+      aria-label={t("splitAria")}
       aria-valuemin={0}
       aria-valuemax={2}
       aria-valuenow={curIdx}
@@ -120,11 +123,11 @@ export function SplitHandle() {
       <span className="split-grip" aria-hidden="true" />
       {(dragging && previewMode) ? (
         <span className="split-cue" aria-hidden="true">
-          {SPLIT_LABELS[previewMode]}
+          {splitLabels[previewMode]}
         </span>
       ) : showOnceCue ? (
         <span className="split-cue is-once" aria-hidden="true">
-          Kéo hoặc chạm đúp để đổi tỉ lệ
+          {t("splitHint")}
         </span>
       ) : null}
     </div>

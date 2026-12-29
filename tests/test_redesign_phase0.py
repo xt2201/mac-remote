@@ -73,10 +73,12 @@ def test_bug6_trackpad_uses_theme_token_without_dark_gradient() -> None:
 
 def test_bug7_touch_mode_buttons_unified_labels_and_active_state() -> None:
     disp = _read(DISP_TSX)
+    vi_dict = _read(ROOT / "frontend" / "src" / "i18n" / "vi.ts")
     assert 'id="btn-touch-direct"' in disp and 'id="btn-touch-trackpad"' in disp
     assert "aria-pressed={isDirect}" in disp
     assert "aria-pressed={!isDirect}" in disp
-    assert "Chạm thẳng" in disp and "Di chuột" in disp
+    assert 't("touchDirect")' in disp and 't("touchTrackpad")' in disp
+    assert "Chạm thẳng" in vi_dict and "Di chuột" in vi_dict
 
 
 def test_default_theme_is_system() -> None:

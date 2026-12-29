@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Laptop } from "lucide-react";
 import { translateServerError } from "../../core/protocol";
+import { useI18n } from "../../i18n";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState } from "../../state/AppContext";
 import { cn } from "../ui/cn";
@@ -11,6 +12,7 @@ export function PairModal() {
   const state = useAppState();
   const dispatch = useAppDispatch();
   const { pairWithToken } = useServices();
+  const { t } = useI18n();
 
   const open = state.activeModal === "pair";
   const otpInputRef = useRef<HTMLInputElement>(null);
@@ -45,16 +47,14 @@ export function PairModal() {
           detail?: string;
         };
         if (!resp.ok || !data.token) {
-          setError(
-            translateServerError(data.detail || "Mã PIN 6 số không đúng hoặc chưa cài trên Mac"),
-          );
+          setError(translateServerError(data.detail || t("pairPinInvalid")));
           return;
         }
         await pairWithToken(data.token);
-        dispatch({ type: "SHOW_HUD", text: "Đã ghép nối thành công" });
+        dispatch({ type: "SHOW_HUD", text: t("pairSuccess") });
       } catch (err) {
         console.warn("[pair] Exchange failed:", (err as Error)?.name ?? "unknown");
-        setError("Không kết nối được tới Mac");
+        setError(t("pairConnectFailed"));
       } finally {
         setSubmitting(false);
       }
@@ -66,7 +66,7 @@ export function PairModal() {
       return;
     }
 
-    setError("Nhập đủ 6 số PIN hoặc dán mã xác thực.");
+    setError(t("pairNeedInput"));
   };
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
@@ -86,10 +86,12 @@ export function PairModal() {
         <div className="modal-hero-icon">
           <Laptop size={24} strokeWidth={1.55} aria-hidden="true" />
         </div>
-        <h2 id="modal-pair-title">Ghép nối MacRemote</h2>
+        <h2 id="modal-pair-title">{t("pairTitle")}</h2>
         <p>
-          Quét mã <strong>QR</strong> từ app MacRemote trên Mac, hoặc nhập{" "}
-          <strong>mã PIN 6 số</strong>.
+          {t("pairBodyLead")}
+          <strong>QR</strong>
+          {t("pairBodyMid")}
+          <strong>{t("pairBodyPin")}</strong>.
         </p>
         <OtpInput
           id="input-pair-code"
@@ -104,7 +106,7 @@ export function PairModal() {
           {error}
         </div>
         <details id="pair-token-details" className="pair-details">
-          <summary>Cách khác</summary>
+          <summary>{t("pairOtherOption")}</summary>
           <div className="form-row">
             <input
               type="text"
@@ -116,14 +118,14 @@ export function PairModal() {
               aria-hidden="true"
               tabIndex={-1}
             />
-            <label htmlFor="input-token">Mã xác thực (Face ID / iCloud Keychain)</label>
+            <label htmlFor="input-token">{t("pairTokenLabel")}</label>
             <input
               id="input-token"
               className="ui-input"
               name="password"
               type="password"
               autoComplete="current-password"
-              placeholder="Dán mã xác thực"
+              placeholder={t("pairTokenPlaceholder")}
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
             />
@@ -136,7 +138,7 @@ export function PairModal() {
             type="button"
             onClick={() => dispatch({ type: "CLOSE_MODAL" })}
           >
-            Đóng
+            {t("close")}
           </button>
           <button
             id="btn-pair-submit"
@@ -144,7 +146,7 @@ export function PairModal() {
             type="submit"
             disabled={submitting}
           >
-            Kết nối
+            {t("pairConnectBtn")}
           </button>
         </div>
       </form>
