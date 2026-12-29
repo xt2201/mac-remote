@@ -288,6 +288,46 @@ class ShortcutsController:
             self._save_atomic_locked()
             self.reload()
 
+    def reorder(self, ids: list[str]) -> list[dict[str, Any]]:
+        """Atomically reassign sequential order (0..N-1) and persist once."""
+        with self._lock:
+            if not ids:
+                raise ValueError("ids list must not be empty")
+            seen: set[str] = set()
+            ordered_ids: list[str] = []
+            for raw_id in ids:
+                sid = str(raw_id).strip()
+                if not sid or sid in seen:
+                    continue
+                if sid not in self._entries:
+                    raise KeyError(sid)
+                seen.add(sid)
+                ordered_ids.append(sid)
+            # Keep any omitted entries at the end in their previous relative order.
+            for entry in self._sorted_entries_locked():
+                if entry.id not in seen:
+                    ordered_ids.append(entry.id)
+            for idx, sid in enumerate(ordered_ids):
+                e = self._entries[sid]
+                self._entries[sid] = ShortcutEntry(
+                    id=e.id,
+                    label=e.label,
+                    icon=e.icon,
+                    group=e.group,
+                    type=e.type,
+                    target=e.target,
+                    key=e.key,
+                    mods=e.mods,
+                    argv=e.argv,
+                    pinned=e.pinned,
+                    order=idx,
+                )
+            self._save_atomic_locked()
+            self.reload()
+            return [
+                entry.public_dict(include_argv=False) for entry in self._sorted_entries_locked()
+            ]
+
     @staticmethod
     def _validate_type_fields(stype: str, *, target: str, key: str) -> None:
         if stype in ("app", "shortcut") and not target:

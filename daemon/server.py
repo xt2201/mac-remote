@@ -38,6 +38,7 @@ from daemon.config import (
     WS_AUTH_TIMEOUT_SEC,
     Settings,
     load_settings,
+    save_auto_privacy_to_env,
     save_pin_hash_to_env,
     save_token_to_env,
 )
@@ -124,6 +125,15 @@ class ShortcutUpdateRequest(BaseModel):
     order: int | None = None
 
 
+class ShortcutReorderRequest(BaseModel):
+    ids: list[str] = Field(..., min_length=1, max_length=256)
+
+
+class AutoPrivacyRequest(BaseModel):
+    auto_privacy: bool | None = None
+    auto_mute: bool | None = None
+
+
 class PowerActionRequest(BaseModel):
     action: str
 
@@ -195,22 +205,34 @@ def _infer_device_label(user_agent: str) -> str:
 
 
 class ActiveSession:
-    def __init__(self, session_id: str, ws: WebSocket, kind: str, device: str) -> None:
+    """Logical device session deduplicating /ws, /ws/screen, and WebRTC channels."""
+
+    def __init__(self, session_id: str, ip: str, device: str, *, is_local: bool) -> None:
         self.session_id = session_id
-        self.ws = ws
-        self.kind = kind
+        self.ip = ip
         self.device = device
+        self.is_local = is_local
+        self.channels: set[str] = set()
+        self.websockets: dict[WebSocket, str] = {}
         self.connected_at = int(time.time())
         self.rtt_ms: int = 0
+
+    @property
+    def kind(self) -> str:
+        if "screen" in self.channels or "webrtc" in self.channels:
+            return "screen"
+        return "control"
 
     def public_dict(self, stream_mode: str) -> dict[str, Any]:
         return {
             "id": self.session_id,
             "kind": self.kind,
             "device": self.device,
+            "channels": sorted(self.channels),
             "connected_at": self.connected_at,
             "stream_mode": stream_mode,
             "rtt_ms": self.rtt_ms,
+            "is_local": self.is_local,
         }
 
 
@@ -218,6 +240,9 @@ class AppState:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.token: str = settings.token
+        self.auto_privacy: bool = settings.auto_privacy
+        self.auto_mute: bool = settings.auto_mute
+        self._had_active_clients: bool = False
         self.input_ctrl = InputController(dry_run=settings.dry_run)
         self.power_ctrl = PowerController(dry_run=settings.dry_run)
         self.shortcuts_ctrl = ShortcutsController(
@@ -245,18 +270,94 @@ class AppState:
         self.typing_lock = asyncio.Lock()
         self.control_clients: int = 0
         self.sessions: dict[str, ActiveSession] = {}
+        self._device_session_ids: dict[tuple[str, str], str] = {}
         self.last_remote_move_ts: float = 0.0
         self.last_trace: dict[str, Any] | None = None
         self._ts_cache: tuple[float, dict[str, str]] = (0.0, {"path": "unknown"})
 
+    def get_or_create_session(self, ip: str, device: str, *, is_local: bool) -> ActiveSession:
+        key = (ip, device)
+        sid = self._device_session_ids.get(key)
+        if sid is not None and sid in self.sessions:
+            return self.sessions[sid]
+        sid = secrets.token_hex(6)
+        sess = ActiveSession(session_id=sid, ip=ip, device=device, is_local=is_local)
+        self.sessions[sid] = sess
+        self._device_session_ids[key] = sid
+        return sess
+
+    def register_ws_session(
+        self, ws: WebSocket, channel: str, *, ip: str, device: str, is_local: bool
+    ) -> ActiveSession:
+        sess = self.get_or_create_session(ip, device, is_local=is_local)
+        sess.channels.add(channel)
+        sess.websockets[ws] = channel
+        return sess
+
+    def unregister_ws_session(self, session_id: str, ws: WebSocket, channel: str) -> None:
+        sess = self.sessions.get(session_id)
+        if sess is None:
+            return
+        sess.websockets.pop(ws, None)
+        if channel not in sess.websockets.values():
+            sess.channels.discard(channel)
+        if not sess.websockets and "webrtc" not in sess.channels:
+            self._remove_session_record(session_id)
+
+    def unregister_webrtc_channel(self, session_id: str) -> None:
+        sess = self.sessions.get(session_id)
+        if sess is None:
+            return
+        sess.channels.discard("webrtc")
+        if not sess.websockets and "webrtc" not in sess.channels:
+            self._remove_session_record(session_id)
+
+    def _remove_session_record(self, session_id: str) -> None:
+        sess = self.sessions.pop(session_id, None)
+        if sess is not None:
+            key = (sess.ip, sess.device)
+            if self._device_session_ids.get(key) == session_id:
+                self._device_session_ids.pop(key, None)
+
+    async def on_client_connected(self) -> None:
+        if self._had_active_clients:
+            return
+        self._had_active_clients = True
+        if self.auto_privacy and not self.screen_ctrl.privacy_dim_active:
+            await self.screen_ctrl.update_options(privacy_dim=True)
+        if self.auto_mute and not self.screen_ctrl.mute_mac_active:
+            await self.screen_ctrl.update_options(mute_mac=True)
+
+    async def on_client_disconnected(self) -> None:
+        if self.control_clients == 0 and self.screen_ctrl.streaming_clients == 0:
+            self._had_active_clients = False
+            await self.screen_ctrl.restore_environment()
+
+    async def disconnect_session(self, session_id: str) -> bool:
+        sess = self.sessions.get(session_id)
+        if sess is None:
+            return False
+        for ws in list(sess.websockets):
+            with contextlib.suppress(Exception):
+                await ws.close(code=1008, reason="disconnected_by_owner")
+        await self.screen_ctrl.close_peer_connections(session_id)
+        self._remove_session_record(session_id)
+        if not self.sessions:
+            self._had_active_clients = False
+            await self.screen_ctrl.restore_environment()
+        return True
+
     async def disconnect_all_sessions(self) -> int:
         targets = list(self.sessions.values())
-        count = 0
+        count = len(targets)
         for sess in targets:
-            with contextlib.suppress(Exception):
-                await sess.ws.close(code=1008, reason="disconnected_by_owner")
-                count += 1
+            for ws in list(sess.websockets):
+                with contextlib.suppress(Exception):
+                    await ws.close(code=1008, reason="disconnected_by_owner")
         self.sessions.clear()
+        self._device_session_ids.clear()
+        await self.screen_ctrl.close_peer_connections(None)
+        self._had_active_clients = False
         await self.screen_ctrl.restore_environment()
         return count
 
@@ -309,7 +410,7 @@ def _client_ip(request_or_ws: Request | WebSocket) -> str:
 _PROXY_HEADERS = ("x-forwarded-for", "forwarded", "tailscale-user-login", "x-real-ip")
 
 
-def _is_loopback_request(request: Request) -> bool:
+def _is_loopback_request(request: Request | WebSocket) -> bool:
     ip = _client_ip(request)
     if ip not in ("127.0.0.1", "::1", "testclient"):
         return False
@@ -450,6 +551,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "streaming_clients": state.screen_ctrl.streaming_clients,
             "privacy_dim_active": state.screen_ctrl.privacy_dim_active,
             "mute_mac_active": state.screen_ctrl.mute_mac_active,
+            "auto_privacy": state.auto_privacy,
+            "auto_mute": state.auto_mute,
             "pin_configured": bool(state.pin_hash),
             "features": {
                 "unlock": cfg.enable_unlock,
@@ -577,7 +680,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return None
 
     @app.post("/api/webrtc/offer", dependencies=[Depends(require_auth)])
-    async def api_webrtc_offer(body: WebRTCOfferRequest) -> dict[str, str]:
+    async def api_webrtc_offer(request: Request, body: WebRTCOfferRequest) -> dict[str, str]:
         # Never log body.sdp!
         logger.info(
             "WebRTC offer received display_id=%d quality=%s audio=%s",
@@ -602,6 +705,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if valid_ids and body.display_id not in valid_ids:
             logger.warning("Refused WebRTC offer: unknown display_id=%d", body.display_id)
             raise HTTPException(status_code=404, detail="Display not found")
+        ip = _client_ip(request)
+        device = _infer_device_label(request.headers.get("user-agent", ""))
+        sess = state.get_or_create_session(ip, device, is_local=_is_loopback_request(request))
+        sess.channels.add("webrtc")
+        await state.on_client_connected()
         try:
             return await state.screen_ctrl.create_webrtc_answer(
                 sdp=body.sdp,
@@ -610,9 +718,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 quality=body.quality,
                 audio=body.audio,
                 show_cursor=body.show_cursor,
+                session_id=sess.session_id,
                 on_control_msg=_handle_fast_control,
+                on_closed=lambda sid=sess.session_id: state.unregister_webrtc_channel(sid),
             )
         except Exception as exc:
+            state.unregister_webrtc_channel(sess.session_id)
             logger.warning("WebRTC negotiation error: %s", type(exc).__name__)
             raise HTTPException(status_code=503, detail="WebRTC unavailable") from exc
 
@@ -625,6 +736,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             mute_mac=body.mute_mac,
             show_cursor=body.show_cursor,
         )
+
+    @app.post("/api/privacy/auto", dependencies=[Depends(require_auth)])
+    async def api_privacy_auto(body: AutoPrivacyRequest) -> dict[str, Any]:
+        if body.auto_privacy is not None:
+            state.auto_privacy = bool(body.auto_privacy)
+        if body.auto_mute is not None:
+            state.auto_mute = bool(body.auto_mute)
+        await asyncio.to_thread(
+            save_auto_privacy_to_env,
+            cfg.env_path,
+            auto_privacy=body.auto_privacy,
+            auto_mute=body.auto_mute,
+        )
+        return {
+            "ok": True,
+            "auto_privacy": state.auto_privacy,
+            "auto_mute": state.auto_mute,
+        }
 
     @app.get("/api/shortcuts", dependencies=[Depends(require_auth)])
     async def api_shortcuts(request: Request) -> dict[str, Any]:
@@ -669,6 +798,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post(
+        "/api/shortcuts/reorder",
+        dependencies=[Depends(require_auth), Depends(require_loopback)],
+    )
+    async def api_shortcuts_reorder(body: ShortcutReorderRequest) -> dict[str, Any]:
+        try:
+            reordered = await asyncio.to_thread(state.shortcuts_ctrl.reorder, body.ids)
+            return {"ok": True, "shortcuts": reordered}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"Shortcut not found: {exc}") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.delete(
         "/api/shortcuts/{shortcut_id}",
         dependencies=[Depends(require_auth), Depends(require_loopback)],
@@ -684,6 +826,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def api_sessions() -> dict[str, Any]:
         stream_mode = state.screen_ctrl.active_mode
         return {"sessions": [s.public_dict(stream_mode) for s in list(state.sessions.values())]}
+
+    @app.delete("/api/sessions/{session_id}", dependencies=[Depends(require_auth)])
+    async def api_sessions_disconnect_one(session_id: str) -> dict[str, Any]:
+        ok = await state.disconnect_session(session_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Session not found")
+        logger.info("Disconnected session id=%s on request", session_id)
+        return {"ok": True, "id": session_id}
 
     @app.post("/api/sessions/disconnect-all", dependencies=[Depends(require_auth)])
     async def api_sessions_disconnect_all() -> dict[str, Any]:
@@ -796,15 +946,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth_msg = await _authenticate_ws(ws)
         if auth_msg is None:
             return
-        session_id = secrets.token_hex(6)
-        session = ActiveSession(
-            session_id=session_id,
-            ws=ws,
-            kind="control",
+        session = state.register_ws_session(
+            ws,
+            "control",
+            ip=_client_ip(ws),
             device=_infer_device_label(ws.headers.get("user-agent", "")),
+            is_local=_is_loopback_request(ws),
         )
-        state.sessions[session_id] = session
+        session_id = session.session_id
         state.control_clients += 1
+        await state.on_client_connected()
         await ws.send_json({"t": "auth_ok", "protocol": cfg.protocol, "version": cfg.version})
         # Push initial authoritative Mac cursor position & shape immediately on connect.
         last_shape_id: list[str] = [""]
@@ -962,10 +1113,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await watch_task
             state.input_ctrl.release_all()
-            state.sessions.pop(session_id, None)
+            state.unregister_ws_session(session_id, ws, "control")
             state.control_clients = max(0, state.control_clients - 1)
-            if state.control_clients == 0 and state.screen_ctrl.streaming_clients == 0:
-                await state.screen_ctrl.restore_environment()
+            await state.on_client_disconnected()
 
     # --- Binary JPEG Fallback WebSocket (/ws/screen) ---
 
@@ -995,14 +1145,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await ws.close(code=1008, reason="no_permission")
             return
 
-        session_id = secrets.token_hex(6)
-        session = ActiveSession(
-            session_id=session_id,
-            ws=ws,
-            kind="screen",
+        session = state.register_ws_session(
+            ws,
+            "screen",
+            ip=_client_ip(ws),
             device=_infer_device_label(ws.headers.get("user-agent", "")),
+            is_local=_is_loopback_request(ws),
         )
-        state.sessions[session_id] = session
+        session_id = session.session_id
+        await state.on_client_connected()
         await ws.send_json(
             {"t": "auth_ok", "protocol": cfg.protocol, "mode": "jpeg", "frame_hdr": use_hdr}
         )
@@ -1133,9 +1284,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for t in (recv_task, send_task, meta_task):
                 if not t.done():
                     t.cancel()
-            state.sessions.pop(session_id, None)
+            state.unregister_ws_session(session_id, ws, "screen")
             state.screen_ctrl.remove_event_listener(_on_helper_event)
             await state.screen_ctrl.unsubscribe_jpeg(frame_ev)
+            await state.on_client_disconnected()
 
     # --- Static PWA files ---
 

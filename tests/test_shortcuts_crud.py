@@ -127,6 +127,47 @@ def test_shortcuts_crud_atomic_and_ordering(tmp_path: Path) -> None:
     assert "open_music" not in ids
 
 
+def test_shortcuts_atomic_reorder_persists_after_reload(tmp_path: Path) -> None:
+    client, sc_path, _env = _make_client(tmp_path)
+    r = client.post(
+        "/api/shortcuts",
+        headers=_auth(),
+        json={
+            "id": "mo_nhac_1234",
+            "label": "Mở Nhạc",
+            "icon": "music",
+            "group": "Phương tiện",
+            "type": "app",
+            "target": "Music",
+            "pinned": True,
+        },
+    )
+    assert r.status_code == 200, r.text
+
+    new_order = ["mo_nhac_1234", "vol_mute_toggle", "open_finder"]
+    reord = client.post(
+        "/api/shortcuts/reorder",
+        headers=_auth(),
+        json={"ids": new_order},
+    )
+    assert reord.status_code == 200, reord.text
+    assert [s["id"] for s in reord.json()["shortcuts"]] == new_order
+    assert [s["order"] for s in reord.json()["shortcuts"]] == [0, 1, 2]
+
+    # Verify persisted cleanly on disk (no temp file left behind)
+    assert not sc_path.with_suffix(".json.tmp").exists()
+    on_disk = json.loads(sc_path.read_text(encoding="utf-8"))["shortcuts"]
+    assert [s["id"] for s in on_disk] == new_order
+
+    # Verify proxied Tailscale request is rejected from reorder
+    blocked = client.post(
+        "/api/shortcuts/reorder",
+        headers={**_auth(), "X-Forwarded-For": "100.64.0.2"},
+        json={"ids": list(reversed(new_order))},
+    )
+    assert blocked.status_code == 403
+
+
 def test_shortcuts_forbid_command_creation_and_argv_tampering(tmp_path: Path) -> None:
     client, _sc, _env = _make_client(tmp_path)
 

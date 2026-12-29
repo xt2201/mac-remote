@@ -126,6 +126,19 @@ def save_token_to_env(env_path: Path, token: str) -> None:
     _set_env_value(env_path, "MAC_REMOTE_TOKEN", token)
 
 
+def save_auto_privacy_to_env(
+    env_path: Path,
+    *,
+    auto_privacy: bool | None = None,
+    auto_mute: bool | None = None,
+) -> None:
+    """Persist auto-privacy flags in a .env file while preserving mode 600."""
+    if auto_privacy is not None:
+        _set_env_value(env_path, "MAC_REMOTE_AUTO_PRIVACY", "1" if auto_privacy else "0")
+    if auto_mute is not None:
+        _set_env_value(env_path, "MAC_REMOTE_AUTO_MUTE", "1" if auto_mute else "0")
+
+
 def _set_env_value(env_path: Path, key: str, value: str) -> None:
     env_path.parent.mkdir(parents=True, exist_ok=True)
     prefix = f"{key}="
@@ -157,6 +170,8 @@ class Settings:
     enable_keep_quiet: bool = True
     enable_audio: bool = True
     enable_watch: bool = False
+    auto_privacy: bool = False
+    auto_mute: bool = False
     helper_path: Path = HELPER_BINARY
     shortcuts_path: Path = SHORTCUTS_FILE
     env_path: Path = ENV_FILE
@@ -196,6 +211,8 @@ def load_settings(*, load_env_file: bool = True) -> Settings:
         enable_keep_quiet=_parse_bool(os.getenv("ENABLE_KEEP_QUIET"), default=True),
         enable_audio=_parse_bool(os.getenv("ENABLE_AUDIO"), default=True),
         enable_watch=_parse_bool(os.getenv("ENABLE_WATCH"), default=False),
+        auto_privacy=_parse_bool(os.getenv("MAC_REMOTE_AUTO_PRIVACY"), default=False),
+        auto_mute=_parse_bool(os.getenv("MAC_REMOTE_AUTO_MUTE"), default=False),
         helper_path=Path(helper_override) if helper_override else HELPER_BINARY,
         shortcuts_path=Path(shortcuts_override) if shortcuts_override else SHORTCUTS_FILE,
         env_path=ENV_FILE,
