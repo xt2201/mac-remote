@@ -1,0 +1,384 @@
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, LockOpen, Play, Pointer } from "lucide-react";
+import { GestureEngine } from "../../services/GestureEngine";
+import { useServices } from "../../services/ServicesContext";
+import { useAppDispatch, useAppState, useAppStateRef } from "../../state/AppContext";
+import { getActiveMods } from "../../state/reducer";
+import { cn } from "../ui/cn";
+
+export function ScreenStage() {
+  const state = useAppState();
+  const stateRef = useAppStateRef();
+  const dispatch = useAppDispatch();
+  const { stream, metrics, placeholder, sendControl, notifyTapClick, rippleSeq } = useServices();
+
+  const stageRef = useRef<HTMLElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const jpegRef = useRef<HTMLImageElement>(null);
+  const cursorRef = useRef<HTMLDivElement>(null);
+  const cursorImgRef = useRef<HTMLImageElement>(null);
+  const cursorSvgRef = useRef<SVGSVGElement>(null);
+  const zoomBtnRef = useRef<HTMLButtonElement>(null);
+  const rippleRef = useRef<HTMLDivElement>(null);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heldRef = useRef(false);
+
+  const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
+
+  // Bind DOM refs into StreamController and attach screen GestureEngine once.
+  useEffect(() => {
+    stream.bindDom({
+      stage: stageRef.current,
+      viewport: viewportRef.current,
+      video: videoRef.current,
+      jpeg: jpegRef.current,
+      cursor: cursorRef.current,
+      cursorImg: cursorImgRef.current,
+      cursorSvg: cursorSvgRef.current,
+      zoomBtn: zoomBtnRef.current,
+    });
+
+    const engine = new GestureEngine({
+      element: stageRef.current,
+      surface: "screen",
+      send: (payload) => {
+        if (!stream.active) return false;
+        if (payload.t === "move" || payload.t === "scroll") {
+          return stream.sendFastMove({ ...payload, c: Math.round(performance.now()) }, { reliable: Boolean(payload._reliable) });
+        }
+        if (payload.t === "move_abs") {
+          return stream.sendFastMove(payload);
+        }
+        if (payload.t === "click" || payload.t === "gesture" || payload.t === "key") {
+          stream.noteInteraction();
+        }
+        return sendControl(payload);
+      },
+      onHud: (text, opts) => dispatch({ type: "SHOW_HUD", text, isError: opts?.isError }),
+      onTapClick: (btn) => notifyTapClick(btn),
+      getScreenBox: () => stream.getScreenBox(),
+      getZoomState: () => stream.getZoomState(),
+      getTouchMode: () => stateRef.current.screenTouchMode,
+      getConnected: () => stateRef.current.connState === "online",
+      getDragging: () => stateRef.current.dragging,
+      setDragging: (active) => dispatch({ type: "PATCH", patch: { dragging: active } }),
+      getMods: () => getActiveMods(stateRef.current),
+      consumeMods: () => dispatch({ type: "CONSUME_ONESHOT_MODS" }),
+      getProfile: () => stateRef.current.trackpadProfile,
+      getSettings: () => ({
+        sensitivity: stateRef.current.sensitivity,
+        naturalScroll: stateRef.current.naturalScroll,
+        gestureFingers: stateRef.current.gestureFingers,
+      }),
+      onZoomChange: (p) => stream.applyPinch(p),
+      onZoomEnd: () => stream.endPinch(),
+      onZoomToggle: (mid) => stream.toggleQuickZoom(mid),
+      onPanChange: ({ dx, dy }) => stream.panBy(dx, dy),
+    });
+
+    return () => engine.destroy();
+  }, [stream, sendControl, dispatch, stateRef, notifyTapClick]);
+
+  // Trigger click ripple animation cleanly without hacks.
+  useEffect(() => {
+    if (rippleSeq === 0 || !rippleRef.current || !viewportRef.current || !stream.active) return;
+    const rect = viewportRef.current.getBoundingClientRect();
+    const el = rippleRef.current;
+    el.style.setProperty("--rx", `${(stream.cursorNx * rect.width).toFixed(1)}px`);
+    el.style.setProperty("--ry", `${(stream.cursorNy * rect.height).toFixed(1)}px`);
+    el.classList.remove("show");
+    void el.offsetWidth;
+    el.classList.add("show");
+  }, [rippleSeq, stream]);
+
+  const live = state.streamState === "webrtc" || state.streamState === "jpeg";
+  const rtt = state.rttMs ?? metrics.moveRttMs;
+  const qualityWarn = state.streamState === "jpeg" || (rtt !== null && rtt >= 60);
+  const qualityBad = state.connState === "reconnecting" || (rtt !== null && rtt >= 150);
+  const pillText =
+    state.connState === "reconnecting"
+      ? "Đang nối lại"
+      : state.streamState === "jpeg"
+        ? "Tương thích"
+        : rtt && rtt > 0
+          ? `${rtt} ms`
+          : "Đang xem";
+
+  const showRetry =
+    stream.active &&
+    ((state.streamState === "jpeg" && state.transport !== "jpeg") || state.streamState === "error");
+
+  const isDirect = state.screenTouchMode !== "trackpad";
+
+  const statusData = state.statusData;
+  const missingPerms = [
+    statusData?.accessibility_granted === false ? "Trợ năng (Accessibility)" : null,
+    statusData?.screen_recording_granted === false ? "Ghi màn hình (Screen Recording)" : null,
+  ].filter(Boolean) as string[];
+
+  const drift = metrics.baseLagMs !== null ? `${metrics.driftMs >= 0 ? "+" : ""}${metrics.driftMs}ms` : "—";
+  const statsText = [
+    `${state.streamState === "webrtc" ? `WebRTC H.264 (dc:${metrics.dcState})` : state.streamState === "jpeg" ? "JPEG WS (ack)" : `đang nối (ice:${metrics.iceState})`} | ${metrics.path}`,
+    `${metrics.res} ${metrics.fps}fps ${metrics.kbps}kbps rớt:${metrics.dropped}`,
+    `enc:${metrics.encMs}ms jit:${metrics.jitterMs}ms lag:${metrics.frameLagMs}ms drift:${drift}`,
+    `RTT:${metrics.moveRttMs}ms CG:${metrics.cgMs}ms`,
+    metrics.lastReason ? `trace:${metrics.lastReason}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return (
+    <section
+      id="screen-stage"
+      ref={stageRef}
+      className="control-stage"
+      data-stream-live={String(live)}
+      data-reconnecting={String(live && state.connState === "reconnecting")}
+      aria-label="Màn hình Mac"
+    >
+      <div
+        id="screen-hud-top"
+        className="pointer-events-none absolute top-2 right-2 left-2 z-[6] flex items-center justify-between gap-2"
+      >
+        <div className="pointer-events-auto flex items-center gap-1">
+          <button
+            id="stream-badge"
+            className={cn(
+              "ui-badge on-stage min-h-[36px] cursor-pointer",
+              !live && state.connState !== "reconnecting" && "hidden",
+            )}
+            type="button"
+            aria-label="Chất lượng kết nối — mở cài đặt nâng cao"
+            onClick={() => {
+              dispatch({ type: "OPEN_SHEET", sheet: "display" });
+              dispatch({ type: "PATCH", patch: { displaySubpage: "advanced" } });
+            }}
+          >
+            <span
+              id="stream-quality-dot"
+              className={cn("quality-dot", qualityBad ? "bad" : qualityWarn && "warn")}
+              aria-hidden="true"
+            />
+            <span id="stream-badge-text">{pillText}</span>
+          </button>
+
+          <button
+            id="btn-retry-webrtc"
+            className={cn("stage-action-pill primary", !showRetry && "hidden")}
+            type="button"
+            onClick={() => stream.retryWebRTC()}
+          >
+            Thử lại chất lượng cao
+          </button>
+        </div>
+
+        <div className="pointer-events-auto flex items-center gap-1">
+          <button
+            id="btn-hud-touch-mode"
+            className={cn(
+              "stage-action-pill hud-chip inline-flex items-center gap-1.5",
+              state.dragging && "is-dragging",
+            )}
+            type="button"
+            aria-label={
+              state.dragging
+                ? "Đang kéo thả — chạm để thả"
+                : `Đổi chế độ chạm: ${isDirect ? "Chạm thẳng" : "Di chuột"}`
+            }
+            onClick={() => {
+              if (state.dragging) {
+                sendControl({ t: "up", btn: "left" });
+                dispatch({ type: "PATCH", patch: { dragging: false } });
+                dispatch({ type: "SHOW_HUD", text: "Đã thả chuột" });
+                return;
+              }
+              dispatch({
+                type: "PATCH",
+                patch: { screenTouchMode: isDirect ? "trackpad" : "direct" },
+              });
+            }}
+          >
+            <Pointer size={14} strokeWidth={1.55} aria-hidden="true" />
+            <span id="hud-touch-label">{state.dragging ? "Đang kéo" : isDirect ? "Chạm thẳng" : "Di chuột"}</span>
+          </button>
+
+          <div className="relative inline-flex items-center">
+            <button
+              id="btn-zoom-reset"
+              ref={zoomBtnRef}
+              className="stage-action-pill hidden"
+              type="button"
+              aria-label="Đặt lại thu phóng"
+              onPointerDown={() => {
+                heldRef.current = false;
+                if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+                holdTimerRef.current = setTimeout(() => {
+                  heldRef.current = true;
+                  setZoomMenuOpen(true);
+                }, 380);
+              }}
+              onPointerUp={() => {
+                if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+              }}
+              onPointerCancel={() => {
+                if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+              }}
+              onPointerLeave={() => {
+                if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+              }}
+              onClick={() => {
+                if (heldRef.current) {
+                  heldRef.current = false;
+                  return;
+                }
+                setZoomMenuOpen(false);
+                stream.resetZoom();
+              }}
+            >
+              1x
+            </button>
+            <div
+              id="zoom-menu"
+              className={cn(
+                "absolute top-[calc(100%+4px)] right-0 z-15 flex gap-1 rounded-full border border-[var(--glass-hud-border)] bg-[var(--glass-hud)] p-1 backdrop-blur-lg",
+                !zoomMenuOpen && "hidden",
+              )}
+              role="menu"
+              aria-label="Chọn mức thu phóng"
+            >
+              {[1, 2, 3].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className="stage-action-pill"
+                  role="menuitem"
+                  data-zoom-preset={preset}
+                  onClick={() => {
+                    setZoomMenuOpen(false);
+                    stream.setZoomPreset(preset);
+                  }}
+                >
+                  {preset}x
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div
+        id="screen-viewport"
+        ref={viewportRef}
+        className="relative flex min-h-0 flex-1 w-full origin-top-left items-center justify-center overflow-hidden will-change-transform"
+      >
+        <video
+          id="screen-video"
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          className="pointer-events-none hidden h-full w-full object-contain"
+        />
+        <img
+          id="screen-jpeg"
+          ref={jpegRef}
+          alt="Màn hình Mac"
+          className="pointer-events-none hidden h-full w-full object-contain"
+        />
+        <div id="click-ripple" ref={rippleRef} className="click-ripple" aria-hidden="true" />
+        <div
+          id="local-cursor"
+          ref={cursorRef}
+          className={cn(
+            "pointer-events-none absolute top-0 left-0 z-[4] hidden origin-top-left will-change-transform",
+            (!state.cursorVisible || !live) && "hidden",
+          )}
+          aria-hidden="true"
+        >
+          <img id="local-cursor-img" ref={cursorImgRef} className="hidden select-none" alt="" draggable={false} />
+          <svg id="local-cursor-svg" ref={cursorSvgRef} viewBox="0 0 24 24" width="18" height="18">
+            <path
+              d="M1 1 L1 19 L6 14 L9.5 21 L12 19.8 L8.6 12.9 L15 12.5 Z"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+              fill="var(--stage-cursor-fill)"
+              stroke="var(--stage-cursor-stroke)"
+            />
+          </svg>
+        </div>
+
+        <div
+          id="screen-placeholder"
+          className={cn(
+            "absolute inset-0 z-[5] flex flex-col items-center justify-center gap-3 bg-stage p-4 text-center text-stage-foreground",
+            !placeholder.visible && "hidden",
+          )}
+        >
+          <div
+            id="cta-ring-wrap"
+            className={cn("cta-ring-wrap", state.streamState === "connecting" && "is-connecting")}
+          >
+            <span className="cta-ring outer" aria-hidden="true" />
+            <span className="cta-ring mid" aria-hidden="true" />
+            <span className="cta-ring inner" aria-hidden="true" />
+            <button
+              id="btn-stream-cta"
+              className={cn("cta-circle-btn", !placeholder.showCta && "hidden")}
+              type="button"
+              aria-label="Xem màn hình"
+              onClick={() => void stream.start({ userInitiated: true })}
+            >
+              <Play size={24} strokeWidth={1.55} aria-hidden="true" />
+              <span>Xem màn hình</span>
+            </button>
+          </div>
+          <p id="screen-placeholder-text" className="m-0 max-w-[260px] text-[0.6875rem] text-[var(--stat-dark-muted)]">
+            {placeholder.text}
+          </p>
+        </div>
+
+        <div
+          id="perm-overlay"
+          className={cn(
+            "absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-stage p-4 text-center text-stage-foreground",
+            missingPerms.length === 0 && "hidden",
+          )}
+          role="alert"
+        >
+          <AlertTriangle size={32} strokeWidth={1.55} aria-hidden="true" />
+          <h2 className="m-0 text-[1.0625rem]">Thiếu quyền macOS</h2>
+          <p id="banner-perm-text" className="m-0 max-w-[300px] text-[0.8125rem] text-[var(--stat-dark-muted)]">
+            {missingPerms.length > 0
+              ? `Thiếu quyền macOS: ${missingPerms.join(", ")}. Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật để bật cho MacRemote.`
+              : ""}
+          </p>
+        </div>
+
+        <button
+          id="btn-stage-unlock"
+          className={cn(
+            "absolute bottom-3 left-1/2 z-[9] inline-flex min-h-[44px] -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--glass-hud-border)] bg-[var(--glass-hud)] px-4 text-[0.8125rem] font-semibold whitespace-nowrap text-stage-foreground shadow-[0_6px_20px_var(--shadow-edge)] backdrop-blur-xl",
+            !(state.unlockEnabled && state.screenLocked) && "hidden",
+          )}
+          type="button"
+          aria-label="Mở khoá Mac"
+          onClick={() => dispatch({ type: "OPEN_MODAL", modal: "unlock" })}
+        >
+          <LockOpen size={16} strokeWidth={1.55} aria-hidden="true" />
+          <span>Mở khoá Mac</span>
+        </button>
+
+        <pre
+          id="stats-overlay"
+          className={cn(
+            "pointer-events-none absolute bottom-2 left-2 z-[7] m-0 max-w-[calc(100%-16px)] rounded-md border border-[var(--glass-hud-border)] bg-[var(--glass-hud)] px-2.5 py-1.5 font-mono text-[0.6875rem] leading-tight whitespace-pre-wrap text-success",
+            (!state.statsVisible || !live) && "hidden",
+          )}
+        >
+          {statsText}
+        </pre>
+      </div>
+    </section>
+  );
+}
