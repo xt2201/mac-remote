@@ -116,16 +116,28 @@ def read_pin_hash_from_env(env_path: Path) -> str:
 
 def save_pin_hash_to_env(env_path: Path, pin_hash: str) -> None:
     """Persist or clear MAC_REMOTE_PIN_HASH in a .env file while preserving mode 600."""
+    _set_env_value(env_path, "MAC_REMOTE_PIN_HASH", pin_hash)
+
+
+def save_token_to_env(env_path: Path, token: str) -> None:
+    """Persist a rotated MAC_REMOTE_TOKEN in a .env file while preserving mode 600."""
+    if not token:
+        raise ValueError("Token must not be empty")
+    _set_env_value(env_path, "MAC_REMOTE_TOKEN", token)
+
+
+def _set_env_value(env_path: Path, key: str, value: str) -> None:
     env_path.parent.mkdir(parents=True, exist_ok=True)
+    prefix = f"{key}="
     lines: list[str] = []
     if env_path.exists():
         lines = [
             line
             for line in env_path.read_text(encoding="utf-8").splitlines()
-            if not line.strip().startswith("MAC_REMOTE_PIN_HASH=")
+            if not line.strip().startswith(prefix)
         ]
-    if pin_hash:
-        lines.append(f"MAC_REMOTE_PIN_HASH={pin_hash}")
+    if value:
+        lines.append(f"{key}={value}")
     tmp_path = env_path.with_suffix(".env.tmp")
     tmp_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     os.chmod(tmp_path, 0o600)

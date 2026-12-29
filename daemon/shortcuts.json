@@ -6,7 +6,9 @@
       "icon": "folder",
       "group": "Ứng dụng",
       "type": "app",
-      "target": "Finder"
+      "target": "Finder",
+      "pinned": true,
+      "order": 0
     },
     {
       "id": "open_safari",
@@ -14,7 +16,9 @@
       "icon": "compass",
       "group": "Ứng dụng",
       "type": "app",
-      "target": "Safari"
+      "target": "Safari",
+      "pinned": false,
+      "order": 1
     },
     {
       "id": "open_terminal",
@@ -22,7 +26,9 @@
       "icon": "terminal",
       "group": "Ứng dụng",
       "type": "app",
-      "target": "Terminal"
+      "target": "Terminal",
+      "pinned": false,
+      "order": 2
     },
     {
       "id": "open_notes",
@@ -30,7 +36,9 @@
       "icon": "note",
       "group": "Ứng dụng",
       "type": "app",
-      "target": "Notes"
+      "target": "Notes",
+      "pinned": false,
+      "order": 3
     },
     {
       "id": "spotlight",
@@ -39,7 +47,9 @@
       "group": "Hệ thống",
       "type": "hotkey",
       "key": "space",
-      "mods": ["cmd"]
+      "mods": ["cmd"],
+      "pinned": true,
+      "order": 4
     },
     {
       "id": "screenshot",
@@ -48,7 +58,9 @@
       "group": "Hệ thống",
       "type": "hotkey",
       "key": "4",
-      "mods": ["cmd", "shift"]
+      "mods": ["cmd", "shift"],
+      "pinned": true,
+      "order": 5
     },
     {
       "id": "play_pause",
@@ -56,7 +68,9 @@
       "icon": "play",
       "group": "Phương tiện",
       "type": "media_key",
-      "key": "play_pause"
+      "key": "play_pause",
+      "pinned": true,
+      "order": 6
     },
     {
       "id": "vol_mute_toggle",
@@ -64,7 +78,9 @@
       "icon": "mute",
       "group": "Phương tiện",
       "type": "command",
-      "argv": ["/usr/bin/osascript", "-e", "set volume output muted not (output muted of (get volume settings))"]
+      "argv": ["/usr/bin/osascript", "-e", "set volume output muted not (output muted of (get volume settings))"],
+      "pinned": false,
+      "order": 7
     },
     {
       "id": "vol_down",
@@ -72,7 +88,9 @@
       "icon": "voldown",
       "group": "Phương tiện",
       "type": "command",
-      "argv": ["/usr/bin/osascript", "-e", "set v to output volume of (get volume settings)", "-e", "if v > 10 then", "-e", "set volume output volume (v - 10)", "-e", "else", "-e", "set volume output volume 0", "-e", "end if"]
+      "argv": ["/usr/bin/osascript", "-e", "set v to output volume of (get volume settings)", "-e", "if v > 10 then", "-e", "set volume output volume (v - 10)", "-e", "else", "-e", "set volume output volume 0", "-e", "end if"],
+      "pinned": false,
+      "order": 8
     },
     {
       "id": "vol_up",
@@ -80,7 +98,9 @@
       "icon": "volup",
       "group": "Phương tiện",
       "type": "command",
-      "argv": ["/usr/bin/osascript", "-e", "set v to output volume of (get volume settings)", "-e", "if v < 90 then", "-e", "set volume output volume (v + 10)", "-e", "else", "-e", "set volume output volume 100", "-e", "end if"]
+      "argv": ["/usr/bin/osascript", "-e", "set v to output volume of (get volume settings)", "-e", "if v < 90 then", "-e", "set volume output volume (v + 10)", "-e", "else", "-e", "set volume output volume 100", "-e", "end if"],
+      "pinned": false,
+      "order": 9
     }
   ]
 }

@@ -39,6 +39,7 @@ from daemon.config import (
     Settings,
     load_settings,
     save_pin_hash_to_env,
+    save_token_to_env,
 )
 from daemon.input_ctrl import VALID_BUTTONS, VALID_GESTURES, InputController
 from daemon.logging_utils import configure_logging
@@ -94,6 +95,33 @@ class StreamTraceRequest(BaseModel):
 
 class ShortcutActionRequest(BaseModel):
     id: str = Field(..., min_length=1, max_length=128)
+
+
+class ShortcutCreateRequest(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    label: str = Field(..., min_length=1, max_length=64)
+    icon: str = Field(default="bolt", max_length=32)
+    group: str = Field(default="Ứng dụng", max_length=32)
+    type: str = Field(..., min_length=1, max_length=32)
+    target: str = Field(default="", max_length=256)
+    key: str = Field(default="", max_length=32)
+    mods: list[str] = Field(default_factory=list)
+    argv: list[str] | None = None
+    pinned: bool = False
+    order: int | None = None
+
+
+class ShortcutUpdateRequest(BaseModel):
+    label: str | None = Field(default=None, max_length=64)
+    icon: str | None = Field(default=None, max_length=32)
+    group: str | None = Field(default=None, max_length=32)
+    type: str | None = Field(default=None, max_length=32)
+    target: str | None = Field(default=None, max_length=256)
+    key: str | None = Field(default=None, max_length=32)
+    mods: list[str] | None = None
+    argv: list[str] | None = None
+    pinned: bool | None = None
+    order: int | None = None
 
 
 class PowerActionRequest(BaseModel):
@@ -153,9 +181,43 @@ class PairingCodeManager:
         return True
 
 
+def _infer_device_label(user_agent: str) -> str:
+    ua = user_agent.lower()
+    if "iphone" in ua:
+        return "iPhone"
+    if "ipad" in ua:
+        return "iPad"
+    if "macintosh" in ua or "mac os" in ua:
+        return "Mac"
+    if "android" in ua:
+        return "Android"
+    return "Client"
+
+
+class ActiveSession:
+    def __init__(self, session_id: str, ws: WebSocket, kind: str, device: str) -> None:
+        self.session_id = session_id
+        self.ws = ws
+        self.kind = kind
+        self.device = device
+        self.connected_at = int(time.time())
+        self.rtt_ms: int = 0
+
+    def public_dict(self, stream_mode: str) -> dict[str, Any]:
+        return {
+            "id": self.session_id,
+            "kind": self.kind,
+            "device": self.device,
+            "connected_at": self.connected_at,
+            "stream_mode": stream_mode,
+            "rtt_ms": self.rtt_ms,
+        }
+
+
 class AppState:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.token: str = settings.token
         self.input_ctrl = InputController(dry_run=settings.dry_run)
         self.power_ctrl = PowerController(dry_run=settings.dry_run)
         self.shortcuts_ctrl = ShortcutsController(
@@ -182,9 +244,21 @@ class AppState:
         self.pairing = PairingCodeManager()
         self.typing_lock = asyncio.Lock()
         self.control_clients: int = 0
+        self.sessions: dict[str, ActiveSession] = {}
         self.last_remote_move_ts: float = 0.0
         self.last_trace: dict[str, Any] | None = None
         self._ts_cache: tuple[float, dict[str, str]] = (0.0, {"path": "unknown"})
+
+    async def disconnect_all_sessions(self) -> int:
+        targets = list(self.sessions.values())
+        count = 0
+        for sess in targets:
+            with contextlib.suppress(Exception):
+                await sess.ws.close(code=1008, reason="disconnected_by_owner")
+                count += 1
+        self.sessions.clear()
+        await self.screen_ctrl.restore_environment()
+        return count
 
     def get_tailscale_path(self, client_ip: str) -> dict[str, str]:
         now = time.monotonic()
@@ -232,6 +306,16 @@ def _client_ip(request_or_ws: Request | WebSocket) -> str:
     return client.host if client else "unknown"
 
 
+_PROXY_HEADERS = ("x-forwarded-for", "forwarded", "tailscale-user-login", "x-real-ip")
+
+
+def _is_loopback_request(request: Request) -> bool:
+    ip = _client_ip(request)
+    if ip not in ("127.0.0.1", "::1", "testclient"):
+        return False
+    return all(not request.headers.get(header) for header in _PROXY_HEADERS)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or load_settings()
     cfg.validate()
@@ -267,10 +351,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not state.auth_limiter.is_allowed(ip):
             raise HTTPException(status_code=429, detail="Too many failed auth attempts")
         token = extract_bearer_token(authorization)
-        if not verify_token(token, cfg.token):
+        if not verify_token(token, state.token):
             state.auth_limiter.record(ip)
             logger.warning("Unauthorized REST request from %s path=%s", ip, request.url.path)
             raise HTTPException(status_code=401, detail="Unauthorized")
+
+    def require_loopback(request: Request) -> None:
+        if not _is_loopback_request(request):
+            logger.warning("Refused non-loopback admin request path=%s", request.url.path)
+            raise HTTPException(
+                status_code=403,
+                detail="This action is only allowed directly from the Mac companion app",
+            )
 
     # --- Public endpoints ---
 
@@ -293,7 +385,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         state.pin_limiter.reset(ip)
         logger.info("Issued token via 6-digit PIN/pairing to %s", ip)
-        return {"token": cfg.token}
+        return {"token": state.token}
 
     @app.post("/api/pair/pin", dependencies=[Depends(require_auth)])
     async def api_pair_pin(body: PairPinRequest) -> dict[str, bool]:
@@ -316,6 +408,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def api_pair_code() -> dict[str, int | str]:
         code, expires_in = state.pairing.issue()
         return {"code": code, "expires_in": expires_in}
+
+    @app.post(
+        "/api/pair/rotate-token",
+        dependencies=[Depends(require_auth), Depends(require_loopback)],
+    )
+    async def api_pair_rotate_token() -> dict[str, Any]:
+        # Never log token values!
+        new_token = secrets.token_urlsafe(32)
+        await asyncio.to_thread(save_token_to_env, cfg.env_path, new_token)
+        state.token = new_token
+        disconnected = await state.disconnect_all_sessions()
+        logger.info("Rotated pairing token and disconnected %d active session(s)", disconnected)
+        return {"ok": True, "token": new_token, "disconnected": disconnected}
 
     # --- Authenticated REST endpoints ---
 
@@ -522,8 +627,69 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/shortcuts", dependencies=[Depends(require_auth)])
-    async def api_shortcuts() -> dict[str, Any]:
-        return {"shortcuts": state.shortcuts_ctrl.list_public()}
+    async def api_shortcuts(request: Request) -> dict[str, Any]:
+        return {
+            "shortcuts": state.shortcuts_ctrl.list_public(
+                include_argv=_is_loopback_request(request)
+            )
+        }
+
+    @app.post(
+        "/api/shortcuts",
+        dependencies=[Depends(require_auth), Depends(require_loopback)],
+    )
+    async def api_shortcuts_create(body: ShortcutCreateRequest) -> dict[str, Any]:
+        try:
+            created = await asyncio.to_thread(
+                state.shortcuts_ctrl.create,
+                body.model_dump(exclude_none=True),
+            )
+            return {"ok": True, "shortcut": created}
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.put(
+        "/api/shortcuts/{shortcut_id}",
+        dependencies=[Depends(require_auth), Depends(require_loopback)],
+    )
+    async def api_shortcuts_update(shortcut_id: str, body: ShortcutUpdateRequest) -> dict[str, Any]:
+        try:
+            updated = await asyncio.to_thread(
+                state.shortcuts_ctrl.update,
+                shortcut_id,
+                body.model_dump(exclude_none=True),
+            )
+            return {"ok": True, "shortcut": updated}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Shortcut not found") from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete(
+        "/api/shortcuts/{shortcut_id}",
+        dependencies=[Depends(require_auth), Depends(require_loopback)],
+    )
+    async def api_shortcuts_delete(shortcut_id: str) -> dict[str, Any]:
+        try:
+            await asyncio.to_thread(state.shortcuts_ctrl.delete, shortcut_id)
+            return {"ok": True, "id": shortcut_id}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Shortcut not found") from exc
+
+    @app.get("/api/sessions", dependencies=[Depends(require_auth)])
+    async def api_sessions() -> dict[str, Any]:
+        stream_mode = state.screen_ctrl.active_mode
+        return {"sessions": [s.public_dict(stream_mode) for s in list(state.sessions.values())]}
+
+    @app.post("/api/sessions/disconnect-all", dependencies=[Depends(require_auth)])
+    async def api_sessions_disconnect_all() -> dict[str, Any]:
+        disconnected = await state.disconnect_all_sessions()
+        logger.info("Disconnected %d active session(s) on request", disconnected)
+        return {"ok": True, "disconnected": disconnected}
 
     @app.post("/api/action/shortcut", dependencies=[Depends(require_auth)])
     async def api_action_shortcut(body: ShortcutActionRequest) -> dict[str, Any]:
@@ -602,7 +768,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await ws.close(code=1008, reason="invalid_auth_frame")
             return None
 
-        if not verify_token(str(raw.get("token", "")), cfg.token):
+        if not verify_token(str(raw.get("token", "")), state.token):
             state.auth_limiter.record(ip)
             logger.warning("Rejected WebSocket auth from %s", ip)
             await ws.close(code=1008, reason="invalid_token")
@@ -630,6 +796,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth_msg = await _authenticate_ws(ws)
         if auth_msg is None:
             return
+        session_id = secrets.token_hex(6)
+        session = ActiveSession(
+            session_id=session_id,
+            ws=ws,
+            kind="control",
+            device=_infer_device_label(ws.headers.get("user-agent", "")),
+        )
+        state.sessions[session_id] = session
         state.control_clients += 1
         await ws.send_json({"t": "auth_ok", "protocol": cfg.protocol, "version": cfg.version})
         # Push initial authoritative Mac cursor position & shape immediately on connect.
@@ -686,6 +860,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     continue
                 kind = msg.get("t")
                 if kind in ("ping", "move", "move_abs", "scroll", "keyframe"):
+                    if kind == "ping" and isinstance(msg.get("rtt_ms"), (int, float)):
+                        session.rtt_ms = max(0, int(msg["rtt_ms"]))
                     reply = _handle_fast_control(msg, last_cursor_sync=last_cursor_sync)
                     if reply is not None:
                         await ws.send_json(reply)
@@ -786,6 +962,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await watch_task
             state.input_ctrl.release_all()
+            state.sessions.pop(session_id, None)
             state.control_clients = max(0, state.control_clients - 1)
             if state.control_clients == 0 and state.screen_ctrl.streaming_clients == 0:
                 await state.screen_ctrl.restore_environment()
@@ -818,6 +995,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await ws.close(code=1008, reason="no_permission")
             return
 
+        session_id = secrets.token_hex(6)
+        session = ActiveSession(
+            session_id=session_id,
+            ws=ws,
+            kind="screen",
+            device=_infer_device_label(ws.headers.get("user-agent", "")),
+        )
+        state.sessions[session_id] = session
         await ws.send_json(
             {"t": "auth_ok", "protocol": cfg.protocol, "mode": "jpeg", "frame_hdr": use_hdr}
         )
@@ -948,6 +1133,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for t in (recv_task, send_task, meta_task):
                 if not t.done():
                     t.cancel()
+            state.sessions.pop(session_id, None)
             state.screen_ctrl.remove_event_listener(_on_helper_event)
             await state.screen_ctrl.unsubscribe_jpeg(frame_ev)
 
