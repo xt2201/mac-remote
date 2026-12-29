@@ -89,3 +89,23 @@ def test_phase2_to_4_craft_contracts() -> None:
     assert "unlock-error" in unlock_tsx
     assert "ui-spinner" in unlock_tsx
     assert "user-scalable=no" not in index_html
+
+
+def test_local_cursor_not_hardcoded_hidden() -> None:
+    stage_tsx = (ROOT / "frontend" / "src" / "components" / "stage" / "ScreenStage.tsx").read_text(
+        encoding="utf-8"
+    )
+    stream_ts = (ROOT / "frontend" / "src" / "services" / "StreamController.ts").read_text(
+        encoding="utf-8"
+    )
+    helper_swift = (ROOT / "daemon" / "capture_helper.swift").read_text(encoding="utf-8")
+
+    assert (
+        '"pointer-events-none absolute top-0 left-0 z-[4] hidden origin-top-left will-change-transform"'
+        not in stage_tsx
+    )
+    assert 'this.dom.cursor?.classList.add("hidden")' not in stream_ts
+    assert (
+        "try await stream.updateConfiguration(scCfg)\n                encoder.requestKeyframe()"
+        in helper_swift
+    )

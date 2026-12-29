@@ -944,3 +944,29 @@ def test_craft_regression_flex_layouts_wide_landscape_sheet_and_unlock(
     unlock_page.wait_for_selector("#unlock-error", timeout=3000)
     assert unlock_page.locator("#modal-unlock").is_visible()
     assert "chưa mở khoá" in (unlock_page.locator("#unlock-error").text_content() or "")
+
+
+def test_local_cursor_visible_when_streaming_and_toggles(
+    make_page: Callable[..., Any],
+) -> None:
+    page = make_page(viewport={"width": 390, "height": 844}, allow_console_errors=True)
+    # Before streaming, local cursor stays hidden
+    assert page.locator("#local-cursor").evaluate("el => el.classList.contains('hidden')")
+
+    page.locator("#btn-stream-cta").click()
+    page.wait_for_function(
+        "() => { const img = document.getElementById('screen-jpeg'); return img && !img.classList.contains('hidden') && img.naturalWidth > 0; }",
+        timeout=8000,
+    )
+    # Default cursorVisible=true: #local-cursor must be unhidden when stream is live
+    assert not page.locator("#local-cursor").evaluate("el => el.classList.contains('hidden')")
+
+    # Toggling "Con trỏ dự đoán" off hides #local-cursor
+    page.locator("#dock-btn-display").click()
+    page.locator("#btn-display-advanced").click()
+    page.locator("#switch-cursor").click()
+    assert page.locator("#local-cursor").evaluate("el => el.classList.contains('hidden')")
+
+    # Toggling back on restores #local-cursor
+    page.locator("#switch-cursor").click()
+    assert not page.locator("#local-cursor").evaluate("el => el.classList.contains('hidden')")

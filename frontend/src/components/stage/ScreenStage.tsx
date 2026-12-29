@@ -313,7 +313,7 @@ export function ScreenStage() {
           id="local-cursor"
           ref={cursorRef}
           className={cn(
-            "pointer-events-none absolute top-0 left-0 z-[4] hidden origin-top-left will-change-transform",
+            "pointer-events-none absolute top-0 left-0 z-[4] origin-top-left will-change-transform",
             (!state.cursorVisible || !live) && "hidden",
           )}
           aria-hidden="true"

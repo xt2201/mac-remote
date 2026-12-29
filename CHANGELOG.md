@@ -4,6 +4,11 @@ All notable changes to MacRemote will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and SemVer.
 
 ## [Unreleased]
+### Fixed
+- **Khôi phục hiển thị con trỏ trên màn hình Mac khi xem stream (P0):**
+  - Xoá class `hidden` viết cứng khỏi `#local-cursor` trong `ScreenStage.tsx` (chỉ giữ điều kiện `(!state.cursorVisible || !live) && "hidden"`).
+  - Xoá `this.dom.cursor?.classList.add("hidden")` trong `StreamController.ts` (`stop()`) để React là nguồn sự thật duy nhất khi stream dừng/chạy lại.
+  - Gọi `encoder.requestKeyframe()` ngay sau `stream.updateConfiguration(scCfg)` trong `daemon/capture_helper.swift` để cập nhật ẩn/hiện con trỏ thật tức thì khi gạt công tắc **Con trỏ dự đoán**.
 ### Changed
 - **Apple Craft UI/UX Polish (Phase 1–5 — PWA iPhone + macOS Companion):**
   - **Phase 1 (P0):** Khôi phục base CSS cho `KeyboardDrawer` (`.kb-mode-chip`, `.kb-input-pill`, `.kb-input-pill input` `1rem` chống auto-zoom iOS, `.kb-input-action` `36×36px` kèm hit-area mở rộng `44×44px`), `.shortcut-item` & `.kv-item` flex layout, và sửa media query landscape/wide-landscape (`@media (orientation: landscape) and (max-width: 899px), (orientation: landscape) and (max-height: 519px)`) thay cho `.app-shell:not(.is-duo-wide)` cũ.
