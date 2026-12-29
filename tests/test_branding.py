@@ -17,19 +17,20 @@ from daemon.config import Settings
 from daemon.server import create_app
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+PUBLIC_DIR = REPO_ROOT / "frontend" / "public"
 WEB_DIR = REPO_ROOT / "web"
 
 
 def test_single_master_svg_valid():
-    svgs = list(WEB_DIR.glob("*.svg"))
+    svgs = list(PUBLIC_DIR.glob("*.svg"))
     assert [p.name for p in svgs] == ["icon.svg"]
-    root = ET.fromstring((WEB_DIR / "icon.svg").read_text(encoding="utf-8"))
+    root = ET.fromstring((PUBLIC_DIR / "icon.svg").read_text(encoding="utf-8"))
     assert root.tag.endswith("svg")
     assert root.attrib.get("viewBox") == "0 0 1024 1024"
 
 
 def test_html_title_and_icon_links():
-    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    html = (REPO_ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
     assert "<title>MacRemote</title>" in html
     assert '<meta name="apple-mobile-web-app-title" content="MacRemote"' in html
     assert 'href="./favicon.ico"' in html

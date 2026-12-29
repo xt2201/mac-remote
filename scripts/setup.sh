@@ -54,8 +54,13 @@ else
   codesign --force --sign - build/macremote-capture
 fi
 
-echo "==> Generating PWA & macOS icons from web/icon.svg"
+echo "==> Generating PWA & macOS icons from frontend/public/icon.svg"
 .venv/bin/python scripts/generate_icons.py
+
+if command -v npm >/dev/null 2>&1 && [[ -f "frontend/package.json" ]]; then
+  echo "==> Installing frontend dependencies and building web/"
+  (cd frontend && npm ci && npm run build)
+fi
 
 mkdir -p daemon
 chmod 700 daemon

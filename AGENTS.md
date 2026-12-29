@@ -1,6 +1,6 @@
 # AGENTS.md — MacRemote
 
-PWA điều khiển Mac từ iPhone qua Tailscale. Daemon Python (FastAPI) + Swift capture helper + PWA vanilla JS.
+PWA điều khiển Mac từ iPhone qua Tailscale. Daemon Python (FastAPI) + Swift capture helper + React 19 / TypeScript / Vite / Tailwind CSS v4 (`frontend/` build ra `web/`, `web/` nằm trong `.gitignore`).
 
 ## Đọc trước khi làm
 1. `docs/BRD.md` — yêu cầu (làm CÁI GÌ).
@@ -19,7 +19,7 @@ Tạo các lệnh này ở lát cắt đầu tiên; nếu đổi thì sửa mụ
 | Kiểm tra toàn diện (gate) | `./scripts/check.sh` |
 | Test (không đụng máy thật) | `MACREMOTE_DRY_RUN=1 .venv/bin/pytest -q` |
 | Lint | `.venv/bin/ruff check . && .venv/bin/ruff format --check .` |
-| Check JS | `for f in web/*.js; do node --check "$f"; done` |
+| Frontend check & build | `cd frontend && npm run typecheck && npm run lint && npm test && npm run build` |
 | Build helper | `swiftc -O daemon/capture_helper.swift -o build/macremote-capture` |
 | Chẩn đoán | `./scripts/doctor.sh` |
 
@@ -70,7 +70,7 @@ Tạo các lệnh này ở lát cắt đầu tiên; nếu đổi thì sửa mụ
 - Python 3.11+, type hints. Mọi lời gọi macOS native nằm sau một adapter để mock được.
 - Hằng số (port, timeout, chất lượng) ở một module config.
 - Giao thức WS/REST có version (`protocol: 1`); PWA cũ gặp daemon mới phải báo "cần tải lại".
-- Web: vanilla ES modules, không build step, không CDN ngoài.
+- Web: React 19 + TypeScript (`strict: true`) + Vite + Tailwind CSS v4 trong `frontend/` (build ra `web/` không yêu cầu Node.js cho end-user), không CDN ngoài, không `innerHTML`, không hardcode màu ngoài `frontend/src/styles/theme/`.
 
 ## Báo cáo cuối phiên
 Đã làm gì · đã kiểm bằng gì · cái gì chưa kiểm chứng · rủi ro · bước kế tiếp.

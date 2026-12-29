@@ -10,9 +10,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_viewport_meta_and_gesture_events_lock_pwa_page_zoom() -> None:
-    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-    css = (ROOT / "web" / "screens" / "control.css").read_text(encoding="utf-8")
-    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    html = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
+    css = (ROOT / "frontend" / "src" / "styles" / "glass.css").read_text(encoding="utf-8")
+    app = (ROOT / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")
 
     assert "maximum-scale=1" in html
     assert "user-scalable=no" in html
@@ -84,6 +84,8 @@ def test_type_unlock_secret_wakes_display_and_posts_ansi_keycodes_on_hid_tap() -
 
 
 def test_app_reports_unlock_failure_when_mac_stays_locked() -> None:
-    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
-    assert "res?.unlocked === false" in app
-    assert "chưa mở khoá" in app
+    unlock = (ROOT / "frontend" / "src" / "components" / "sheets" / "UnlockModal.tsx").read_text(
+        encoding="utf-8"
+    )
+    assert "res.unlocked === false" in unlock
+    assert "chưa mở khoá" in unlock

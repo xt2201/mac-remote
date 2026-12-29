@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate all browser, iOS PWA, and macOS .icns icons from the single master web/icon.svg."""
+"""Generate all browser, iOS PWA, and macOS .icns icons from the single master frontend/public/icon.svg."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from pathlib import Path
 from PIL import Image, ImageFilter
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SVG = REPO_ROOT / "web" / "icon.svg"
-DEFAULT_WEB_DIR = REPO_ROOT / "web"
+DEFAULT_SVG = REPO_ROOT / "frontend" / "public" / "icon.svg"
+DEFAULT_WEB_DIR = REPO_ROOT / "frontend" / "public"
 DEFAULT_BUILD_DIR = REPO_ROOT / "build"
 
 

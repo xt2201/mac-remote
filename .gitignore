@@ -18,6 +18,7 @@ build/
 dist/
 frontend/node_modules/
 frontend/dist/
+web/
 spikes/
 logs/
 *.log

@@ -1,51 +1,47 @@
-"""Checks for Layer 3 component CSS library and web/gallery.html."""
+"""Checks for frontend Tailwind v4 theme, UI primitives, and service worker shell."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SW_JS = ROOT / "web" / "sw.js"
-GALLERY_HTML = ROOT / "web" / "gallery.html"
+SW_JS = ROOT / "frontend" / "public" / "sw.js"
+UI_DIR = ROOT / "frontend" / "src" / "components" / "ui"
 
 
-def test_component_css_files_cached_in_sw() -> None:
+def test_sw_caches_vite_shell_and_assets_without_legacy_files() -> None:
     sw = SW_JS.read_text(encoding="utf-8")
-    index_html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-    for folder in ("theme", "components", "screens"):
-        css_files = sorted((ROOT / "web" / folder).glob("*.css"))
-        assert css_files, f"Expected CSS files in web/{folder}"
-        for f in css_files:
-            rel = f"./{folder}/{f.name}"
-            assert rel in sw, f"{rel} missing from sw.js APP_SHELL"
-            assert rel in index_html, f"{rel} not linked in web/index.html"
-    assert "./gallery.html" in sw
-    assert not (ROOT / "web" / "style.css").exists(), "Legacy web/style.css should be removed"
-    assert "./style.css" not in sw
-    assert "./style.css" not in index_html
-
-
-def test_gallery_covers_all_core_components() -> None:
-    html = GALLERY_HTML.read_text(encoding="utf-8")
-    for cls in (
-        "ui-btn",
-        "ui-icon-btn",
-        "ui-circle-btn",
-        "ui-key",
-        "ui-chip",
-        "ui-toggle-group",
-        "ui-quality-picker",
-        "ui-switch",
-        "ui-input",
-        "ui-otp-wrap",
-        "ui-tick-ruler",
-        "ui-list",
-        "ui-stat-tile",
-        "ui-badge",
-        "ui-toast",
-        "ui-dock",
-        "ui-gesture-grid",
-        "ui-sheet-header",
-        "ui-alert-dialog",
+    for required in (
+        "./",
+        "./index.html",
+        "./manifest.json",
+        "./icon.svg",
+        "./favicon.ico",
+        "./apple-touch-icon.png",
+        "./icon-192.png",
+        "./icon-512.png",
     ):
-        assert cls in html, f"gallery.html must showcase .{cls}"
+        assert required in sw, f"{required} missing from sw.js APP_SHELL"
+    for legacy in ("./style.css", "./app.js", "./screen.js", "./gestures.js", "./gallery.html"):
+        assert legacy not in sw, f"Legacy asset {legacy} should not be in sw.js"
+
+
+def test_react_ui_primitives_exist() -> None:
+    for fname in (
+        "cn.ts",
+        "useFocusTrap.ts",
+        "useHoldConfirm.ts",
+        "Button.tsx",
+        "Switch.tsx",
+        "Sheet.tsx",
+        "Modal.tsx",
+        "OtpInput.tsx",
+        "TickRuler.tsx",
+        "ToastHud.tsx",
+        "ErrorBoundary.tsx",
+        "ShortcutIcon.tsx",
+    ):
+        assert (UI_DIR / fname).is_file(), f"Missing UI primitive: {fname}"
+    app_css = (ROOT / "frontend" / "src" / "styles" / "app.css").read_text(encoding="utf-8")
+    assert '@import "tailwindcss";' in app_css
+    assert "@theme inline" in app_css

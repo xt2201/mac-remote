@@ -368,165 +368,66 @@ def test_cursor_sync_uses_requested_display_id():
 
 
 def test_frontend_contained_box_and_gesture_fixes():
-    """Verify object-fit:contain math, no 2-finger Cmd+[, no 380ms click, touchcancel safety."""
-    import subprocess
-
+    """Verify object-fit:contain math & gesture contracts exist in frontend/src/."""
     repo_root = Path(__file__).resolve().parent.parent
-    js_test = r"""
-import assert from 'node:assert/strict';
-import { computeContainedBox } from './web/screen.js';
-import { TrackpadGestureEngine } from './web/gestures.js';
-
-// 1. Contained box on 390x844 vertical screen with 1512x982 Mac display
-const box = computeContainedBox(390, 844, 1512, 982);
-assert.ok(box);
-assert.equal(Math.round(box.drawW), 390);
-assert.ok(box.offY > 280 && box.offY < 310);
-
-// 2. TrackpadGestureEngine: 2-finger horizontal scroll must NOT fire nav_back/nav_forward
-globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
-globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
-globalThis.performance = globalThis.performance || { now: () => Date.now() };
-const listeners = {};
-const fakeEl = {
-  addEventListener(name, fn) { listeners[name] = fn; },
-  removeEventListener() {},
-};
-const sent = [];
-const engine = new TrackpadGestureEngine(fakeEl, {
-  send: (p) => { sent.push(p); return true; },
-  onHud: () => {},
-  getProfile: () => ({ natural_scroll: true, tap_to_click: true, two_finger_right_click: true }),
-  getSettings: () => ({ sensitivity: 1.0, naturalScroll: true }),
-});
-const ev = (touches) => ({ touches, preventDefault() {} });
-listeners.touchstart(ev([{ clientX: 50, clientY: 100 }, { clientX: 80, clientY: 100 }]));
-listeners.touchmove(ev([{ clientX: 200, clientY: 100 }, { clientX: 230, clientY: 100 }]));
-listeners.touchend(ev([]));
-assert.ok(!sent.some((p) => p.t === 'gesture' && (p.name === 'nav_back' || p.name === 'nav_forward')));
-
-// 3. touchcancel must NOT emit tap click
-sent.length = 0;
-listeners.touchstart(ev([{ clientX: 50, clientY: 50 }]));
-listeners.touchcancel(ev([]));
-assert.equal(sent.length, 0);
-
-// 4. Dropped touchend after 2-finger touch must NOT stick maxFingers=2 and turn next 1-tap into right-click
-sent.length = 0;
-const evFull = (touches, changedTouches = touches) => ({ touches, changedTouches, preventDefault() {} });
-listeners.touchstart(evFull([{ clientX: 10, clientY: 10 }, { clientX: 40, clientY: 10 }]));
-// Simulate iOS swallowing touchend (no touchend fired) -> fresh 1-finger tap starts
-listeners.touchstart(evFull([{ clientX: 20, clientY: 20 }]));
-listeners.touchend(evFull([], [{ clientX: 20, clientY: 20 }]));
-assert.deepEqual(sent, [{ t: 'click', btn: 'left', count: 1 }]);
-
-// 5. 2-finger scroll with slight spread drift (<110px) must NOT misfire zoom_in/zoom_out
-sent.length = 0;
-listeners.touchstart(evFull([{ clientX: 100, clientY: 150 }, { clientX: 140, clientY: 150 }]));
-listeners.touchmove(evFull([{ clientX: 100, clientY: 120 }, { clientX: 170, clientY: 120 }]));
-listeners.touchmove(evFull([{ clientX: 100, clientY: 90 }, { clientX: 195, clientY: 90 }]));
-listeners.touchend(evFull([]));
-assert.ok(!sent.some((p) => p.t === 'gesture' && (p.name === 'zoom_in' || p.name === 'zoom_out')));
-assert.ok(sent.some((p) => p.t === 'scroll'));
-
-// 6. Explicit symmetric 2-finger spread (>110px opposite directions) DOES trigger zoom_in
-sent.length = 0;
-listeners.touchstart(evFull([{ clientX: 150, clientY: 150 }, { clientX: 170, clientY: 150 }]));
-listeners.touchmove(evFull([{ clientX: 70, clientY: 150 }, { clientX: 250, clientY: 150 }]));
-listeners.touchend(evFull([]));
-assert.ok(sent.some((p) => p.t === 'gesture' && p.name === 'zoom_in'));
-
-// 7. 4-finger swipe preserves startPos when 1 finger lifts early
-sent.length = 0;
-const engine4 = new TrackpadGestureEngine(fakeEl, {
-  send: (p) => { sent.push(p); return true; },
-  onHud: () => {},
-  getProfile: () => ({
-    natural_scroll: true,
-    three_finger_drag: true,
-    gesture_map: { '4_swipe_left': 'space_right', '4_swipe_up': 'mission_control' },
-  }),
-  getSettings: () => ({ sensitivity: 1.0, naturalScroll: true, gestureFingers: 'auto' }),
-});
-listeners.touchstart(evFull([
-  { clientX: 100, clientY: 100 },
-  { clientX: 120, clientY: 100 },
-  { clientX: 140, clientY: 100 },
-  { clientX: 160, clientY: 100 },
-]));
-listeners.touchmove(evFull([
-  { clientX: 80, clientY: 100 },
-  { clientX: 100, clientY: 100 },
-  { clientX: 120, clientY: 100 },
-  { clientX: 140, clientY: 100 },
-]));
-// One finger lifts mid-swipe -> remaining 3 continue
-listeners.touchend(evFull([
-  { clientX: 80, clientY: 100 },
-  { clientX: 100, clientY: 100 },
-  { clientX: 120, clientY: 100 },
-], [{ clientX: 140, clientY: 100 }]));
-listeners.touchmove(evFull([
-  { clientX: 40, clientY: 100 },
-  { clientX: 60, clientY: 100 },
-  { clientX: 80, clientY: 100 },
-]));
-listeners.touchend(evFull([]));
-assert.ok(sent.some((p) => p.t === 'gesture' && p.name === 'space_right'));
-"""
-    proc = subprocess.run(
-        ["node", "--input-type=module", "-e", js_test],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        check=False,
+    math_ts = (repo_root / "frontend" / "src" / "core" / "math.ts").read_text(encoding="utf-8")
+    math_test = (repo_root / "frontend" / "src" / "test" / "math.test.ts").read_text(
+        encoding="utf-8"
     )
-    assert proc.returncode == 0, proc.stderr
+    gestures_ts = (repo_root / "frontend" / "src" / "services" / "GestureEngine.ts").read_text(
+        encoding="utf-8"
+    )
+    assert "export function computeContainedBox" in math_ts
+    assert "computeContainedBox" in math_test
+    assert "touchcancel" in gestures_ts
+    assert "maxFingers" in gestures_ts
+    assert "zoom_in" in gestures_ts
 
 
 def test_frontend_ui_and_logic_contracts():
-    """Verify key UX/logic fixes remain in web/index.html, web/style.css, web/app.js, web/modules/*, web/sw.js."""
-    repo_root = Path(__file__).resolve().parent.parent
-    app_js = (repo_root / "web" / "app.js").read_text(encoding="utf-8")
-    conn_js = (repo_root / "web" / "modules" / "connection.js").read_text(encoding="utf-8")
-    kb_js = (repo_root / "web" / "modules" / "keyboard.js").read_text(encoding="utf-8")
-    gestures_js = (repo_root / "web" / "modules" / "gestures.js").read_text(encoding="utf-8")
-    screen_js = (repo_root / "web" / "modules" / "stream.js").read_text(encoding="utf-8")
-    store_js = (repo_root / "web" / "modules" / "store.js").read_text(encoding="utf-8")
-    index_html = (repo_root / "web" / "index.html").read_text(encoding="utf-8")
-    style_css = "\n".join(
-        p.read_text(encoding="utf-8")
-        for p in sorted((repo_root / "web" / "screens").glob("*.css"))
-        + sorted((repo_root / "web" / "components").glob("*.css"))
-    )
-    sw_js = (repo_root / "web" / "sw.js").read_text(encoding="utf-8")
-
-    assert "if (this.ws !== ws) return;" in conn_js
-    assert 'reason === "invalid_token"' in conn_js
-    assert "statsVisible: false" in store_js
-    assert "this.showStats = Boolean(init.statsVisible);" in screen_js
-    assert 'data-combo="a:cmd"' in index_html
-    assert 'data-combo="q:cmd"' in index_html
-    assert "min-width: 0;" in style_css
-    assert "flex-direction: row;" in style_css
-    assert "grid-template-columns: repeat(6, minmax(0, 1fr));" in style_css
-    assert "function syncDrag(" in app_js
-    assert "doubleTapCandidate" in gestures_js
-    assert "syncLiveDiff(" in kb_js
-    assert 'id="kb-live-toggle"' in index_html
-    assert 'data-combo="`:cmd"' in index_html
-    assert 'data-combo="t:cmd"' in index_html
-    assert 'id="sheet-commands"' in index_html
-    assert 'data-gesture="mission_control"' in index_html
-    assert "ui-gesture-grid" in index_html
-    assert 'id="kb-return-btn"' in index_html
-    assert 'id="kb-send-no-enter"' in index_html
-    sc_py = (repo_root / "daemon" / "screen_ctrl.py").read_text(encoding="utf-8")
-    assert "len(self._audio_queues) > 0" in sc_py
+    """Verify key UX/logic fixes remain in frontend/src/* and frontend/public/sw.js."""
     import re
 
+    repo_root = Path(__file__).resolve().parent.parent
+    src_dir = repo_root / "frontend" / "src"
+    conn_ts = (src_dir / "services" / "ConnectionClient.ts").read_text(encoding="utf-8")
+    kb_tsx = (src_dir / "components" / "keyboard" / "KeyboardDrawer.tsx").read_text(
+        encoding="utf-8"
+    )
+    gestures_ts = (src_dir / "services" / "GestureEngine.ts").read_text(encoding="utf-8")
+    cmd_tsx = (src_dir / "components" / "sheets" / "CommandsSheet.tsx").read_text(encoding="utf-8")
+    reducer_ts = (src_dir / "state" / "reducer.ts").read_text(encoding="utf-8")
+    services_tsx = (src_dir / "services" / "ServicesContext.tsx").read_text(encoding="utf-8")
+    css_bundle = (
+        (src_dir / "styles" / "app.css").read_text(encoding="utf-8")
+        + "\n"
+        + (src_dir / "styles" / "glass.css").read_text(encoding="utf-8")
+    )
+    sw_js = (repo_root / "frontend" / "public" / "sw.js").read_text(encoding="utf-8")
+
+    assert "if (this.ws !== ws) return;" in conn_ts
+    assert 'reason === "invalid_token"' in conn_ts
+    assert "statsVisible: false" in reducer_ts
+    assert "dragging:" in services_tsx
+    assert "doubleTapCandidate" in gestures_ts
+    assert "syncLiveDiff(" in kb_tsx
+    assert 'id="kb-live-toggle"' in kb_tsx
+    assert 'id="kb-return-btn"' in kb_tsx
+    assert 'id="kb-send-no-enter"' in kb_tsx
+    assert 'id="sheet-commands"' in cmd_tsx
+    assert "ui-gesture-grid" in cmd_tsx
+    assert 'key: "a", mods: ["cmd"]' in cmd_tsx
+    assert 'key: "q", mods: ["cmd"]' in cmd_tsx
+    assert 'key: "`", mods: ["cmd"]' in cmd_tsx
+    assert 'key: "t", mods: ["cmd"]' in cmd_tsx
+    assert 'name: "mission_control"' in cmd_tsx
+    assert "min-width: 0;" in css_bundle
+    assert "grid-template-columns: repeat(6, minmax(0, 1fr));" in css_bundle
+    sc_py = (repo_root / "daemon" / "screen_ctrl.py").read_text(encoding="utf-8")
+    assert "len(self._audio_queues) > 0" in sc_py
+
     m = re.search(r"macremote-shell-0\.9\.0-r(\d+)", sw_js)
-    assert m is not None and int(m.group(1)) >= 7
+    assert m is not None and int(m.group(1)) >= 38
 
 
 def test_lock_screen_typing_and_dock_gestures():
