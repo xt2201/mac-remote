@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode, type TouchEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { cn } from "./cn";
 import { useFocusTrap } from "./useFocusTrap";
@@ -32,30 +32,70 @@ export function Sheet({
   const drawerRef = useRef<HTMLDivElement>(null);
   const [detent, setDetent] = useState<"half" | "full">(initialDetent);
   const [dragY, setDragY] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
   const startYRef = useRef<number | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const prevOpenRef = useRef(false);
 
   useFocusTrap(open, backdropRef, onClose);
 
-  const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    startYRef.current = e.touches[0]?.clientY ?? null;
+  // Reset detent & drag offset cleanly whenever the sheet opens or closes.
+  useEffect(() => {
+    if (open !== prevOpenRef.current) {
+      setDetent(initialDetent);
+      setDragY(0);
+      setIsDragging(false);
+      startYRef.current = null;
+      activePointerIdRef.current = null;
+    }
+    prevOpenRef.current = open;
+  }, [open, initialDetent]);
+
+  const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if ((e.target as HTMLElement | null)?.closest("button, a, input, select, textarea")) return;
+    startYRef.current = e.clientY;
+    activePointerIdRef.current = e.pointerId;
+    setIsDragging(true);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Synthetic or inactive pointer events do not have a capturable pointer ID.
+    }
   };
 
-  const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
-    if (startYRef.current === null) return;
-    const dy = (e.touches[0]?.clientY ?? startYRef.current) - startYRef.current;
-    setDragY(dy > 0 ? dy : 0);
+  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (startYRef.current === null || activePointerIdRef.current !== e.pointerId) return;
+    const rawDy = e.clientY - startYRef.current;
+    if (rawDy < 0) {
+      // Rubber-band resistance when pulling upward past full detent.
+      const factor = detent === "full" ? 0.25 : 0.45;
+      setDragY(rawDy * factor);
+    } else {
+      setDragY(rawDy);
+    }
   };
 
-  const handleTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
-    if (startYRef.current === null) return;
-    const dy = (e.changedTouches[0]?.clientY ?? startYRef.current) - startYRef.current;
+  const finishPointerDrag = (e: PointerEvent<HTMLDivElement>) => {
+    if (startYRef.current === null || activePointerIdRef.current !== e.pointerId) return;
+    const dy = e.clientY - startYRef.current;
     startYRef.current = null;
+    activePointerIdRef.current = null;
+    setIsDragging(false);
     setDragY(0);
+    if (e.type === "pointercancel") return;
     if (dy < -60) setDetent("full");
     else if (dy > 90) {
       if (detent === "full" && !lockFullOnSwipeDown) setDetent("half");
       else onClose();
     }
+  };
+
+  const dragHandlers = {
+    onPointerDown: handlePointerDown,
+    onPointerMove: handlePointerMove,
+    onPointerUp: finishPointerDrag,
+    onPointerCancel: finishPointerDrag,
   };
 
   return (
@@ -72,11 +112,15 @@ export function Sheet({
     >
       <div
         ref={drawerRef}
-        className={cn("ui-drawer", luminousWash && "has-luminous-wash")}
+        className={cn(
+          "ui-drawer",
+          luminousWash && "has-luminous-wash",
+          isDragging && "is-dragging",
+        )}
         data-detent={detent}
-        style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
+        style={dragY !== 0 ? { transform: `translateY(${dragY}px)` } : undefined}
       >
-        <div className="ui-sheet-cap" aria-hidden="true">
+        <div className="ui-sheet-cap" aria-hidden="true" {...dragHandlers}>
           <svg className="ui-sheet-rim" viewBox="0 0 390 26" preserveAspectRatio="none">
             <path
               d="M0 26 C0 10 12 2 32 2 L134 2 C158 2 172 15 195 15 C218 15 232 2 256 2 L358 2 C378 2 390 10 390 26"
@@ -89,13 +133,7 @@ export function Sheet({
           <div className="ui-sheet-grabber" />
         </div>
         <div className="ui-sheet-surface">
-          <div
-            className="ui-sheet-header"
-            onTouchStart={handleTouchStart}
-            onTouchMove={handleTouchMove}
-            onTouchEnd={handleTouchEnd}
-            onTouchCancel={handleTouchEnd}
-          >
+          <div className="ui-sheet-header" {...dragHandlers}>
             <div className="ui-sheet-title-row">
               <h2 id={titleId} className="ui-sheet-title">
                 {title}

@@ -60,3 +60,32 @@ def test_tactile_trackpad_and_orbital_cta_present() -> None:
     assert "cta-ring mid" in stage_tsx
     assert "#trackpad::before" in glass_css
     assert "var(--trackpad-dot)" in glass_css
+
+
+def test_phase1_flex_and_landscape_guards() -> None:
+    glass_css = (ROOT / "frontend" / "src" / "styles" / "glass.css").read_text(encoding="utf-8")
+    for sel in (
+        ".kb-mode-chip {",
+        ".kb-input-pill {",
+        ".kb-input-action {",
+        ".shortcut-item {",
+        ".kv-item {",
+    ):
+        assert sel in glass_css, f"Missing base CSS rule {sel} in glass.css"
+    assert ".app-shell:not(.is-duo-wide)" not in glass_css
+    assert "(orientation: landscape) and (max-width: 899px)" in glass_css
+
+
+def test_phase2_to_4_craft_contracts() -> None:
+    sheet_tsx = (ROOT / "frontend" / "src" / "components" / "ui" / "Sheet.tsx").read_text(
+        encoding="utf-8"
+    )
+    unlock_tsx = (
+        ROOT / "frontend" / "src" / "components" / "sheets" / "UnlockModal.tsx"
+    ).read_text(encoding="utf-8")
+    index_html = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
+    assert "onPointerDown" in sheet_tsx
+    assert "is-dragging" in sheet_tsx
+    assert "unlock-error" in unlock_tsx
+    assert "ui-spinner" in unlock_tsx
+    assert "user-scalable=no" not in index_html
