@@ -268,6 +268,37 @@ export class StreamController {
     if (h > 0) this.displayHeight = h;
   }
 
+  setFullscreen(_on: boolean): void {
+    requestAnimationFrame(() => {
+      const minS = this.fitMinScale();
+      if (this.scale < minS) {
+        this.scale = minS;
+        this.centerOnCursor(minS);
+      }
+      this.applyTransform({ rubberBand: false, animate: true });
+    });
+  }
+
+  setAudio(enabled: boolean): void {
+    if (this.mode === "jpeg") {
+      this.dispatch({
+        type: "PATCH",
+        patch: { audioEnabled: false, audioUnavailableReason: JPEG_AUDIO_HINT },
+      });
+      return;
+    }
+    this.dispatch({
+      type: "PATCH",
+      patch: { audioEnabled: enabled, audioUnavailableReason: "" },
+    });
+    if (this.dom.video) {
+      this.dom.video.muted = !enabled;
+    }
+    if (this.active && this.mode === "webrtc") {
+      void this.start({ userInitiated: false });
+    }
+  }
+
   async pushOptions(extra?: { privacy_dim?: boolean; mute_mac?: boolean }): Promise<void> {
     const st = this.getState();
     if (!st.token) return;

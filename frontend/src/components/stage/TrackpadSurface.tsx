@@ -1,0 +1,203 @@
+import { useEffect, useRef } from "react";
+import type { ModKey } from "../../core/protocol";
+import { GestureEngine } from "../../services/GestureEngine";
+import { useServices } from "../../services/ServicesContext";
+import { useAppDispatch, useAppState, useAppStateRef } from "../../state/AppContext";
+import { getActiveMods, isModActive, isModLocked } from "../../state/reducer";
+import { cn } from "../ui/cn";
+
+const MOD_BUTTONS: ReadonlyArray<{ mod: ModKey; symbol: string; label: string }> = [
+  { mod: "cmd", symbol: "⌘", label: "Command" },
+  { mod: "opt", symbol: "⌥", label: "Option" },
+  { mod: "ctrl", symbol: "⌃", label: "Control" },
+  { mod: "shift", symbol: "⇧", label: "Shift" },
+];
+
+export interface TrackpadSurfaceProps {
+  onModTap: (mod: ModKey) => void;
+}
+
+export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
+  const state = useAppState();
+  const stateRef = useAppStateRef();
+  const dispatch = useAppDispatch();
+  const { stream, sendControl, notifyTapClick } = useServices();
+
+  const trackpadRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<GestureEngine | null>(null);
+
+  useEffect(() => {
+    const engine = new GestureEngine({
+      element: trackpadRef.current,
+      surface: "trackpad",
+      send: (payload) => {
+        if (!stateRef.current.trackpadHintSeen && payload.t) {
+          dispatch({ type: "PATCH", patch: { trackpadHintSeen: true } });
+        }
+        if (payload.t === "move" || payload.t === "scroll") {
+          return stream.sendFastMove(
+            { ...payload, c: Math.round(performance.now()) },
+            { reliable: Boolean(payload._reliable) },
+          );
+        }
+        if (payload.t === "click" || payload.t === "gesture" || payload.t === "key") {
+          stream.noteInteraction();
+        }
+        return sendControl(payload);
+      },
+      onHud: (text, opts) => dispatch({ type: "SHOW_HUD", text, isError: opts?.isError }),
+      onTapClick: (btn) => notifyTapClick(btn),
+      getConnected: () => stateRef.current.connState === "online",
+      getDragging: () => stateRef.current.dragging,
+      setDragging: (active) => dispatch({ type: "PATCH", patch: { dragging: active } }),
+      getMods: () => getActiveMods(stateRef.current),
+      consumeMods: () => dispatch({ type: "CONSUME_ONESHOT_MODS" }),
+      getProfile: () => stateRef.current.trackpadProfile,
+      getSettings: () => ({
+        sensitivity: stateRef.current.sensitivity,
+        naturalScroll: stateRef.current.naturalScroll,
+        gestureFingers: stateRef.current.gestureFingers,
+      }),
+    });
+    engineRef.current = engine;
+    return () => {
+      engine.destroy();
+      engineRef.current = null;
+    };
+  }, [stream, sendControl, dispatch, stateRef, notifyTapClick]);
+
+  useEffect(() => {
+    engineRef.current?.syncDrag(state.dragging);
+  }, [state.dragging]);
+
+  const sendClick = (btn: "left" | "right") => {
+    if (btn === "left" && state.dragging) {
+      if (sendControl({ t: "up", btn: "left" })) {
+        dispatch({ type: "PATCH", patch: { dragging: false } });
+        dispatch({ type: "SHOW_HUD", text: "Đã thả chuột" });
+      } else {
+        dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+      }
+      return;
+    }
+    const mods = getActiveMods(state);
+    const ok = sendControl(mods.length > 0 ? { t: "click", btn, count: 1, mods } : { t: "click", btn, count: 1 });
+    if (ok) {
+      if (mods.length > 0) dispatch({ type: "CONSUME_ONESHOT_MODS" });
+    } else {
+      dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+    }
+  };
+
+  const toggleDrag = () => {
+    const next = !state.dragging;
+    const ok = engineRef.current?.setDragLock(next) ?? false;
+    if (!ok) {
+      dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+      return;
+    }
+    dispatch({ type: "PATCH", patch: { dragging: next } });
+    dispatch({ type: "SHOW_HUD", text: next ? "Đang giữ kéo thả" : "Đã thả chuột" });
+  };
+
+  return (
+    <>
+      <section id="trackpad-panel" className="trackpad-panel flex min-h-0 flex-1 flex-col gap-2 px-3 pt-2" aria-label="Trackpad">
+        <div id="trackpad" ref={trackpadRef} role="application" aria-label="Bàn di chuột Mac">
+          <div className="pointer-events-none absolute right-2 bottom-1 left-3 flex items-center justify-between gap-2">
+            <span
+              id="trackpad-hint"
+              className={cn(
+                "truncate text-[0.6875rem] leading-tight text-muted-foreground transition-opacity",
+                state.trackpadHintSeen && "opacity-0",
+              )}
+            >
+              1 ngón: chuột · 2 ngón: cuộn
+            </span>
+            <button
+              id="trackpad-gestures-link"
+              className="pointer-events-auto min-h-[44px] min-w-[44px] cursor-pointer border-0 bg-transparent px-2 text-[0.6875rem] font-semibold whitespace-nowrap text-foreground underline underline-offset-2"
+              type="button"
+              onClick={() => {
+                dispatch({ type: "PATCH", patch: { cmdFilter: "gestures" } });
+                dispatch({ type: "OPEN_SHEET", sheet: "commands" });
+              }}
+            >
+              Cử chỉ
+            </button>
+          </div>
+        </div>
+
+        <div
+          id="a11y-mouse-bar"
+          className={cn("grid shrink-0 grid-cols-3 gap-2", !state.showMouseButtons && "hidden")}
+          role="group"
+          aria-label="Nút chuột trợ năng"
+        >
+          <button id="btn-left-click" className="ui-btn secondary" type="button" onClick={() => sendClick("left")}>
+            Chuột trái
+          </button>
+          <button id="btn-right-click" className="ui-btn secondary" type="button" onClick={() => sendClick("right")}>
+            Chuột phải
+          </button>
+          <button
+            id="btn-drag-a11y"
+            className={cn("ui-btn secondary", state.dragging && "active")}
+            type="button"
+            aria-pressed={state.dragging}
+            onClick={toggleDrag}
+          >
+            Kéo thả
+          </button>
+        </div>
+      </section>
+
+      <div
+        id="control-mod-bar"
+        className={cn(
+          "control-mod-bar grid shrink-0 grid-cols-6 gap-1 px-3 pt-2",
+          !state.modBarOpen && "hidden",
+        )}
+        role="group"
+        aria-label="Thao tác chuột và phím bổ trợ"
+      >
+        <button
+          id="btn-quick-right-click"
+          className="ui-key min-w-0 px-0.5 text-[0.8125rem]"
+          type="button"
+          aria-label="Chuột phải"
+          onClick={() => sendClick("right")}
+        >
+          Phải
+        </button>
+        <button
+          id="btn-drag-lock"
+          className={cn("ui-key min-w-0 px-0.5 text-[0.8125rem]", state.dragging && "active")}
+          type="button"
+          aria-pressed={state.dragging}
+          aria-label="Kéo thả"
+          onClick={toggleDrag}
+        >
+          Kéo
+        </button>
+        {MOD_BUTTONS.map(({ mod, symbol, label }) => {
+          const active = isModActive(state, mod);
+          const locked = isModLocked(state, mod);
+          return (
+            <button
+              key={mod}
+              className={cn("ui-key min-w-0 px-0.5 text-[0.9375rem]", active && "active", locked && "locked")}
+              type="button"
+              data-mod={mod}
+              aria-pressed={active}
+              aria-label={label}
+              onClick={() => onModTap(mod)}
+            >
+              {symbol}
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
