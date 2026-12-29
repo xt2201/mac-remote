@@ -125,13 +125,15 @@ if !isLaunchdManaged, let bid = Bundle.main.bundleIdentifier {
 }
 
 let forceOpenOnboarding = cliArgs.contains("--open-onboarding")
-let app = NSApplication.shared
-let delegate = AppDelegate(
-    paths: paths,
-    host: hostPort.host,
-    port: hostPort.port,
-    version: RuntimeBootstrap.resolveVersion(runtimeURL: paths.runtimeURL),
-    forceOpenOnboarding: forceOpenOnboarding
-)
-app.delegate = delegate
-app.run()
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate(
+        paths: paths,
+        host: hostPort.host,
+        port: hostPort.port,
+        version: RuntimeBootstrap.resolveVersion(runtimeURL: paths.runtimeURL),
+        forceOpenOnboarding: forceOpenOnboarding
+    )
+    app.delegate = delegate
+    app.run()
+}

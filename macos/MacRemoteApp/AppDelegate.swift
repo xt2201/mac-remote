@@ -1,81 +1,32 @@
 import AppKit
 import Foundation
+import SwiftUI
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let paths: RuntimePaths
     private var host: String
     private var port: Int
     private var version: String
 
     private var statusItem: NSStatusItem!
-    private let menu = NSMenu()
-    private let headerItem = NSMenuItem(title: "MacRemote", action: nil, keyEquivalent: "")
-    private let stateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let permItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let tailscaleInfoItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let openLocalItem = NSMenuItem(
-        title: L10n.t("Open Control Page", vi: "Mở trang điều khiển"),
-        action: #selector(openLocalControlPage),
-        keyEquivalent: "o"
-    )
-    private let openTailscaleItem = NSMenuItem(
-        title: L10n.t("Open via Tailscale HTTPS", vi: "Mở qua Tailscale HTTPS"),
-        action: #selector(openTailscaleControlPage),
-        keyEquivalent: ""
-    )
-    private let pairPhoneItem = NSMenuItem(
-        title: L10n.t("6-Digit PIN & Pairing…", vi: "Cài mã PIN 6 số / Ghép nối…"),
-        action: #selector(openPairingWindow),
-        keyEquivalent: "p"
-    )
-    private let setupWizardItem = NSMenuItem(
-        title: L10n.t("Setup Wizard…", vi: "Hướng dẫn thiết lập…"),
-        action: #selector(openOnboardingWizard),
-        keyEquivalent: ""
-    )
-    private let restartItem = NSMenuItem(
-        title: L10n.t("Restart Daemon", vi: "Khởi động lại daemon"),
-        action: #selector(restartDaemon),
-        keyEquivalent: "r"
-    )
-    private let loginItemToggle = NSMenuItem(
-        title: L10n.t("Launch at Login", vi: "Mở cùng macOS"),
-        action: #selector(toggleLaunchAtLogin),
-        keyEquivalent: ""
-    )
-    private let permActionItem = NSMenuItem(
-        title: L10n.t("Check / Grant macOS Permissions…", vi: "Kiểm tra / Cấp quyền macOS…"),
-        action: #selector(checkPermissions),
-        keyEquivalent: ""
-    )
-    private let logsItem = NSMenuItem(
-        title: L10n.t("Open Logs Folder", vi: "Mở thư mục Log"),
-        action: #selector(openLogsFolder),
-        keyEquivalent: ""
-    )
-    private let checkUpdatesItem = NSMenuItem(
-        title: L10n.t("Check for Updates…", vi: "Kiểm tra cập nhật…"),
-        action: #selector(checkForUpdates),
-        keyEquivalent: ""
-    )
-    private let quitItem = NSMenuItem(
-        title: L10n.t("Quit MacRemote", vi: "Thoát MacRemote"),
-        action: #selector(quitApp),
-        keyEquivalent: "q"
-    )
+    private let popover = NSPopover()
+    private let rightClickMenu = NSMenu()
+    private var eventMonitor: Any?
+
+    private var appState: AppState!
+    private var companionWindow: CompanionWindowController?
+    private var pairingWindow: PairingWindowController?
+    private var onboardingWindow: OnboardingWindowController?
+    private var updateManager: UpdateManager?
 
     private var child: Process?
     private var isShuttingDown = false
     private var isRestarting = false
-    private var lastExitCode: Int32?
-    private var healthOK = false
-    private var tailscaleURL: URL?
     private var restartDelaySec: TimeInterval = 1.0
-    private var healthTimer: Timer?
-    private var pairingWindow: PairingWindowController?
-    private var onboardingWindow: OnboardingWindowController?
-    private var updateManager: UpdateManager?
-    private var availableUpdateVersion: String?
+    private var pollTimer: Timer?
+    private var isCompanionVisible = false
+    private var isPopoverVisible = false
     private let forceOpenOnboarding: Bool
     private var sigTermSource: DispatchSourceSignal?
     private var sigIntSource: DispatchSourceSignal?
@@ -90,19 +41,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
+        appState = AppState(paths: paths, host: host, port: port, version: version)
+        appState.onOpenCompanion = { [weak self] tab in
+            self?.openCompanion(tab: tab)
+        }
+        appState.onOpenOnboarding = { [weak self] in
+            self?.showOnboarding(startingAt: nil)
+        }
+        appState.onRestartDaemon = { [weak self] in
+            self?.restartDaemon()
+        }
+        appState.onCheckUpdates = { [weak self] in
+            self?.checkForUpdates()
+        }
+        appState.onOpenLogs = { [weak self] in
+            self?.openLogsFolder()
+        }
+        appState.onOpenWebControl = { [weak self] in
+            self?.openLocalControlPage()
+        }
+        appState.onQuitApp = { [weak self] in
+            self?.quitApp()
+        }
+        appState.onActivationPolicyChanged = { [weak self] in
+            self?.updateActivationPolicy()
+        }
+        appState.onMenuIconStateChanged = { [weak self] in
+            self?.updateMenuIcon()
+        }
+
         setupMainMenu()
-        setupMenuBar()
+        setupMenuBarPopover()
         installSignalHandlers()
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(50))
+                self?.updateActivationPolicy()
+            }
+        }
+        updateActivationPolicy()
         startDaemon()
         probeHealth()
         setupUpdateManager()
         evaluateFirstRunOnboarding()
-        healthTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
-            self?.probeHealth()
-        }
+        reschedulePollTimer()
+
         DispatchQueue.main.asyncAfter(deadline: .now() + 15.0) { [weak self] in
             self?.updateManager?.runPassiveCheckIfDue()
+        }
+    }
+
+    private func updateActivationPolicy() {
+        let hasVisibleWindow =
+            isCompanionVisible ||
+            (onboardingWindow?.window?.isVisible == true) ||
+            (pairingWindow?.window?.isVisible == true)
+        if !appState.menuBarOnly || hasVisibleWindow {
+            if NSApp.activationPolicy() != .regular {
+                NSApp.setActivationPolicy(.regular)
+            }
+        } else if NSApp.activationPolicy() != .accessory {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    private func reschedulePollTimer() {
+        pollTimer?.invalidate()
+        let interval: TimeInterval = (isPopoverVisible || isCompanionVisible) ? 3.0 : 15.0
+        pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.probeHealth()
+                self.appState.pollAll()
+            }
         }
     }
 
@@ -117,37 +132,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.restartDaemon()
             },
             onUpdateAvailable: { [weak self] manifest in
-                self?.availableUpdateVersion = manifest?.version
-                self?.refreshMenuUI()
+                Task { @MainActor [weak self] in
+                    self?.appState.availableUpdateVersion = manifest?.version
+                }
             }
         )
     }
 
     private func evaluateFirstRunOnboarding() {
-        let defaults = UserDefaults.standard
         if forceOpenOnboarding {
             showOnboarding(startingAt: nil)
             probeTailscaleURL()
             return
         }
-        if defaults.object(forKey: OnboardingWindowController.resumeStepKey) != nil {
-            let resume = defaults.integer(forKey: OnboardingWindowController.resumeStepKey)
-            defaults.removeObject(forKey: OnboardingWindowController.resumeStepKey)
+        if UserDefaults.standard.object(forKey: OnboardingWindowController.resumeStepKey) != nil {
+            let resume = UserDefaults.standard.integer(forKey: OnboardingWindowController.resumeStepKey)
+            UserDefaults.standard.removeObject(forKey: OnboardingWindowController.resumeStepKey)
             showOnboarding(startingAt: resume)
             probeTailscaleURL()
             return
         }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let status = SystemIntegration.probeTailscaleStatus()
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 guard let self = self else { return }
-                self.tailscaleURL = status.serveURL
-                self.refreshMenuUI()
+                self.appState.tailscaleURL = status.serveURL
                 let ax = SystemIntegration.isAccessibilityGranted()
                 let sr = SystemIntegration.isScreenRecordingGranted()
-                let completed = defaults.bool(forKey: OnboardingWindowController.completedKey)
+                let store = UserDefaults.standard
+                let completed = store.bool(forKey: OnboardingWindowController.completedKey)
                 if ax && sr && status.serveURL != nil {
-                    defaults.set(true, forKey: OnboardingWindowController.completedKey)
+                    store.set(true, forKey: OnboardingWindowController.completedKey)
                 } else if !completed {
                     self.showOnboarding(startingAt: nil)
                 }
@@ -156,62 +171,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        openLocalControlPage()
+        openCompanion(tab: appState.selectedTab)
         return false
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
-        refreshMenuUI()
         let dockMenu = NSMenu()
-        let dockState = NSMenuItem(title: stateItem.title, action: nil, keyEquivalent: "")
-        dockState.isEnabled = false
-        let dockPerms = NSMenuItem(title: permItem.title, action: nil, keyEquivalent: "")
-        dockPerms.isEnabled = false
-        dockMenu.addItem(dockState)
-        dockMenu.addItem(dockPerms)
-        dockMenu.addItem(.separator())
-
         let openItem = NSMenuItem(
-            title: L10n.t("Open Control Page", vi: "Mở trang điều khiển"),
-            action: #selector(openLocalControlPage),
+            title: L10n.t("Open MacRemote", vi: "Mở MacRemote"),
+            action: #selector(openCompanionDefault),
             keyEquivalent: ""
         )
         openItem.target = self
+        let shortcutsItem = NSMenuItem(
+            title: L10n.t("Shortcuts Studio", vi: "Quản lý phím tắt"),
+            action: #selector(openCompanionShortcuts),
+            keyEquivalent: ""
+        )
+        shortcutsItem.target = self
+        let updatesItem = NSMenuItem(
+            title: L10n.t("Check for Updates…", vi: "Kiểm tra cập nhật…"),
+            action: #selector(checkForUpdates),
+            keyEquivalent: ""
+        )
+        updatesItem.target = self
         dockMenu.addItem(openItem)
-
-        if let tsURL = tailscaleURL {
-            let tsItem = NSMenuItem(
-                title: L10n.f("Open via Tailscale (%@)", vi: "Mở qua Tailscale (%@)", tsURL.host ?? "HTTPS"),
-                action: #selector(openTailscaleControlPage),
-                keyEquivalent: ""
-            )
-            tsItem.target = self
-            dockMenu.addItem(tsItem)
-        }
-
-        let pairDockItem = NSMenuItem(
-            title: L10n.t("6-Digit PIN & Pairing…", vi: "Cài mã PIN 6 số / Ghép nối…"),
-            action: #selector(openPairingWindow),
-            keyEquivalent: ""
-        )
-        pairDockItem.target = self
-        dockMenu.addItem(pairDockItem)
-
-        let wizardDockItem = NSMenuItem(
-            title: L10n.t("Setup Wizard…", vi: "Hướng dẫn thiết lập…"),
-            action: #selector(openOnboardingWizard),
-            keyEquivalent: ""
-        )
-        wizardDockItem.target = self
-        dockMenu.addItem(wizardDockItem)
-
-        let restartDockItem = NSMenuItem(
-            title: L10n.t("Restart Daemon", vi: "Khởi động lại daemon"),
-            action: #selector(restartDaemon),
-            keyEquivalent: ""
-        )
-        restartDockItem.target = self
-        dockMenu.addItem(restartDockItem)
+        dockMenu.addItem(shortcutsItem)
+        dockMenu.addItem(.separator())
+        dockMenu.addItem(updatesItem)
         return dockMenu
     }
 
@@ -223,23 +210,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appMenuItem.submenu = appMenu
 
         let openItem = NSMenuItem(
-            title: L10n.t("Open Control Page", vi: "Mở trang điều khiển"),
-            action: #selector(openLocalControlPage),
+            title: L10n.t("Open MacRemote", vi: "Mở MacRemote"),
+            action: #selector(openCompanionDefault),
             keyEquivalent: "o"
         )
         openItem.target = self
-        let pairAppItem = NSMenuItem(
-            title: L10n.t("6-Digit PIN & Pairing…", vi: "Cài mã PIN 6 số / Ghép nối…"),
-            action: #selector(openPairingWindow),
-            keyEquivalent: "p"
+        let settingsItem = NSMenuItem(
+            title: L10n.t("Settings…", vi: "Cài đặt…"),
+            action: #selector(openCompanionSettings),
+            keyEquivalent: ","
         )
-        pairAppItem.target = self
-        let restartAppItem = NSMenuItem(
-            title: L10n.t("Restart Daemon", vi: "Khởi động lại daemon"),
-            action: #selector(restartDaemon),
-            keyEquivalent: "r"
-        )
-        restartAppItem.target = self
+        settingsItem.target = self
         let updateAppItem = NSMenuItem(
             title: L10n.t("Check for Updates…", vi: "Kiểm tra cập nhật…"),
             action: #selector(checkForUpdates),
@@ -254,8 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         quitAppItem.target = self
 
         appMenu.addItem(openItem)
-        appMenu.addItem(pairAppItem)
-        appMenu.addItem(restartAppItem)
+        appMenu.addItem(settingsItem)
         appMenu.addItem(updateAppItem)
         appMenu.addItem(.separator())
         appMenu.addItem(quitAppItem)
@@ -264,16 +244,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         isShuttingDown = true
-        healthTimer?.invalidate()
+        pollTimer?.invalidate()
+        stopEventMonitor()
         stopDaemonSync()
     }
 
-    private func makeMonochromeMenuIcon(active: Bool) -> NSImage {
+    // MARK: - Menu Bar Icon & Popover
+
+    private func makeMenuIcon(hasActiveClient: Bool) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: true) { _ in
-            let color: NSColor = active ? .labelColor : .tertiaryLabelColor
-            color.setStroke()
-            color.setFill()
+            NSColor.labelColor.setStroke()
+            NSColor.labelColor.setFill()
 
             let tip = NSPoint(x: 7.4, y: 7.4)
 
@@ -303,115 +285,124 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cursor.fill()
             cursor.stroke()
 
+            if hasActiveClient {
+                NSColor.controlAccentColor.setFill()
+                let dot = NSBezierPath(ovalIn: NSRect(x: 12.5, y: 1.5, width: 4.5, height: 4.5))
+                dot.fill()
+            }
             return true
         }
-        image.isTemplate = true
+        // Use non-template mode when showing colored active badge dot
+        image.isTemplate = !hasActiveClient
         image.accessibilityDescription = "MacRemote"
         return image
     }
 
-    private func setupMenuBar() {
+    private func updateMenuIcon() {
+        guard let btn = statusItem?.button else { return }
+        btn.image = makeMenuIcon(hasActiveClient: appState.streamingClients > 0)
+        btn.appearsDisabled = !(appState.daemonRunning && appState.healthOK)
+    }
+
+    private func setupMenuBarPopover() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let btn = statusItem.button {
-            btn.image = makeMonochromeMenuIcon(active: true)
+            btn.image = makeMenuIcon(hasActiveClient: false)
             btn.toolTip = "MacRemote"
+            btn.target = self
+            btn.action = #selector(handleStatusBarClick(_:))
+            btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
 
-        menu.delegate = self
-        headerItem.isEnabled = false
-        stateItem.isEnabled = false
-        permItem.isEnabled = false
-        tailscaleInfoItem.isEnabled = false
-        tailscaleInfoItem.isHidden = true
-
-        openLocalItem.target = self
-        openTailscaleItem.target = self
-        openTailscaleItem.isHidden = true
-        pairPhoneItem.target = self
-        setupWizardItem.target = self
-        restartItem.target = self
-        loginItemToggle.target = self
-        permActionItem.target = self
-        checkUpdatesItem.target = self
-        logsItem.target = self
-        quitItem.target = self
-
-        menu.addItem(headerItem)
-        menu.addItem(stateItem)
-        menu.addItem(permItem)
-        menu.addItem(tailscaleInfoItem)
-        menu.addItem(.separator())
-        menu.addItem(openLocalItem)
-        menu.addItem(openTailscaleItem)
-        menu.addItem(pairPhoneItem)
-        menu.addItem(setupWizardItem)
-        menu.addItem(restartItem)
-        menu.addItem(.separator())
-        menu.addItem(loginItemToggle)
-        menu.addItem(permActionItem)
-        menu.addItem(checkUpdatesItem)
-        menu.addItem(logsItem)
-        menu.addItem(.separator())
-        menu.addItem(quitItem)
-
-        statusItem.menu = menu
-        refreshMenuUI()
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        refreshMenuUI()
-        probeHealth()
-        probeTailscaleURL()
-    }
-
-    private func refreshMenuUI() {
-        let hp = RuntimeBootstrap.resolveHostAndPort(runtimeURL: paths.runtimeURL)
-        host = hp.host
-        port = hp.port
-        version = RuntimeBootstrap.resolveVersion(runtimeURL: paths.runtimeURL)
-
-        headerItem.title = "MacRemote v\(version)"
-        let running = child?.isRunning == true
-        if running && healthOK {
-            stateItem.title = L10n.f("Status: ● Running (%@:%d)", vi: "Trạng thái: ● Đang chạy (%@:%d)", host, port)
-        } else if running {
-            stateItem.title = L10n.f("Status: ◐ Starting (%@:%d)…", vi: "Trạng thái: ◐ Đang khởi động (%@:%d)…", host, port)
-        } else if let code = lastExitCode {
-            stateItem.title = L10n.f("Status: ○ Stopped (exit %d)", vi: "Trạng thái: ○ Tạm dừng (mã %d)", code)
-        } else {
-            stateItem.title = L10n.t("Status: ○ Not running", vi: "Trạng thái: ○ Không chạy")
+        popover.behavior = .transient
+        popover.delegate = self
+        popover.contentSize = NSSize(width: 320, height: 340)
+        let popoverView = MenuBarPopoverView(state: appState) { [weak self] in
+            self?.closePopover()
         }
+        popover.contentViewController = NSHostingController(rootView: popoverView)
 
-        let ax = SystemIntegration.isAccessibilityGranted()
-        let sr = SystemIntegration.isScreenRecordingGranted()
-        permItem.title = L10n.f(
-            "Permissions: Accessibility %@ · Screen %@",
-            vi: "Quyền: Accessibility %@ · Screen %@",
-            ax ? "✓" : "✕",
-            sr ? "✓" : "✕"
+        // Minimal right-click menu
+        let openItem = NSMenuItem(
+            title: L10n.t("Open MacRemote", vi: "Mở MacRemote"),
+            action: #selector(openCompanionDefault),
+            keyEquivalent: ""
         )
+        openItem.target = self
+        let updateItem = NSMenuItem(
+            title: L10n.t("Check for Updates…", vi: "Kiểm tra cập nhật…"),
+            action: #selector(checkForUpdates),
+            keyEquivalent: ""
+        )
+        updateItem.target = self
+        let quitItem = NSMenuItem(
+            title: L10n.t("Quit MacRemote", vi: "Thoát MacRemote"),
+            action: #selector(quitApp),
+            keyEquivalent: "q"
+        )
+        quitItem.target = self
+        rightClickMenu.addItem(openItem)
+        rightClickMenu.addItem(updateItem)
+        rightClickMenu.addItem(.separator())
+        rightClickMenu.addItem(quitItem)
+    }
 
-        loginItemToggle.state = SystemIntegration.isLaunchAtLoginEnabled() ? .on : .off
-
-        if let newVer = availableUpdateVersion {
-            checkUpdatesItem.title = L10n.f("Update Available (v%@)…", vi: "Có bản mới (v%@)…", newVer)
-        } else {
-            checkUpdatesItem.title = L10n.t("Check for Updates…", vi: "Kiểm tra cập nhật…")
+    @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp {
+            closePopover()
+            statusItem.menu = rightClickMenu
+            statusItem.button?.performClick(nil)
+            statusItem.menu = nil
+            return
         }
-
-        if let tsURL = tailscaleURL {
-            tailscaleInfoItem.title = "Tailscale: \(tsURL.absoluteString)"
-            tailscaleInfoItem.isHidden = false
-            openTailscaleItem.isHidden = false
+        if popover.isShown {
+            closePopover()
         } else {
-            tailscaleInfoItem.isHidden = true
-            openTailscaleItem.isHidden = true
-        }
-
-        if let btn = statusItem.button {
-            btn.appearsDisabled = !(running && healthOK)
+            showPopover(relativeTo: sender)
         }
     }
+
+    private func showPopover(relativeTo button: NSStatusBarButton) {
+        appState.pollAll()
+        probeTailscaleURL()
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        isPopoverVisible = true
+        reschedulePollTimer()
+        startEventMonitor()
+    }
+
+    private func closePopover() {
+        popover.performClose(nil)
+        isPopoverVisible = false
+        stopEventMonitor()
+        reschedulePollTimer()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        isPopoverVisible = false
+        stopEventMonitor()
+        reschedulePollTimer()
+    }
+
+    private func startEventMonitor() {
+        stopEventMonitor()
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            if self?.popover.isShown == true {
+                self?.closePopover()
+            }
+        }
+    }
+
+    private func stopEventMonitor() {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+            eventMonitor = nil
+        }
+    }
+
+    // MARK: - Daemon lifecycle
 
     private func installSignalHandlers() {
         let makeHandler: (Int32) -> DispatchSourceSignal = { [weak self] sig in
@@ -436,9 +427,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         guard let pythonURL = RuntimeBootstrap.resolvePythonExecutable(paths: paths) else {
             fputs("ERROR: Python executable not found in \(paths.runtimeURL.path)\n", stderr)
-            lastExitCode = 127
-            healthOK = false
-            refreshMenuUI()
+            appState.lastExitCode = 127
+            appState.daemonRunning = false
+            appState.healthOK = false
+            updateMenuIcon()
             return
         }
 
@@ -468,13 +460,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if self.child === finished {
                     self.child = nil
                 }
-                self.lastExitCode = finished.terminationStatus
-                self.healthOK = false
-                self.refreshMenuUI()
+                self.appState.lastExitCode = finished.terminationStatus
+                self.appState.daemonRunning = false
+                self.appState.healthOK = false
+                self.updateMenuIcon()
 
-                if self.isShuttingDown {
-                    return
-                }
+                if self.isShuttingDown { return }
                 if self.isRestarting {
                     self.isRestarting = false
                     self.restartDelaySec = 1.0
@@ -494,15 +485,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             try proc.run()
             child = proc
-            lastExitCode = nil
+            appState.lastExitCode = nil
+            appState.daemonRunning = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 self?.probeHealth()
+                self?.appState.pollAll()
             }
         } catch {
             fputs("ERROR: Failed to launch daemon: \(error.localizedDescription)\n", stderr)
-            healthOK = false
+            appState.daemonRunning = false
+            appState.healthOK = false
         }
-        refreshMenuUI()
+        updateMenuIcon()
     }
 
     func stopDaemonSync() {
@@ -519,13 +513,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             kill(proc.processIdentifier, SIGKILL)
         }
         child = nil
-        healthOK = false
+        appState.daemonRunning = false
+        appState.healthOK = false
     }
 
     func probeHealth() {
         guard child?.isRunning == true else {
-            healthOK = false
-            refreshMenuUI()
+            appState.daemonRunning = false
+            appState.healthOK = false
+            updateMenuIcon()
             return
         }
         guard let url = URL(string: "http://\(host):\(port)/health") else { return }
@@ -533,12 +529,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
             let ok = err == nil && (resp as? HTTPURLResponse)?.statusCode == 200
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 guard let self = self else { return }
-                let changed = self.healthOK != ok
-                self.healthOK = ok
+                let changed = self.appState.healthOK != ok
+                self.appState.daemonRunning = true
+                self.appState.healthOK = ok
                 if ok { self.restartDelaySec = 1.0 }
-                if changed { self.refreshMenuUI() }
+                if changed { self.updateMenuIcon() }
             }
         }.resume()
     }
@@ -546,11 +543,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func probeTailscaleURL() {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let status = SystemIntegration.probeTailscaleStatus()
-            DispatchQueue.main.async {
-                self?.tailscaleURL = status.serveURL
-                self?.refreshMenuUI()
+            Task { @MainActor [weak self] in
+                self?.appState.tailscaleURL = status.serveURL
             }
         }
+    }
+
+    // MARK: - Window Actions
+
+    private func openCompanion(tab: CompanionTab) {
+        if companionWindow == nil {
+            companionWindow = CompanionWindowController(state: appState) { [weak self] visible in
+                guard let self = self else { return }
+                self.isCompanionVisible = visible
+                self.reschedulePollTimer()
+                self.updateActivationPolicy()
+            }
+        }
+        companionWindow?.present(tab: tab)
+    }
+
+    @objc private func openCompanionDefault() {
+        openCompanion(tab: .dashboard)
+    }
+
+    @objc private func openCompanionShortcuts() {
+        openCompanion(tab: .shortcuts)
+    }
+
+    @objc private func openCompanionSettings() {
+        openCompanion(tab: .settings)
     }
 
     @objc private func openLocalControlPage() {
@@ -566,24 +588,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func openPairingWindow() {
-        if pairingWindow == nil {
-            pairingWindow = PairingWindowController(
-                runtimeURL: paths.runtimeURL,
-                getHostPort: { [weak self] in
-                    guard let self = self else { return ("127.0.0.1", 8765) }
-                    return RuntimeBootstrap.resolveHostAndPort(runtimeURL: self.paths.runtimeURL)
-                },
-                getTailscaleURL: { [weak self] in self?.tailscaleURL }
-            )
-        }
-        pairingWindow?.present()
-    }
-
-    @objc private func openOnboardingWizard() {
-        showOnboarding(startingAt: nil)
-    }
-
     private func showOnboarding(startingAt step: Int?) {
         if onboardingWindow == nil {
             onboardingWindow = OnboardingWindowController(
@@ -592,10 +596,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     guard let self = self else { return ("127.0.0.1", 8765) }
                     return RuntimeBootstrap.resolveHostAndPort(runtimeURL: self.paths.runtimeURL)
                 },
-                getTailscaleURL: { [weak self] in self?.tailscaleURL },
+                getTailscaleURL: { [weak self] in self?.appState.tailscaleURL },
                 onTailscaleURLUpdated: { [weak self] url in
-                    self?.tailscaleURL = url
-                    self?.refreshMenuUI()
+                    self?.appState.tailscaleURL = url
                 },
                 onRelaunchRequested: { [weak self] in
                     self?.quitApp()
@@ -603,33 +606,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
         }
         onboardingWindow?.present(startingAt: step)
-    }
-
-    @objc private func openTailscaleControlPage() {
-        if let url = tailscaleURL {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    @objc private func toggleLaunchAtLogin() {
-        let wantEnable = !SystemIntegration.isLaunchAtLoginEnabled()
-        do {
-            try SystemIntegration.setLaunchAtLogin(enabled: wantEnable)
-        } catch {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = L10n.t("Could not update Launch at Login", vi: "Không thể đổi tuỳ chọn mở cùng macOS")
-            alert.informativeText = error.localizedDescription
-            alert.runModal()
-        }
-        refreshMenuUI()
+        updateActivationPolicy()
     }
 
     @objc func restartDaemon() {
         if let proc = child, proc.isRunning {
             isRestarting = true
-            healthOK = false
-            refreshMenuUI()
+            appState.healthOK = false
+            updateMenuIcon()
             let pid = proc.processIdentifier
             proc.terminate()
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
@@ -641,11 +625,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             restartDelaySec = 1.0
             startDaemon()
         }
-    }
-
-    @objc private func checkPermissions() {
-        _ = SystemIntegration.requestMacPermissions()
-        refreshMenuUI()
     }
 
     @objc private func checkForUpdates() {
