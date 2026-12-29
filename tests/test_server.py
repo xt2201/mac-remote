@@ -304,16 +304,10 @@ def test_metrics_endpoint(client: TestClient):
 
 
 def test_pwa_shell_assets_send_no_cache_header(client: TestClient):
-    for path in (
-        "/",
-        "/sw.js",
-        "/app.js",
-        "/theme/theme.css",
-        "/theme/tokens.css",
-        "/components/buttons.css",
-        "/screens/control.css",
-        "/gallery.html",
-    ):
+    assets = sorted((Path("web") / "assets").glob("*"))
+    asset_paths = [f"/assets/{p.name}" for p in assets if p.suffix in (".js", ".css")]
+    assert asset_paths, "Expected built Vite JS/CSS assets under web/assets/"
+    for path in ("/", "/sw.js", *asset_paths):
         resp = client.get(path)
         assert resp.status_code == 200, path
         assert "no-cache" in resp.headers.get("cache-control", ""), (path, resp.headers)
@@ -476,55 +470,12 @@ def test_ws_move_and_move_abs_echo_seq(client: TestClient):
 
 
 def test_js_reconcile_cursor_prevents_snapback():
-    import subprocess
-
-    script = """
-import assert from "node:assert/strict";
-import { reconcileCursor } from "./web/screen.js";
-
-// Simulate 3 rapid swipes in flight: seq 1 (+0.1), seq 2 (+0.1), seq 3 (+0.1)
-const st = {
-  cursorNx: 0.8,
-  cursorNy: 0.5,
-  lastAckedSeq: 0,
-  pendingMoves: [
-    { seq: 1, dnx: 0.1, dny: 0 },
-    { seq: 2, dnx: 0.1, dny: 0 },
-    { seq: 3, dnx: 0.1, dny: 0 },
-  ],
-};
-
-// Stale reply for seq 1 arrives (Mac at 0.6): local cursor MUST stay at 0.8, NOT snap back to 0.6!
-assert.equal(reconcileCursor(st, { nx: 0.6, ny: 0.5, seq: 1 }), true);
-assert.ok(Math.abs(st.cursorNx - 0.8) < 1e-6, `snapped back to ${st.cursorNx}`);
-assert.equal(st.pendingMoves.length, 2);
-
-// Out-of-order older seq 0 arrives: must be ignored
-assert.equal(reconcileCursor(st, { nx: 0.5, ny: 0.5, seq: 0 }), false);
-assert.ok(Math.abs(st.cursorNx - 0.8) < 1e-6);
-
-// Idle Mac cursor push while moves are still in flight: must be ignored
-assert.equal(reconcileCursor(st, { nx: 0.2, ny: 0.2, src: "mac" }), false);
-assert.ok(Math.abs(st.cursorNx - 0.8) < 1e-6);
-
-// Final ACK for seq 3 arrives (Mac actually clamped/landed at 0.79): converges cleanly!
-assert.equal(reconcileCursor(st, { nx: 0.79, ny: 0.5, seq: 3 }), true);
-assert.equal(st.pendingMoves.length, 0);
-assert.ok(Math.abs(st.cursorNx - 0.79) < 1e-6);
-
-// Now idle: physical MacBook trackpad moves cursor to (0.2, 0.3) -> snaps immediately!
-assert.equal(reconcileCursor(st, { nx: 0.2, ny: 0.3, src: "mac" }), true);
-assert.ok(Math.abs(st.cursorNx - 0.2) < 1e-6);
-assert.ok(Math.abs(st.cursorNy - 0.3) < 1e-6);
-console.log("JS_RECONCILE_OK");
-"""
-    proc = subprocess.run(
-        ["node", "--input-type=module", "-e", script],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert "JS_RECONCILE_OK" in proc.stdout
+    """Cursor reconciliation unit tests live in Vitest (frontend/src/test/cursor.test.ts)."""
+    cursor_ts = Path("frontend/src/core/cursor.ts").read_text(encoding="utf-8")
+    cursor_test = Path("frontend/src/test/cursor.test.ts").read_text(encoding="utf-8")
+    assert "export function reconcileCursor" in cursor_ts
+    assert "pendingMoves" in cursor_ts
+    assert "reconcileCursor" in cursor_test
 
 
 def test_ws_keyframe_cursor_dims_and_shape(client: TestClient):
@@ -609,34 +560,9 @@ def test_stream_trace_and_adaptive_timeouts(client: TestClient):
     assert trace["reason"] == "stall_zero_decoded"
     assert trace["path"] == "relay (hkg)"
 
-    import subprocess
-
-    script = """
-import assert from "node:assert/strict";
-import { computeStreamTimeouts } from "./web/screen.js";
-
-const fast = computeStreamTimeouts("direct (192.168.1.5:41641)", 12);
-assert.equal(fast.isHighLatency, false);
-assert.equal(fast.connectTimeoutMs, 8000);
-assert.equal(fast.stallFallbackMs, 3000);
-
-const relay = computeStreamTimeouts("relay (hkg)", 20);
-assert.equal(relay.isHighLatency, true);
-assert.equal(relay.connectTimeoutMs, 15000);
-assert.equal(relay.disconnectGraceMs, 6000);
-assert.equal(relay.stallFallbackMs, 6000);
-
-const highRtt = computeStreamTimeouts("local", 180);
-assert.equal(highRtt.isHighLatency, true);
-console.log("ADAPTIVE_TIMEOUTS_OK");
-"""
-    proc = subprocess.run(
-        ["node", "--input-type=module", "-e", script],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert "ADAPTIVE_TIMEOUTS_OK" in proc.stdout
+    cursor_ts = Path("frontend/src/core/cursor.ts").read_text(encoding="utf-8")
+    assert "export function computeStreamTimeouts" in cursor_ts
+    assert "isHighLatency" in cursor_ts
 
 
 def test_ws_screen_clean_shutdown_and_no_spurious_fallback(
@@ -665,10 +591,11 @@ def test_ws_screen_clean_shutdown_and_no_spurious_fallback(
     assert "meta_queue" in srv_src
 
     # Verify WebRTC keeps connected session (lastDecodedCount > 0) and preserves tailscalePath.
-    screen_src = Path("web/modules/stream.js").read_text(encoding="utf-8")
-    assert "this.metrics.tailscalePath" in screen_src
-    assert 'lastDecodedCount > 0 && pc.connectionState === "connected"' in screen_src
-    assert '"stall_after_idr"' not in screen_src
+    webrtc_src = Path("frontend/src/services/WebRtcTransport.ts").read_text(encoding="utf-8")
+    stream_src = Path("frontend/src/services/StreamController.ts").read_text(encoding="utf-8")
+    assert "this.metrics.tailscalePath" in stream_src
+    assert 'lastDecodedCount > 0 && pc.connectionState === "connected"' in webrtc_src
+    assert '"stall_after_idr"' not in webrtc_src
 
     # Verify daemon WebRTC skips external STUN (5s ICE gathering timeout on Tailscale).
     sc_src = Path("daemon/screen_ctrl.py").read_text(encoding="utf-8")

@@ -99,6 +99,17 @@ env -i PATH=/usr/bin:/bin HOME="$WORK_DIR/clean_home" "$EMBED_PY" -c \
   "import fastapi, uvicorn, aiortc, av, PIL, Quartz, AppKit, ApplicationServices, dotenv"
 echo "[OK]   Embedded Python imports passed"
 
+echo "==> Building React frontend -> web/"
+if ! command -v npm >/dev/null 2>&1; then
+  echo "ERROR: npm not found. Install Node.js 22+ to build frontend/." >&2
+  exit 1
+fi
+(
+  cd "$REPO_ROOT/frontend"
+  npm ci
+  npm run build
+)
+
 # 3. Copy runtime payload seed (never include .env or __pycache__)
 cp -p "$REPO_ROOT/VERSION" "$SEED_DIR/VERSION"
 cp -p "$REPO_ROOT/NATIVE_SHELL_VERSION" "$SEED_DIR/NATIVE_SHELL_VERSION"
@@ -112,8 +123,8 @@ rsync -a --no-links "$REPO_ROOT/web/" "$SEED_DIR/web/"
 # 4. Generate AppIcon.icns using embedded Python
 echo "==> Generating AppIcon.icns"
 "$EMBED_PY" "$REPO_ROOT/scripts/generate_icons.py" \
-  --svg "$REPO_ROOT/web/icon.svg" \
-  --web-dir "$REPO_ROOT/web" \
+  --svg "$REPO_ROOT/frontend/public/icon.svg" \
+  --web-dir "$REPO_ROOT/frontend/public" \
   --build-dir "$WORK_DIR/icons" \
   --icns-only
 

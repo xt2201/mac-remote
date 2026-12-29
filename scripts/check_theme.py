@@ -14,8 +14,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-THEME_CSS = ROOT / "web" / "theme" / "theme.css"
-TOKENS_CSS = ROOT / "web" / "theme" / "tokens.css"
+THEME_CSS = ROOT / "frontend" / "src" / "styles" / "theme" / "theme.css"
+TOKENS_CSS = ROOT / "frontend" / "src" / "styles" / "theme" / "tokens.css"
 
 VAR_RE = re.compile(r"(--[a-zA-Z0-9_-]+)\s*:\s*([^;]+);")
 BLOCK_RE = re.compile(r"([^{}]+)\{([^{}]*)\}", re.S)

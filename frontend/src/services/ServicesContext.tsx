@@ -384,8 +384,8 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
         const restored = await restoreTokenFromCache();
         if (cancelled) return;
         if (restored) {
-          stateRef.current = { ...stateRef.current, token: restored };
-          dispatch({ type: "PATCH", patch: { token: restored } });
+          stateRef.current = { ...stateRef.current, token: restored, activeModal: "none" };
+          dispatch({ type: "PATCH", patch: { token: restored, activeModal: "none" } });
         }
       }
       conn.connectWS();

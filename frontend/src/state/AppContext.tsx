@@ -32,7 +32,14 @@ function loadInitialState(): AppState {
     const val = readPersistedValue(spec);
     if (val !== undefined) patch[prop] = val;
   }
-  return { ...base, ...patch } as AppState;
+  const merged = { ...base, ...patch } as AppState;
+  const hasFragToken =
+    typeof location !== "undefined" && location.hash.includes("token=");
+  if (!merged.token && !hasFragToken) {
+    merged.connState = "auth_required";
+    merged.activeModal = "pair";
+  }
+  return merged;
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {

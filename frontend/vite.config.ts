@@ -6,8 +6,7 @@ export default defineConfig({
   base: "./",
   plugins: [react(), tailwindcss()],
   build: {
-    // Switched to "../web" in Slice 5 once legacy vanilla web/ assets are retired.
-    outDir: "dist",
+    outDir: "../web",
     emptyOutDir: true,
     target: "es2022",
     sourcemap: false,

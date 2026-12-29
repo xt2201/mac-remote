@@ -38,6 +38,7 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
             type="button"
             aria-label="Thao tác chuột và phím bổ trợ"
             aria-expanded={state.modBarOpen}
+            data-icon="mouse-left"
             onClick={() => {
               const nextOpen = !state.modBarOpen;
               dispatch({ type: "PATCH", patch: { modBarOpen: nextOpen } });
@@ -56,6 +57,7 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
             type="button"
             aria-label="Lệnh"
             aria-controls="sheet-commands"
+            data-icon="zap"
             onClick={() => dispatch({ type: "OPEN_SHEET", sheet: "commands" })}
           >
             <Zap size={22} strokeWidth={1.55} aria-hidden="true" />
@@ -69,6 +71,7 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
             className={cn("ui-circle-btn lg", state.keyboardOpen && "selected")}
             type="button"
             aria-label="Gõ"
+            data-icon="keyboard"
             onClick={onToggleKeyboard}
           >
             <Keyboard size={24} strokeWidth={1.55} aria-hidden="true" />
@@ -83,6 +86,7 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
             type="button"
             aria-label="Hiển thị"
             aria-controls="sheet-display"
+            data-icon="sliders"
             onClick={() => dispatch({ type: "OPEN_SHEET", sheet: "display" })}
           >
             <SlidersHorizontal size={22} strokeWidth={1.55} aria-hidden="true" />
@@ -97,6 +101,7 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
             type="button"
             aria-label="Mac"
             aria-controls="sheet-mac"
+            data-icon="laptop"
             onClick={() => dispatch({ type: "OPEN_SHEET", sheet: "mac" })}
           >
             <Laptop size={22} strokeWidth={1.55} aria-hidden="true" />

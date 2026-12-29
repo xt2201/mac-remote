@@ -37,6 +37,22 @@ echo "    Signer:  $SIGN_ID"
 mkdir -p "$RUNTIME_DIR/daemon" "$RUNTIME_DIR/web" "$RUNTIME_DIR/build" "$RUNTIME_DIR/scripts" "$LOG_DIR" "$(dirname "$APP_DST")"
 chmod 700 "$RUNTIME_DIR/daemon"
 
+# 0. Build React PWA frontend into web/ (users never need Node.js; built assets live in web/)
+if [[ -f "$REPO_ROOT/frontend/package.json" ]]; then
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "ERROR: npm not found. Install Node.js 22+ to build frontend/." >&2
+    exit 1
+  fi
+  echo "==> Building frontend/ -> web/"
+  (
+    cd "$REPO_ROOT/frontend"
+    if [[ ! -d node_modules ]]; then
+      npm ci
+    fi
+    npm run build
+  )
+fi
+
 # 1. Copy runtime files (never symlink into ~/Documents, never overwrite runtime daemon/.env)
 cp -p "$REPO_ROOT/VERSION" "$RUNTIME_DIR/VERSION"
 cp -p "$REPO_ROOT/NATIVE_SHELL_VERSION" "$RUNTIME_DIR/NATIVE_SHELL_VERSION"
@@ -130,7 +146,7 @@ compute_native_hash() {
     printf 'min_macos=14.0\n'
     printf 'swift_target=%s\n' "$SWIFT_TARGET"
     printf 'sign_id=%s\n' "$SIGN_ID"
-    for f in "$RUNTIME_DIR/daemon/capture_helper.swift" "$RUNTIME_DIR/macos/MacRemoteApp/"*.swift "$RUNTIME_DIR/web/icon.svg" "$RUNTIME_DIR/scripts/generate_icons.py" "$RUNTIME_DIR/scripts/svg_render.swift"; do
+    for f in "$RUNTIME_DIR/daemon/capture_helper.swift" "$RUNTIME_DIR/macos/MacRemoteApp/"*.swift "$REPO_ROOT/frontend/public/icon.svg" "$RUNTIME_DIR/scripts/generate_icons.py" "$RUNTIME_DIR/scripts/svg_render.swift"; do
       if [[ -f "$f" ]]; then
         printf '%s:%s\n' "$(basename "$f")" "$(shasum -a 256 "$f" | awk '{print $1}')"
       fi
