@@ -16,6 +16,8 @@ daemon/.env
 # Build & runtime artifacts
 build/
 dist/
+frontend/node_modules/
+frontend/dist/
 spikes/
 logs/
 *.log
