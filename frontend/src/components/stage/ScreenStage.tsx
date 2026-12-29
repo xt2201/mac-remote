@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, LockOpen, Play, Pointer } from "lucide-react";
+import { useI18n } from "../../i18n";
 import { GestureEngine } from "../../services/GestureEngine";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState, useAppStateRef } from "../../state/AppContext";
@@ -11,6 +12,7 @@ export function ScreenStage() {
   const stateRef = useAppStateRef();
   const dispatch = useAppDispatch();
   const { stream, metrics, placeholder, sendControl, notifyTapClick, rippleSeq } = useServices();
+  const { t } = useI18n();
 
   const stageRef = useRef<HTMLElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -123,12 +125,12 @@ export function ScreenStage() {
   const qualityBad = state.connState === "reconnecting" || (rtt !== null && rtt >= 150);
   const pillText =
     state.connState === "reconnecting"
-      ? "Đang nối lại"
+      ? t("streamReconnecting")
       : state.streamState === "jpeg"
-        ? "Tương thích"
+        ? t("streamCompat")
         : rtt && rtt > 0
           ? `${rtt} ms`
-          : "Đang xem";
+          : t("streamLive");
 
   const showRetry =
     stream.active &&
@@ -142,14 +144,14 @@ export function ScreenStage() {
 
   const statusData = state.statusData;
   const missingPerms = [
-    statusData?.accessibility_granted === false ? "Trợ năng (Accessibility)" : null,
-    statusData?.screen_recording_granted === false ? "Ghi màn hình (Screen Recording)" : null,
+    statusData?.accessibility_granted === false ? t("permAccessibility") : null,
+    statusData?.screen_recording_granted === false ? t("permScreenRecording") : null,
   ].filter(Boolean) as string[];
 
   const drift = metrics.baseLagMs !== null ? `${metrics.driftMs >= 0 ? "+" : ""}${metrics.driftMs}ms` : "—";
   const statsText = [
-    `${state.streamState === "webrtc" ? `WebRTC H.264 (dc:${metrics.dcState})` : state.streamState === "jpeg" ? "JPEG WS (ack)" : `đang nối (ice:${metrics.iceState})`} | ${metrics.path}`,
-    `${metrics.res} ${metrics.fps}fps ${metrics.kbps}kbps rớt:${metrics.dropped}`,
+    `${state.streamState === "webrtc" ? t("statsWebrtc", { dc: metrics.dcState }) : state.streamState === "jpeg" ? t("statsCompat") : t("statsConnecting", { ice: metrics.iceState })} | ${metrics.path}`,
+    `${metrics.res} ${metrics.fps}fps ${metrics.kbps}kbps ${t("statsDropped")}:${metrics.dropped}`,
     `enc:${metrics.encMs}ms jit:${metrics.jitterMs}ms lag:${metrics.frameLagMs}ms drift:${drift}`,
     `RTT:${metrics.moveRttMs}ms CG:${metrics.cgMs}ms`,
     metrics.lastReason ? `trace:${metrics.lastReason}` : "",
@@ -164,7 +166,7 @@ export function ScreenStage() {
       className="control-stage"
       data-stream-live={String(live)}
       data-reconnecting={String(live && state.connState === "reconnecting")}
-      aria-label="Màn hình Mac"
+      aria-label={t("screenAria")}
     >
       <div
         id="screen-hud-top"
@@ -179,7 +181,7 @@ export function ScreenStage() {
               !live && state.connState !== "reconnecting" && "hidden",
             )}
             type="button"
-            aria-label="Chất lượng kết nối — mở cài đặt nâng cao"
+            aria-label={t("hudQualityAria")}
             onClick={() => {
               dispatch({ type: "OPEN_SHEET", sheet: "display" });
               dispatch({ type: "PATCH", patch: { displaySubpage: "advanced" } });
@@ -202,7 +204,7 @@ export function ScreenStage() {
             type="button"
             onClick={() => stream.retryWebRTC()}
           >
-            <span className="hud-pill-face">Thử lại chất lượng cao</span>
+            <span className="hud-pill-face">{t("hudRetryHigh")}</span>
           </button>
         </div>
 
@@ -213,14 +215,14 @@ export function ScreenStage() {
             type="button"
             aria-label={
               state.dragging
-                ? "Đang kéo thả — chạm để thả"
-                : `Đổi chế độ chạm: ${isDirect ? "Chạm thẳng" : "Di chuột"}`
+                ? t("hudDragReleaseAria")
+                : t("hudTouchSwitchAria", { mode: isDirect ? t("touchDirect") : t("touchTrackpad") })
             }
             onClick={() => {
               if (state.dragging) {
                 sendControl({ t: "up", btn: "left" });
                 dispatch({ type: "PATCH", patch: { dragging: false } });
-                dispatch({ type: "SHOW_HUD", text: "Đã thả chuột" });
+                dispatch({ type: "SHOW_HUD", text: t("mouseReleased") });
                 return;
               }
               const nextMode = isDirect ? "trackpad" : "direct";
@@ -233,7 +235,7 @@ export function ScreenStage() {
           >
             <span className="hud-pill-face">
               <Pointer size={13} strokeWidth={1.65} aria-hidden="true" />
-              <span id="hud-touch-label">{state.dragging ? "Đang kéo" : isDirect ? "Chạm thẳng" : "Di chuột"}</span>
+              <span id="hud-touch-label">{state.dragging ? t("dragStop") : isDirect ? t("touchDirect") : t("touchTrackpad")}</span>
             </span>
           </button>
 
@@ -243,7 +245,7 @@ export function ScreenStage() {
               ref={zoomBtnRef}
               className="hud-pill-btn hidden"
               type="button"
-              aria-label="Đặt lại thu phóng (nhấn giữ để chọn mức)"
+              aria-label={t("hudZoomResetAria")}
               aria-expanded={zoomMenuOpen}
               onPointerDown={() => {
                 heldRef.current = false;
@@ -283,7 +285,7 @@ export function ScreenStage() {
                 !zoomMenuOpen && "hidden",
               )}
               role="menu"
-              aria-label="Chọn mức thu phóng"
+              aria-label={t("hudZoomMenuAria")}
             >
               {[1, 2, 3].map((preset) => (
                 <button
@@ -321,7 +323,7 @@ export function ScreenStage() {
         <img
           id="screen-jpeg"
           ref={jpegRef}
-          alt="Màn hình Mac"
+          alt={t("screenAria")}
           className="pointer-events-none hidden h-full w-full object-contain"
         />
         <div id="click-ripple" ref={rippleRef} className="click-ripple" aria-hidden="true" />
@@ -364,11 +366,11 @@ export function ScreenStage() {
               id="btn-stream-cta"
               className={cn("cta-circle-btn", !placeholder.showCta && "hidden")}
               type="button"
-              aria-label="Xem màn hình"
+              aria-label={t("displayStartStream")}
               onClick={() => void stream.start({ userInitiated: true })}
             >
               <Play size={24} strokeWidth={1.55} aria-hidden="true" />
-              <span>Xem màn hình</span>
+              <span>{t("displayStartStream")}</span>
             </button>
           </div>
           <p id="screen-placeholder-text" className="m-0 max-w-[260px] text-[0.6875rem] text-[var(--stat-dark-muted)]">
@@ -385,11 +387,9 @@ export function ScreenStage() {
           role="alert"
         >
           <AlertTriangle size={32} strokeWidth={1.55} aria-hidden="true" />
-          <h2 className="m-0 text-[1.0625rem]">Thiếu quyền macOS</h2>
+          <h2 className="m-0 text-[1.0625rem]">{t("permTitle")}</h2>
           <p id="banner-perm-text" className="m-0 max-w-[300px] text-[0.8125rem] text-[var(--stat-dark-muted)]">
-            {missingPerms.length > 0
-              ? `Thiếu quyền macOS: ${missingPerms.join(", ")}. Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật để bật cho MacRemote.`
-              : ""}
+            {missingPerms.length > 0 ? t("permBody", { perms: missingPerms.join(", ") }) : ""}
           </p>
         </div>
 
@@ -400,11 +400,11 @@ export function ScreenStage() {
             !(state.unlockEnabled && state.screenLocked) && "hidden",
           )}
           type="button"
-          aria-label="Mở khoá Mac"
+          aria-label={t("unlockMacBtn")}
           onClick={() => dispatch({ type: "OPEN_MODAL", modal: "unlock" })}
         >
           <LockOpen size={16} strokeWidth={1.55} aria-hidden="true" />
-          <span>Mở khoá Mac</span>
+          <span>{t("unlockMacBtn")}</span>
         </button>
 
         <pre

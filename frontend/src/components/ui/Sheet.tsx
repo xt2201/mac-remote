@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { useI18n } from "../../i18n";
 import { cn } from "./cn";
 import { useFocusTrap } from "./useFocusTrap";
 
@@ -30,6 +31,7 @@ export function Sheet({
 }: SheetProps) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
+  const { t } = useI18n();
   const [detent, setDetent] = useState<"half" | "full">(initialDetent);
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -142,7 +144,7 @@ export function Sheet({
                 className="ui-sheet-close"
                 type="button"
                 data-close-sheet
-                aria-label="Đóng"
+                aria-label={t("close")}
                 onClick={onClose}
               >
                 <X size={20} strokeWidth={1.55} />

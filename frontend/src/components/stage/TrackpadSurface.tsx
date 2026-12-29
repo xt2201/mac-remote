@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { ModKey } from "../../core/protocol";
+import { useI18n } from "../../i18n";
 import { GestureEngine } from "../../services/GestureEngine";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState, useAppStateRef } from "../../state/AppContext";
@@ -22,6 +23,7 @@ export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
   const stateRef = useAppStateRef();
   const dispatch = useAppDispatch();
   const { stream, sendControl, notifyTapClick } = useServices();
+  const { t } = useI18n();
 
   const trackpadRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GestureEngine | null>(null);
@@ -74,9 +76,9 @@ export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
     if (btn === "left" && state.dragging) {
       if (sendControl({ t: "up", btn: "left" })) {
         dispatch({ type: "PATCH", patch: { dragging: false } });
-        dispatch({ type: "SHOW_HUD", text: "Đã thả chuột" });
+        dispatch({ type: "SHOW_HUD", text: t("mouseReleased") });
       } else {
-        dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+        dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
       }
       return;
     }
@@ -85,7 +87,7 @@ export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
     if (ok) {
       if (mods.length > 0) dispatch({ type: "CONSUME_ONESHOT_MODS" });
     } else {
-      dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+      dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
     }
   };
 
@@ -93,17 +95,17 @@ export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
     const next = !state.dragging;
     const ok = engineRef.current?.setDragLock(next) ?? false;
     if (!ok) {
-      dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+      dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
       return;
     }
     dispatch({ type: "PATCH", patch: { dragging: next } });
-    dispatch({ type: "SHOW_HUD", text: next ? "Đang giữ kéo thả" : "Đã thả chuột" });
+    dispatch({ type: "SHOW_HUD", text: next ? t("dragHolding") : t("mouseReleased") });
   };
 
   return (
     <>
       <section id="trackpad-panel" className="trackpad-panel flex min-h-0 flex-1 flex-col gap-2 px-3 pt-2" aria-label="Trackpad">
-        <div id="trackpad" ref={trackpadRef} role="application" aria-label="Bàn di chuột Mac">
+        <div id="trackpad" ref={trackpadRef} role="application" aria-label={t("trackpadAria")}>
           <div className="pointer-events-none absolute right-2 bottom-1 left-3 flex items-center justify-between gap-2">
             <span
               id="trackpad-hint"
@@ -112,7 +114,7 @@ export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
                 state.trackpadHintSeen && "opacity-0",
               )}
             >
-              1 ngón: chuột · 2 ngón: cuộn
+              {t("trackpadHint")}
             </span>
             <button
               id="trackpad-gestures-link"
@@ -123,7 +125,7 @@ export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
                 dispatch({ type: "OPEN_SHEET", sheet: "commands" });
               }}
             >
-              Cử chỉ
+              {t("trackpadGesturesBtn")}
             </button>
           </div>
         </div>
@@ -132,13 +134,13 @@ export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
           id="a11y-mouse-bar"
           className={cn("grid shrink-0 grid-cols-3 gap-2", !state.showMouseButtons && "hidden")}
           role="group"
-          aria-label="Nút chuột trợ năng"
+          aria-label={t("trackpadButtonsAria")}
         >
           <button id="btn-left-click" className="ui-btn secondary" type="button" onClick={() => sendClick("left")}>
-            Chuột trái
+            {t("leftClick")}
           </button>
           <button id="btn-right-click" className="ui-btn secondary" type="button" onClick={() => sendClick("right")}>
-            Chuột phải
+            {t("rightClick")}
           </button>
           <button
             id="btn-drag-a11y"
@@ -147,7 +149,7 @@ export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
             aria-pressed={state.dragging}
             onClick={toggleDrag}
           >
-            Kéo thả
+            {t("dragFullLabel")}
           </button>
         </div>
       </section>
@@ -159,26 +161,26 @@ export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
           !state.modBarOpen && "hidden",
         )}
         role="group"
-        aria-label="Thao tác chuột và phím bổ trợ"
+        aria-label={t("trackpadToolsAria")}
       >
         <button
           id="btn-quick-right-click"
           className="ui-key min-w-0 px-0.5 text-[0.8125rem]"
           type="button"
-          aria-label="Chuột phải"
+          aria-label={t("rightClick")}
           onClick={() => sendClick("right")}
         >
-          Phải
+          {t("rightShort")}
         </button>
         <button
           id="btn-drag-lock"
           className={cn("ui-key min-w-0 px-0.5 text-[0.8125rem]", state.dragging && "active")}
           type="button"
           aria-pressed={state.dragging}
-          aria-label="Kéo thả"
+          aria-label={t("dragFullLabel")}
           onClick={toggleDrag}
         >
-          Kéo
+          {t("dragAction")}
         </button>
         {MOD_BUTTONS.map(({ mod, symbol, label }) => {
           const active = isModActive(state, mod);

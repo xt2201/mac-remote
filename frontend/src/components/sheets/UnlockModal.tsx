@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LockOpen } from "lucide-react";
+import { useI18n } from "../../i18n";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState } from "../../state/AppContext";
 import { Modal } from "../ui/Modal";
@@ -8,6 +9,7 @@ export function UnlockModal() {
   const state = useAppState();
   const dispatch = useAppDispatch();
   const { conn } = useServices();
+  const { t } = useI18n();
 
   const open = state.activeModal === "unlock";
   const inputRef = useRef<HTMLInputElement>(null);
@@ -44,17 +46,17 @@ export function UnlockModal() {
       });
       if (res.unlocked === false) {
         setPassword("");
-        setError("Đã gửi mật khẩu nhưng Mac chưa mở khoá. Vui lòng thử lại.");
+        setError(t("unlockStillLocked"));
         requestAnimationFrame(() => inputRef.current?.focus());
       } else {
         setPassword("");
         setError("");
         dispatch({ type: "CLOSE_MODAL" });
-        dispatch({ type: "SHOW_HUD", text: "Đã mở khoá Mac" });
+        dispatch({ type: "SHOW_HUD", text: t("unlockSuccess") });
       }
     } catch (err) {
       setPassword("");
-      setError((err as Error)?.message || "Mở khoá thất bại. Vui lòng thử lại.");
+      setError((err as Error)?.message || t("unlockFailed"));
       requestAnimationFrame(() => inputRef.current?.focus());
     } finally {
       setSubmitting(false);
@@ -73,13 +75,10 @@ export function UnlockModal() {
         <div className="modal-hero-icon">
           <LockOpen size={24} strokeWidth={1.55} aria-hidden="true" />
         </div>
-        <h2 id="modal-unlock-title">Mở khoá Mac</h2>
-        <p>
-          iOS Passwords / Face ID tự điền mật khẩu. Chỉ gửi một lần qua Tailscale bảo mật, không
-          lưu trên máy chủ.
-        </p>
+        <h2 id="modal-unlock-title">{t("unlockTitle")}</h2>
+        <p>{t("unlockBody")}</p>
         <div className="form-row">
-          <label htmlFor="input-unlock-pw">Mật khẩu Mac</label>
+          <label htmlFor="input-unlock-pw">{t("unlockPasswordLabel")}</label>
           <input
             id="input-unlock-pw"
             ref={inputRef}
@@ -109,7 +108,7 @@ export function UnlockModal() {
             disabled={submitting}
             onClick={handleClose}
           >
-            Huỷ
+            {t("cancel")}
           </button>
           <button
             id="btn-unlock-submit"
@@ -118,7 +117,7 @@ export function UnlockModal() {
             disabled={submitting}
           >
             {submitting && <span className="ui-spinner" aria-hidden="true" />}
-            <span>{submitting ? "Đang mở…" : "Mở khoá"}</span>
+            <span>{submitting ? t("unlockSubmitting") : t("unlockSubmitBtn")}</span>
           </button>
         </div>
       </form>

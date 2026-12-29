@@ -90,5 +90,7 @@ def test_app_reports_unlock_failure_when_mac_stays_locked() -> None:
     unlock = (ROOT / "frontend" / "src" / "components" / "sheets" / "UnlockModal.tsx").read_text(
         encoding="utf-8"
     )
+    vi_dict = (ROOT / "frontend" / "src" / "i18n" / "vi.ts").read_text(encoding="utf-8")
     assert "res.unlocked === false" in unlock
-    assert "chưa mở khoá" in unlock
+    assert 't("unlockStillLocked")' in unlock
+    assert "chưa mở khoá" in vi_dict

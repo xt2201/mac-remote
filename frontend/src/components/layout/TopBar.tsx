@@ -1,4 +1,5 @@
 import { Battery, BatteryCharging, EyeOff, Hand, VolumeX, X } from "lucide-react";
+import { useI18n } from "../../i18n";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState, useAvailability } from "../../state/AppContext";
 import { cn } from "../ui/cn";
@@ -13,6 +14,7 @@ export function TopBar() {
   const avail = useAvailability();
   const dispatch = useAppDispatch();
   const { sendControl, setPrivacyDim, setMuteMac } = useServices();
+  const { t } = useI18n();
 
   const online = state.connState === "online";
   const connecting = state.connState === "connecting" || state.connState === "reconnecting";
@@ -21,9 +23,9 @@ export function TopBar() {
     : "";
 
   const activeChips = [
-    state.dragging ? { key: "dragging" as const, label: "Đang kéo thả" } : null,
-    state.privacyDim ? { key: "privacyDim" as const, label: "Đang làm tối màn hình Mac" } : null,
-    state.muteMac ? { key: "muteMac" as const, label: "Đã tắt tiếng Mac" } : null,
+    state.dragging ? { key: "dragging" as const, label: t("chipDragging") } : null,
+    state.privacyDim ? { key: "privacyDim" as const, label: t("chipPrivacyDim") } : null,
+    state.muteMac ? { key: "muteMac" as const, label: t("chipMuteMac") } : null,
   ].filter((c): c is { key: "dragging" | "privacyDim" | "muteMac"; label: string } => c !== null);
 
   const handleReload = async () => {
@@ -38,7 +40,7 @@ export function TopBar() {
     if (key === "dragging") {
       sendControl({ t: "up", btn: "left" });
       dispatch({ type: "PATCH", patch: { dragging: false } });
-      dispatch({ type: "SHOW_HUD", text: "Đã thả chuột" });
+      dispatch({ type: "SHOW_HUD", text: t("mouseReleased") });
     } else if (key === "privacyDim") {
       void setPrivacyDim(false);
     } else {
@@ -79,7 +81,7 @@ export function TopBar() {
             "inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--surface-border-subtle)] bg-[var(--medallion-bg)] px-2.5 py-1 text-[0.6875rem] font-semibold tabular-nums text-muted-foreground whitespace-nowrap shadow-[inset_0_1px_0_var(--surface-rim)]",
             !battPct && "hidden",
           )}
-          aria-label="Pin Mac"
+          aria-label={t("macBatteryAria")}
         >
           {state.battery?.charging ? (
             <BatteryCharging size={15} strokeWidth={1.55} aria-hidden="true" />
@@ -99,9 +101,9 @@ export function TopBar() {
           )}
           role="alert"
         >
-          <span>Phiên bản ứng dụng cũ hoặc có bản cập nhật mới.</span>
+          <span>{t("bannerOldVersion")}</span>
           <button id="btn-reload-app" className="ui-btn primary" type="button" onClick={() => void handleReload()}>
-            Tải lại
+            {t("reload")}
           </button>
         </div>
         <div
@@ -112,7 +114,7 @@ export function TopBar() {
           )}
           role="status"
         >
-          <span>Mất kết nối tới Mac — đang thử lại…</span>
+          <span>{t("bannerOffline")}</span>
         </div>
       </div>
 
@@ -122,7 +124,7 @@ export function TopBar() {
           "active-state-chips flex shrink-0 flex-nowrap gap-2 overflow-x-auto px-3 pb-1",
           activeChips.length === 0 && "hidden",
         )}
-        aria-label="Trạng thái Mac đang bật"
+        aria-label={t("activeStatesAria")}
       >
         {activeChips.map((chip) => (
           <button
@@ -130,7 +132,7 @@ export function TopBar() {
             type="button"
             className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-primary bg-primary px-3 text-[0.8125rem] font-semibold whitespace-nowrap text-primary-foreground"
             data-clear-state={chip.key}
-            aria-label={`Tắt ${chip.label}`}
+            aria-label={t("chipTurnOffAria", { label: chip.label })}
             onClick={() => handleClearState(chip.key)}
           >
             {chip.key === "dragging" && <Hand size={16} strokeWidth={1.55} aria-hidden="true" />}

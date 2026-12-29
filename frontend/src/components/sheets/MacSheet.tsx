@@ -26,7 +26,7 @@ import { SwitchRow } from "../ui/Switch";
 import { SensitivityRuler, StatVernierRuler } from "../ui/TickRuler";
 
 const LOCALE_LABELS: Record<LocalePref, string> = {
-  auto: "Hệ thống",
+  auto: "System",
   vi: "Tiếng Việt",
   en: "English",
 };
@@ -57,21 +57,21 @@ export function MacSheet() {
   const spark = buildSparklinePath(state.rttHistory, 320, 42);
   const pathLabel =
     state.streamState === "webrtc"
-      ? "Độ ổn định WebRTC"
+      ? t("settingsPathWebrtc")
       : state.streamState === "jpeg"
-        ? "Độ ổn định tương thích"
-        : "Độ ổn định kết nối";
+        ? t("settingsPathCompat")
+        : t("settingsPathDefault");
 
   const statusPill =
     !online
-      ? "Chờ kết nối"
+      ? t("settingsWaiting")
       : effectiveRtt === null
-        ? "Đang đo…"
+        ? t("settingsMeasuring")
         : effectiveRtt < 60
-          ? "Rất mượt"
+          ? t("settingsVerySmooth")
           : effectiveRtt < 150
-            ? "Ổn định"
-            : "Trễ cao";
+            ? t("settingsStable")
+            : t("settingsHighDelay");
 
   const battPct =
     state.battery?.percent !== null && state.battery?.percent !== undefined
@@ -79,19 +79,19 @@ export function MacSheet() {
       : "—";
   const battSub =
     state.battery?.percent === null || state.battery?.percent === undefined
-      ? "Chưa có dữ liệu"
+      ? t("settingsNoData")
       : state.battery.charging
-        ? "Đang sạc"
-        : "Đang dùng pin";
+        ? t("settingsCharging")
+        : t("settingsOnBattery");
 
   const latencySub =
     state.streamState === "webrtc"
       ? "WebRTC"
       : state.streamState === "jpeg"
-        ? "Chế độ tương thích"
+        ? t("settingsCompatMode")
         : online
-          ? "Đã kết nối"
-          : "Chưa đo";
+          ? t("settingsConnected")
+          : t("settingsNotMeasured");
 
   const s = state.statusData;
   const profile = state.trackpadProfile;
@@ -102,14 +102,20 @@ export function MacSheet() {
   const scUrlPower = typeof location !== "undefined" ? `${location.origin}/api/action/power` : "";
   const kvRows: ReadonlyArray<[string, string]> = s
     ? [
-        ["Phiên bản", `v${s.version ?? "?"} (giao thức ${s.protocol ?? 1})`],
-        ["Pin", battKv],
-        ["Quyền Trợ năng", s.accessibility_granted ? "Đã cấp" : "Thiếu"],
-        ["Quyền Ghi màn hình", s.screen_recording_granted ? "Đã cấp" : "Thiếu"],
-        ["Máy đang xem", String(s.streaming_clients ?? 0)],
-        ["Cuộn tự nhiên", profile ? (profile.natural_scroll ? "Bật" : "Tắt") : "—"],
-        ["Kéo 3 ngón", profile ? (profile.three_finger_drag ? "Bật" : "Tắt") : "—"],
-        ["Vuốt đổi màn", profile ? `${profile.gesture_finger_count ?? 3} ngón` : "—"],
+        [
+          t("diagVersion"),
+          t("diagProtocolFormat", { version: s.version ?? "?", protocol: s.protocol ?? 1 }),
+        ],
+        [t("settingsBattery"), battKv],
+        [t("diagPermAx"), s.accessibility_granted ? t("granted") : t("missing")],
+        [t("diagPermSr"), s.screen_recording_granted ? t("granted") : t("missing")],
+        [t("diagClients"), String(s.streaming_clients ?? 0)],
+        [t("settingsNaturalScroll"), profile ? (profile.natural_scroll ? t("on") : t("off")) : "—"],
+        [t("diagThreeFingerDrag"), profile ? (profile.three_finger_drag ? t("on") : t("off")) : "—"],
+        [
+          t("diagSwipeSpaces"),
+          profile ? t("diagFingersCount", { count: profile.gesture_finger_count ?? 3 }) : "—",
+        ],
       ]
     : [];
 
@@ -123,10 +129,10 @@ export function MacSheet() {
           : `GET ${location.origin}/api/status\nAuthorization: Bearer ${tok}`;
     try {
       await navigator.clipboard.writeText(text);
-      dispatch({ type: "SHOW_HUD", text: "Đã sao chép" });
+      dispatch({ type: "SHOW_HUD", text: t("copied") });
     } catch (err) {
       console.warn("[clipboard] Copy blocked:", (err as Error)?.name ?? "unknown");
-      dispatch({ type: "SHOW_HUD", text: "Trình duyệt chặn sao chép", isError: true });
+      dispatch({ type: "SHOW_HUD", text: t("copyBlocked"), isError: true });
     }
   };
 
@@ -142,11 +148,11 @@ export function MacSheet() {
           naturalScroll: Boolean(nextProfile.natural_scroll),
         },
       });
-      dispatch({ type: "SHOW_HUD", text: "Đã đồng bộ Trackpad" });
+      dispatch({ type: "SHOW_HUD", text: t("settingsSyncedTrackpad") });
     } catch (err) {
       dispatch({
         type: "SHOW_HUD",
-        text: (err as Error)?.message || "Lỗi đồng bộ Trackpad",
+        text: (err as Error)?.message || t("settingsSyncTrackpadError"),
         isError: true,
       });
     }
@@ -186,7 +192,7 @@ export function MacSheet() {
         <section
           id="mac-telemetry-wave"
           className="ui-telemetry-wave"
-          aria-label="Đồ thị độ trễ kết nối"
+          aria-label={t("settingsLatencyChartAria")}
         >
           <div className="ui-telemetry-head">
             <span id="telemetry-path-label" className="ui-telemetry-title">
@@ -218,7 +224,7 @@ export function MacSheet() {
 
         <div className="ui-stat-grid">
           <div className="ui-stat-tile light">
-            <span className="ui-stat-label">Pin</span>
+            <span className="ui-stat-label">{t("settingsBattery")}</span>
             <div>
               <div id="stat-battery-val" className="ui-stat-value">
                 {battPct}
@@ -233,7 +239,7 @@ export function MacSheet() {
             </div>
           </div>
           <div className="ui-stat-tile dark">
-            <span className="ui-stat-label">Độ trễ</span>
+            <span className="ui-stat-label">{t("settingsLatency")}</span>
             <div>
               <div id="stat-latency-val" className="ui-stat-value">
                 {effectiveRtt !== null ? `${effectiveRtt} ms` : "—"}
@@ -254,10 +260,10 @@ export function MacSheet() {
           type="button"
           data-power="lock"
           disabled={!avail.canControl}
-          onClick={() => void submitPowerAction("lock", "Khoá màn hình")}
+          onClick={() => void submitPowerAction("lock", t("settingsLockMac"))}
         >
           <Lock size={18} strokeWidth={1.55} aria-hidden="true" />
-          <span>Khoá màn hình</span>
+          <span>{t("settingsLockMac")}</span>
         </button>
 
         <button
@@ -270,15 +276,15 @@ export function MacSheet() {
           onClick={() => dispatch({ type: "OPEN_MODAL", modal: "unlock" })}
         >
           <LockOpen size={18} strokeWidth={1.55} aria-hidden="true" />
-          <span>Mở khoá Mac (Face ID Keychain)</span>
+          <span>{t("settingsUnlockMac")}</span>
         </button>
 
         <section className="sheet-section">
-          <h3 className="sheet-section-title">Nguồn</h3>
+          <h3 className="sheet-section-title">{t("settingsPowerSection")}</h3>
           <div className="ui-list">
             <SwitchRow
               id="switch-keep-awake"
-              label="Giữ máy thức"
+              label={t("settingsKeepAwake")}
               checked={state.keepAwake}
               disabled={!avail.canControl}
               icon={<Sun size={18} strokeWidth={1.55} aria-hidden="true" />}
@@ -291,16 +297,16 @@ export function MacSheet() {
               type="button"
               data-power="display_sleep"
               disabled={!avail.canControl}
-              onClick={() => void submitPowerAction("display_sleep", "Tắt màn hình")}
+              onClick={() => void submitPowerAction("display_sleep", t("settingsDisplaySleep"))}
             >
               <span className="ui-list-row-lead">
                 <span className="ui-row-icon">
                   <MonitorOff size={18} strokeWidth={1.55} aria-hidden="true" />
                 </span>
-                <span className="ui-list-row-label">Tắt màn hình</span>
+                <span className="ui-list-row-label">{t("settingsDisplaySleep")}</span>
               </span>
               <span className="ui-list-row-value">
-                <span>Chạy ngay</span>
+                <span>{t("runNow")}</span>
               </span>
             </button>
             <button
@@ -314,17 +320,17 @@ export function MacSheet() {
                 <span className="ui-row-icon">
                   <Moon size={18} strokeWidth={1.55} aria-hidden="true" />
                 </span>
-                <span className="ui-list-row-label">Cho Mac ngủ</span>
+                <span className="ui-list-row-label">{t("settingsSleepMac")}</span>
               </span>
               <span className="ui-list-row-value">
-                <span>Xác nhận</span>
+                <span>{t("confirm")}</span>
               </span>
             </button>
           </div>
         </section>
 
         <section className="sheet-section">
-          <h3 className="sheet-section-title">Cài đặt</h3>
+          <h3 className="sheet-section-title">{t("settingsSection")}</h3>
           <div className="ui-list">
             <button
               className="ui-list-row"
@@ -336,7 +342,7 @@ export function MacSheet() {
                 <span className="ui-row-icon">
                   <Touchpad size={18} strokeWidth={1.55} aria-hidden="true" />
                 </span>
-                <span className="ui-list-row-label">Trackpad</span>
+                <span className="ui-list-row-label">{t("settingsTrackpad")}</span>
               </span>
               <span className="ui-list-row-value">
                 <span id="val-sensitivity-summary">{state.sensitivity.toFixed(1)}x</span>
@@ -355,7 +361,9 @@ export function MacSheet() {
                 <span className="ui-row-icon">
                   <Palette size={18} strokeWidth={1.55} aria-hidden="true" />
                 </span>
-                <span className="ui-list-row-label">{t("settingsTheme")} &amp; {t("settingsLanguage")}</span>
+                <span className="ui-list-row-label">
+                  {t("settingsTheme")} &amp; {t("settingsLanguage")}
+                </span>
               </span>
               <span className="ui-list-row-value">
                 <span id="val-theme-summary">{themeLabels[state.theme]}</span>
@@ -374,7 +382,7 @@ export function MacSheet() {
                 <span className="ui-row-icon">
                   <Workflow size={18} strokeWidth={1.55} aria-hidden="true" />
                 </span>
-                <span className="ui-list-row-label">Tự động hoá</span>
+                <span className="ui-list-row-label">{t("settingsAutomation")}</span>
               </span>
               <span className="ui-list-row-value">
                 <span className="ui-row-trail">
@@ -392,7 +400,7 @@ export function MacSheet() {
                 <span className="ui-row-icon">
                   <Activity size={18} strokeWidth={1.55} aria-hidden="true" />
                 </span>
-                <span className="ui-list-row-label">Chẩn đoán</span>
+                <span className="ui-list-row-label">{t("settingsDiagnostics")}</span>
               </span>
               <span className="ui-list-row-value">
                 <span className="ui-row-trail">
@@ -419,12 +427,12 @@ export function MacSheet() {
             onClick={() => setPage("main")}
           >
             <ChevronLeft size={18} strokeWidth={1.7} aria-hidden="true" />
-            <span>Mac</span>
+            <span>{t("dockSettings")}</span>
           </button>
         </div>
         <div className="form-row">
           <div className="sheet-section-head">
-            <label htmlFor="range-sensitivity">Độ nhạy con trỏ</label>
+            <label htmlFor="range-sensitivity">{t("settingsSensitivity")}</label>
             <span id="lbl-sensitivity" className="ui-tabular">
               {state.sensitivity.toFixed(1)}x
             </span>
@@ -437,19 +445,19 @@ export function MacSheet() {
         <div className="ui-list">
           <SwitchRow
             id="chk-natural-override"
-            label="Cuộn tự nhiên"
+            label={t("settingsNaturalScroll")}
             checked={state.naturalScroll}
             onChange={(checked) => dispatch({ type: "PATCH", patch: { naturalScroll: checked } })}
           />
           <SwitchRow
             id="chk-auto-keyboard"
-            label="Tự mở bàn phím khi nhấn ô nhập"
+            label={t("settingsAutoKeyboard")}
             checked={state.autoKeyboard}
             onChange={(checked) => dispatch({ type: "PATCH", patch: { autoKeyboard: checked } })}
           />
           <SwitchRow
             id="chk-show-mouse-buttons"
-            label="Hiện nút chuột rời (Trợ năng)"
+            label={t("settingsShowMouseButtons")}
             checked={state.showMouseButtons}
             onChange={(checked) =>
               dispatch({ type: "PATCH", patch: { showMouseButtons: checked } })
@@ -457,7 +465,7 @@ export function MacSheet() {
           />
         </div>
         <div className="form-row">
-          <label htmlFor="select-gesture-fingers">Số ngón vuốt Spaces / Tổng quan</label>
+          <label htmlFor="select-gesture-fingers">{t("settingsGestureFingers")}</label>
           <select
             id="select-gesture-fingers"
             className="ui-select"
@@ -469,9 +477,9 @@ export function MacSheet() {
               })
             }
           >
-            <option value="auto">Theo cài đặt Mac</option>
-            <option value="3">3 ngón (dễ vuốt trên iPhone)</option>
-            <option value="4">4 ngón (như Trackpad Mac)</option>
+            <option value="auto">{t("gestureFingersAuto")}</option>
+            <option value="3">{t("gestureFingers3")}</option>
+            <option value="4">{t("gestureFingers4")}</option>
           </select>
         </div>
         <button
@@ -481,7 +489,7 @@ export function MacSheet() {
           disabled={!avail.canControl}
           onClick={() => void syncTrackpadFromMac()}
         >
-          Đồng bộ lại từ Mac
+          {t("settingsSyncTrackpad")}
         </button>
       </div>
 
@@ -500,7 +508,7 @@ export function MacSheet() {
             onClick={() => setPage("main")}
           >
             <ChevronLeft size={18} strokeWidth={1.7} aria-hidden="true" />
-            <span>Mac</span>
+            <span>{t("dockSettings")}</span>
           </button>
         </div>
         <div className="sheet-section">
@@ -554,22 +562,23 @@ export function MacSheet() {
             onClick={() => setPage("main")}
           >
             <ChevronLeft size={18} strokeWidth={1.7} aria-hidden="true" />
-            <span>Mac</span>
+            <span>{t("dockSettings")}</span>
           </button>
         </div>
         <p className="hint-text">
-          Sao chép đường dẫn và JSON để dán vào hành động <strong>Lấy nội dung URL</strong> (POST)
-          trong Apple Shortcuts trên iPhone.
+          {t("autoHintLead")}
+          <strong>{t("autoHintAction")}</strong>
+          {t("autoHintTail")}
         </p>
         <div className="form-row">
-          <label>Đường dẫn khoá Mac</label>
+          <label>{t("autoLockUrl")}</label>
           <div id="sc-url-power" className="mono">
             {scUrlPower}
           </div>
         </div>
         <div className="form-row">
-          <label>Tiêu đề xác thực</label>
-          <div className="mono">Authorization: Bearer &lt;mã ghép nối&gt;</div>
+          <label>{t("autoAuthHeader")}</label>
+          <div className="mono">{t("autoAuthPlaceholder")}</div>
         </div>
         <div className="chip-row-3">
           <button
@@ -579,7 +588,7 @@ export function MacSheet() {
             disabled={!state.token}
             onClick={() => void copyShortcutSnippet("lock")}
           >
-            Chép Khoá
+            {t("autoCopyLock")}
           </button>
           <button
             className="ui-chip"
@@ -588,7 +597,7 @@ export function MacSheet() {
             disabled={!state.token}
             onClick={() => void copyShortcutSnippet("keep_awake")}
           >
-            Giữ thức
+            {t("autoCopyKeepAwake")}
           </button>
           <button
             className="ui-chip"
@@ -597,13 +606,13 @@ export function MacSheet() {
             disabled={!state.token}
             onClick={() => void copyShortcutSnippet("status")}
           >
-            Trạng thái
+            {t("autoCopyStatus")}
           </button>
         </div>
         <div className="form-row">
-          <label>Địa chỉ MAC Wake-on-LAN</label>
+          <label>{t("autoWolMac")}</label>
           <div id="wol-mac" className="mono">
-            {s?.mac_address || "Không tìm thấy"}
+            {s?.mac_address || t("notFound")}
           </div>
         </div>
       </div>
@@ -623,7 +632,7 @@ export function MacSheet() {
             onClick={() => setPage("main")}
           >
             <ChevronLeft size={18} strokeWidth={1.7} aria-hidden="true" />
-            <span>Mac</span>
+            <span>{t("dockSettings")}</span>
           </button>
         </div>
         <div id="status-kv" className="kv-list">
@@ -641,7 +650,7 @@ export function MacSheet() {
             type="button"
             onClick={() => dispatch({ type: "OPEN_MODAL", modal: "pair" })}
           >
-            Ghép nối
+            {t("settingsPair")}
           </button>
           <button
             id="btn-logout-token"
@@ -650,7 +659,7 @@ export function MacSheet() {
             disabled={!state.token}
             onClick={() => dispatch({ type: "OPEN_MODAL", modal: "confirm-logout" })}
           >
-            Xoá ghép nối trên máy này
+            {t("settingsLogout")}
           </button>
         </div>
       </div>

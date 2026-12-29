@@ -1,4 +1,5 @@
 import { useState, type RefObject } from "react";
+import { useI18n } from "../../i18n";
 import { cn } from "./cn";
 
 export interface OtpInputProps {
@@ -10,6 +11,7 @@ export interface OtpInputProps {
 
 export function OtpInput({ id, value, inputRef, onChange }: OtpInputProps) {
   const [focused, setFocused] = useState(false);
+  const { t } = useI18n();
   const digits = value.replace(/\D/g, "").slice(0, 6);
 
   return (
@@ -32,7 +34,7 @@ export function OtpInput({ id, value, inputRef, onChange }: OtpInputProps) {
         pattern="[0-9]*"
         maxLength={6}
         autoComplete="one-time-code"
-        aria-label="Mã PIN 6 số"
+        aria-label={t("otpAria")}
         value={digits}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}

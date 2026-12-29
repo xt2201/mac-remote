@@ -76,10 +76,10 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
             data-switch-low-quality
             onClick={() => {
               dispatch({ type: "PATCH", patch: { quality: "low" } });
-              dispatch({ type: "SHOW_HUD", text: "Đã chuyển sang chất lượng Tiết kiệm" });
+              dispatch({ type: "SHOW_HUD", text: t("displaySwitchedLow") });
             }}
           >
-            Chuyển sang Tiết kiệm
+            {t("displaySwitchLow")}
           </button>
         )}
       </div>
@@ -90,7 +90,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
     dispatch({ type: "PATCH", patch: { screenTouchMode: mode } });
     dispatch({
       type: "SHOW_HUD",
-      text: asTrackpad ? "Chạm trên ảnh: Di chuột" : "Chạm trên ảnh: Chạm thẳng",
+      text: asTrackpad ? t("touchModeChangedTrackpad") : t("touchModeChangedDirect"),
     });
   };
 
@@ -136,8 +136,8 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
         </section>
 
         <section className="sheet-section">
-          <h3 className="sheet-section-title">Cách chạm trên ảnh</h3>
-          <div className="ui-toggle-group" role="group" aria-label="Cách chạm trên ảnh">
+          <h3 className="sheet-section-title">{t("displayTouchMode")}</h3>
+          <div className="ui-toggle-group" role="group" aria-label={t("displayTouchMode")}>
             <button
               id="btn-touch-direct"
               className={cn("ui-toggle-item", isDirect && "active")}
@@ -146,7 +146,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
               aria-pressed={isDirect}
               onClick={() => setTouchMode(false)}
             >
-              Chạm thẳng
+              {t("touchDirect")}
             </button>
             <button
               id="btn-touch-trackpad"
@@ -156,17 +156,17 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
               aria-pressed={!isDirect}
               onClick={() => setTouchMode(true)}
             >
-              Di chuột
+              {t("touchTrackpad")}
             </button>
           </div>
         </section>
 
         <section className="sheet-section">
-          <h3 className="sheet-section-title">Âm thanh và riêng tư</h3>
+          <h3 className="sheet-section-title">{t("displayAudioSection")}</h3>
           <div className="ui-list">
             <SwitchRow
               id="switch-audio"
-              label="Âm thanh"
+              label={t("displayAudio")}
               checked={Boolean(state.audioEnabled && !state.audioUnavailableReason && avail.canAudio)}
               disabled={state.streamState === "jpeg"}
               icon={<Volume2 size={18} strokeWidth={1.55} aria-hidden="true" />}
@@ -175,7 +175,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
                 if (state.streamState === "jpeg") {
                   dispatch({
                     type: "SHOW_HUD",
-                    text: "Không hỗ trợ âm thanh ở chế độ tương thích",
+                    text: t("displayAudioCompatWarn"),
                   });
                   return;
                 }
@@ -185,7 +185,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
             <SwitchRow
               id="switch-keep-quiet"
               rowId="row-keep-quiet"
-              label="Tắt tiếng Mac"
+              label={t("displayMuteMac")}
               checked={state.muteMac}
               icon={<VolumeX size={18} strokeWidth={1.55} aria-hidden="true" />}
               className={cn(!showKeepQuiet && "hidden")}
@@ -194,7 +194,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
             <SwitchRow
               id="switch-privacy-dim"
               rowId="row-privacy-dim"
-              label="Làm tối màn hình Mac"
+              label={t("displayPrivacyDim")}
               checked={state.privacyDim}
               icon={<EyeOff size={18} strokeWidth={1.55} aria-hidden="true" />}
               className={cn(!showPrivacyDim && "hidden")}
@@ -210,19 +210,19 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
         </section>
 
         <section className="sheet-section">
-          <h3 className="sheet-section-title">Màn hình</h3>
+          <h3 className="sheet-section-title">{t("displayScreenSection")}</h3>
           <div className="ui-list">
             <div className="ui-list-row">
               <span className="ui-list-row-lead">
                 <span className="ui-row-icon">
                   <Monitor size={18} strokeWidth={1.55} aria-hidden="true" />
                 </span>
-                <span className="ui-list-row-label">Chọn màn hình</span>
+                <span className="ui-list-row-label">{t("displaySelect")}</span>
               </span>
               <select
                 id="select-display"
                 className="ui-select"
-                aria-label="Màn hình"
+                aria-label={t("displayScreenSection")}
                 style={{ width: "auto", maxWidth: "52%" }}
                 disabled={state.displays.length === 0}
                 value={state.displayId !== null ? String(state.displayId) : ""}
@@ -236,7 +236,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
                 }}
               >
                 {state.displays.length === 0 ? (
-                  <option value="">{state.token ? "Chưa có màn hình" : "Cần ghép nối"}</option>
+                  <option value="">{state.token ? t("displayNoScreen") : t("displayNeedPair")}</option>
                 ) : (
                   state.displays.map((d) => (
                     <option key={d.id} value={String(d.id)}>
@@ -256,7 +256,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
                 <span className="ui-row-icon">
                   <Maximize2 size={18} strokeWidth={1.55} aria-hidden="true" />
                 </span>
-                <span className="ui-list-row-label">Toàn màn hình</span>
+                <span className="ui-list-row-label">{t("displayFullscreen")}</span>
               </span>
               <span className="ui-list-row-value">
                 <ArrowUpRight size={16} strokeWidth={1.6} aria-hidden="true" />
@@ -273,7 +273,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
                 <span className="ui-row-icon">
                   <SlidersHorizontal size={18} strokeWidth={1.55} aria-hidden="true" />
                 </span>
-                <span className="ui-list-row-label">Nâng cao</span>
+                <span className="ui-list-row-label">{t("displayAdvanced")}</span>
               </span>
               <span className="ui-list-row-value">
                 <span className="ui-row-trail">
@@ -315,36 +315,36 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
             onClick={() => dispatch({ type: "PATCH", patch: { displaySubpage: "main" } })}
           >
             <ChevronLeft size={18} strokeWidth={1.7} aria-hidden="true" />
-            <span>Hiển thị</span>
+            <span>{t("displayTitle")}</span>
           </button>
         </div>
         {renderRelayCard("advanced")}
         <div className="form-row">
-          <label htmlFor="select-transport">Giao thức truyền</label>
+          <label htmlFor="select-transport">{t("settingsTransport")}</label>
           <select
             id="select-transport"
             className="ui-select"
-            aria-label="Giao thức truyền"
+            aria-label={t("settingsTransport")}
             value={state.transport}
             onChange={(e) =>
               dispatch({ type: "PATCH", patch: { transport: e.target.value as TransportPref } })
             }
           >
-            <option value="auto">Tự động (WebRTC → Chế độ tương thích)</option>
-            <option value="webrtc">Chỉ WebRTC H.264</option>
-            <option value="jpeg">Chỉ chế độ tương thích</option>
+            <option value="auto">{t("transportAuto")}</option>
+            <option value="webrtc">{t("transportWebrtc")}</option>
+            <option value="jpeg">{t("transportCompat")}</option>
           </select>
         </div>
         <div className="ui-list">
           <SwitchRow
             id="switch-stats"
-            label="Thông số kỹ thuật"
+            label={t("settingsStats")}
             checked={state.statsVisible}
             onChange={(checked) => dispatch({ type: "PATCH", patch: { statsVisible: checked } })}
           />
           <SwitchRow
             id="switch-cursor"
-            label="Con trỏ dự đoán"
+            label={t("settingsCursor")}
             checked={state.cursorVisible}
             onChange={(checked) => dispatch({ type: "PATCH", patch: { cursorVisible: checked } })}
           />

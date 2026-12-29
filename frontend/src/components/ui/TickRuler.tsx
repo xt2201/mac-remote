@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { useI18n } from "../../i18n";
 import { cn } from "./cn";
 
 const SENSITIVITY_TICKS = 26;
@@ -19,6 +20,7 @@ export function SensitivityRuler({
   step = 0.1,
   onChange,
 }: SensitivityRulerProps) {
+  const { t } = useI18n();
   const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
   return (
     <div
@@ -42,7 +44,7 @@ export function SensitivityRuler({
         max={max}
         step={step}
         value={value}
-        aria-label="Độ nhạy con trỏ"
+        aria-label={t("settingsSensitivity")}
         onChange={(e) => onChange(Number(e.target.value))}
       />
     </div>

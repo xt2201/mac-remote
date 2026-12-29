@@ -1,4 +1,5 @@
 import { useRef, type ReactNode, type RefObject } from "react";
+import { useI18n } from "../../i18n";
 import { cn } from "./cn";
 import { useFocusTrap } from "./useFocusTrap";
 
@@ -60,6 +61,7 @@ export function AlertDialog({
   confirmDataAttr,
 }: AlertDialogProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const { t } = useI18n();
   useFocusTrap(open, ref, onCancel);
 
   return (
@@ -81,7 +83,7 @@ export function AlertDialog({
         <p className="m-0 text-[0.8125rem] leading-snug text-muted-foreground">{description}</p>
         <div className="mt-1 grid grid-cols-2 gap-2">
           <button id={cancelId} className="ui-btn secondary" type="button" onClick={onCancel}>
-            Huỷ
+            {t("cancel")}
           </button>
           <button
             id={confirmId}

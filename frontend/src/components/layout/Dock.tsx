@@ -143,7 +143,7 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
         id="dock-reveal-edge"
         className="dock-reveal-edge fixed top-0 right-0 bottom-0 z-[39] w-7 border-0 bg-transparent p-0"
         type="button"
-        aria-label="Hiện thanh điều khiển"
+        aria-label={t("dockShowAria")}
         onClick={onRevealDock}
       />
     </>

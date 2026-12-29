@@ -10,6 +10,7 @@ import {
 import { ArrowLeftRight, Mic, SendHorizontal, X } from "lucide-react";
 import { computeLiveDiff } from "../../core/liveDiff";
 import type { ModKey, ServerMessage } from "../../core/protocol";
+import { useI18n } from "../../i18n";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState, useAppStateRef } from "../../state/AppContext";
 import { getActiveMods, isModActive, isModLocked } from "../../state/reducer";
@@ -25,14 +26,6 @@ const MOD_KEYS: ReadonlyArray<{ mod: ModKey; symbol: string; label: string }> = 
   { mod: "shift", symbol: "⇧", label: "Shift" },
 ];
 
-const NAV_KEYS: ReadonlyArray<{ key: string; symbol: string; label: string }> = [
-  { key: "left", symbol: "←", label: "Mũi tên trái" },
-  { key: "down", symbol: "↓", label: "Mũi tên xuống" },
-  { key: "up", symbol: "↑", label: "Mũi tên lên" },
-  { key: "right", symbol: "→", label: "Mũi tên phải" },
-  { key: "backspace", symbol: "⌫", label: "Xoá lùi" },
-];
-
 export interface KeyboardDrawerProps {
   onModTap: (mod: ModKey) => void;
   onClose: () => void;
@@ -43,6 +36,15 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
   const stateRef = useAppStateRef();
   const dispatch = useAppDispatch();
   const { sendControl, dictation, registerFocusHintHandler, stream } = useServices();
+  const { t } = useI18n();
+
+  const navKeys: ReadonlyArray<{ key: string; symbol: string; label: string }> = [
+    { key: "left", symbol: "←", label: t("kbArrowLeft") },
+    { key: "down", symbol: "↓", label: t("kbArrowDown") },
+    { key: "up", symbol: "↑", label: t("kbArrowUp") },
+    { key: "right", symbol: "→", label: t("kbArrowRight") },
+    { key: "backspace", symbol: "⌫", label: t("kbBackspace") },
+  ];
 
   const inputRef = useRef<HTMLInputElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
@@ -102,7 +104,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
           direct: isAsciiOnly,
         })
       ) {
-        dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+        dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
         return { ok: false, sent: false };
       }
       lastSyncedRef.current = diff.cur;
@@ -111,7 +113,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
       }
       return { ok: true, sent: true };
     },
-    [cancelLiveTimer, dispatch, resetLiveBuffer, sendControl, value],
+    [cancelLiveTimer, dispatch, resetLiveBuffer, sendControl, t, value],
   );
 
   const scheduleLiveSync = useCallback(() => {
@@ -134,12 +136,12 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
 
       if (mods.length > 0 && chars.length === 1 && !enter) {
         if (!sendControl({ t: "key", key: chars[0]!, mods })) {
-          dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+          dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
           return false;
         }
         resetLiveBuffer(true);
         dispatch({ type: "CONSUME_ONESHOT_MODS" });
-        dispatch({ type: "SHOW_HUD", text: "Đã gửi phím tắt" });
+        dispatch({ type: "SHOW_HUD", text: t("kbSentShortcut") });
         return true;
       }
 
@@ -148,47 +150,47 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
         if (!res.ok) return false;
         if (enter) {
           if (!sendControl({ t: "key", key: "return", mods: [] })) {
-            dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+            dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
             return false;
           }
           resetLiveBuffer(true);
-          dispatch({ type: "SHOW_HUD", text: res.sent ? "Đã gửi + Enter" : "Đã gửi Enter" });
+          dispatch({ type: "SHOW_HUD", text: res.sent ? t("kbSentAndEnter") : t("kbSentEnter") });
           return true;
         }
         if (!rawVal) {
-          dispatch({ type: "SHOW_HUD", text: "Ô nhập đang trống" });
+          dispatch({ type: "SHOW_HUD", text: t("kbInputEmpty") });
           return false;
         }
         resetLiveBuffer(true);
-        dispatch({ type: "SHOW_HUD", text: res.sent ? "Đã gửi" : "Đã đồng bộ sang Mac" });
+        dispatch({ type: "SHOW_HUD", text: res.sent ? t("kbSent") : t("kbSyncedMac") });
         return true;
       }
 
       // Compose mode
       if (!rawVal && !enter) {
-        dispatch({ type: "SHOW_HUD", text: "Ô nhập đang trống" });
+        dispatch({ type: "SHOW_HUD", text: t("kbInputEmpty") });
         return false;
       }
       if (!rawVal && enter) {
         if (!sendControl({ t: "key", key: "return", mods: [] })) {
-          dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+          dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
           return false;
         }
-        dispatch({ type: "SHOW_HUD", text: "Đã gửi Enter" });
+        dispatch({ type: "SHOW_HUD", text: t("kbSentEnter") });
         return true;
       }
       if (!sendControl({ t: "text", value: val, enter, direct: st.secureInput })) {
-        dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+        dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
         return false;
       }
       resetLiveBuffer(true);
       if (st.secureInput) {
         dispatch({ type: "PATCH", patch: { secureInput: false } });
       }
-      dispatch({ type: "SHOW_HUD", text: enter ? "Đã gửi + Enter" : "Đã gửi" });
+      dispatch({ type: "SHOW_HUD", text: enter ? t("kbSentAndEnter") : t("kbSent") });
       return true;
     },
-    [dispatch, resetLiveBuffer, sendControl, stateRef, syncLiveDiff, value],
+    [dispatch, resetLiveBuffer, sendControl, stateRef, syncLiveDiff, t, value],
   );
 
   // Sync visualViewport offset for iOS software keyboard anchoring.
@@ -212,7 +214,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
     };
   }, [stateRef, stream]);
 
-  // Measure actual KeyboardDrawer height so .app-shell shrinks cleanly above it (no dead black gap).
+  // Measure actual KeyboardDrawer height so .app-shell shrinks cleanly above it.
   useEffect(() => {
     const root = document.documentElement;
     if (!state.keyboardOpen) {
@@ -239,7 +241,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
     };
   }, [state.keyboardOpen, stream]);
 
-  // Register daemon focus_hint handler (P0: always mask secure input regardless of autoKeyboard).
+  // Register daemon focus_hint handler (always mask secure input regardless of autoKeyboard).
   useEffect(() => {
     const handleFocusHint = (msg: ServerMessage) => {
       const st = stateRef.current;
@@ -265,15 +267,15 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
         if (msg.secure) {
           dispatch({
             type: "SHOW_HUD",
-            text: locked ? "Mac đang khóa — nhập mật khẩu" : "Ô mật khẩu — đã ẩn ký tự",
+            text: locked ? t("kbSecureLockedHud") : t("kbSecureMaskedHud"),
           });
         }
       }
     };
     return registerFocusHintHandler(handleFocusHint);
-  }, [dispatch, registerFocusHintHandler, stateRef]);
+  }, [dispatch, registerFocusHintHandler, stateRef, t]);
 
-  // Handle drawer open/close lifecycle (body class, focus, draft preservation, password wipe).
+  // Handle drawer open/close lifecycle.
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
     prevOpenRef.current = state.keyboardOpen;
@@ -303,7 +305,6 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
     }
   }, [state.keyboardOpen, cancelLiveTimer, dispatch, hasNonShiftMod, resetLiveBuffer, stateRef, syncLiveDiff, value]);
 
-  // Cleanup timer, layout vars, and body classes on unmount.
   useEffect(() => {
     return () => {
       cancelLiveTimer();
@@ -329,17 +330,17 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
             dispatch({ type: "CONSUME_ONESHOT_MODS" });
             dispatch({
               type: "SHOW_HUD",
-              text: `Đã gửi ${mods.join("+").toUpperCase()}+${key.toUpperCase()}`,
+              text: t("kbSentCombo", { combo: `${mods.join("+").toUpperCase()}+${key.toUpperCase()}` }),
             });
           } else {
-            dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+            dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
           }
         }
       }
     };
     el.addEventListener("beforeinput", onBeforeInput);
     return () => el.removeEventListener("beforeinput", onBeforeInput);
-  }, [dispatch, hasNonShiftMod, sendControl, stateRef]);
+  }, [dispatch, hasNonShiftMod, sendControl, stateRef, t]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     const mods = getActiveMods(stateRef.current);
@@ -350,10 +351,10 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
         dispatch({ type: "CONSUME_ONESHOT_MODS" });
         dispatch({
           type: "SHOW_HUD",
-          text: `Đã gửi ${mods.join("+").toUpperCase()}+${key.toUpperCase()}`,
+          text: t("kbSentCombo", { combo: `${mods.join("+").toUpperCase()}+${key.toUpperCase()}` }),
         });
       } else {
-        dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+        dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
       }
       return;
     }
@@ -363,7 +364,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
     } else if (e.key === "Backspace" && (inputRef.current?.value ?? value) === "") {
       e.preventDefault();
       if (!sendControl({ t: "key", key: "backspace", mods })) {
-        dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+        dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
       } else if (mods.length > 0) {
         dispatch({ type: "CONSUME_ONESHOT_MODS" });
       }
@@ -413,7 +414,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
   const sendAccessoryKey = (key: string) => {
     const mods = getActiveMods(stateRef.current);
     if (!sendControl({ t: "key", key, mods })) {
-      dispatch({ type: "SHOW_HUD", text: "Chưa kết nối tới Mac", isError: true });
+      dispatch({ type: "SHOW_HUD", text: t("notConnected"), isError: true });
       return;
     }
     if (mods.length > 0) dispatch({ type: "CONSUME_ONESHOT_MODS" });
@@ -427,11 +428,11 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
           setValue(text);
           dispatch({
             type: "SHOW_HUD",
-            text: "Chưa kết nối — đã giữ chữ trong ô nhập",
+            text: t("kbDictationHeld"),
             isError: true,
           });
         } else {
-          dispatch({ type: "SHOW_HUD", text: "Đã gửi giọng nói" });
+          dispatch({ type: "SHOW_HUD", text: t("kbDictationSent") });
         }
       },
       onError: (hint) => {
@@ -443,7 +444,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
       onUnsupported: () => {
         dispatch({ type: "PATCH", patch: { keyboardOpen: true } });
         requestAnimationFrame(() => inputRef.current?.focus());
-        dispatch({ type: "SHOW_HUD", text: "Chạm nút micro trên bàn phím iOS để đọc" });
+        dispatch({ type: "SHOW_HUD", text: t("kbDictationUnsupported") });
       },
     });
   };
@@ -453,12 +454,12 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
   const hasText = value.length > 0;
   const placeholder =
     mods.length > 0
-      ? `Đang giữ ${mods.join("+").toUpperCase()} — gõ 1 phím (vd: a, c, v, q)…`
+      ? t("kbPlaceholderMod", { mods: mods.join("+").toUpperCase() })
       : state.secureInput
-        ? "Nhập mật khẩu (ẩn ký tự, gửi trực tiếp)…"
+        ? t("kbPlaceholderSecure")
         : isLive
-          ? "Gõ trực tiếp (Telex)…"
-          : "Nhập văn bản…";
+          ? t("kbPlaceholderLive")
+          : t("kbPlaceholderCompose");
 
   return (
     <div
@@ -467,7 +468,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
       className={cn("keyboard-drawer", !state.keyboardOpen && "hidden")}
       style={{ bottom: `${bottomOffset}px` }}
       role="region"
-      aria-label="Bàn phím từ xa"
+      aria-label={t("kbRegionAria")}
     >
       <div className="kb-compose-row">
         <button
@@ -475,18 +476,14 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
           className={cn("kb-mode-chip", isLive && "active")}
           type="button"
           aria-pressed={isLive}
-          title={isLive ? "Gõ thẳng sang Mac" : "Soạn rồi gửi"}
-          aria-label={
-            isLive
-              ? "Đang ở chế độ Trực tiếp — chạm để chuyển sang Soạn"
-              : "Đang ở chế độ Soạn — chạm để chuyển sang Trực tiếp"
-          }
+          title={isLive ? t("kbLiveTitle") : t("kbComposeTitle")}
+          aria-label={isLive ? t("kbLiveAria") : t("kbComposeAria")}
           onPointerDown={(e) => e.preventDefault()}
           onMouseDown={(e) => e.preventDefault()}
           onClick={toggleMode}
         >
           <ArrowLeftRight size={13} strokeWidth={1.75} aria-hidden="true" />
-          <span>{isLive ? "Trực tiếp" : "Soạn"}</span>
+          <span>{isLive ? t("kbLive") : t("kbCompose")}</span>
         </button>
 
         <div className="kb-input-pill">
@@ -508,7 +505,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
             id="btn-dictation"
             className={cn("kb-input-action", hasText && "hidden", listening && "is-listening")}
             type="button"
-            aria-label={listening ? "Đang nghe… chạm để dừng" : "Đọc chính tả"}
+            aria-label={listening ? t("kbDictationListening") : t("kbDictationAria")}
             aria-pressed={listening}
             onClick={handleDictation}
           >
@@ -518,7 +515,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
             id="kb-send-no-enter"
             className={cn("kb-input-action send-mode", !hasText && "hidden")}
             type="button"
-            aria-label="Gửi không Enter"
+            aria-label={t("kbSendNoEnterAria")}
             onPointerDown={(e) => e.preventDefault()}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => sendInputText(false)}
@@ -531,7 +528,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
           id="kb-close-btn"
           className="ui-icon-btn ghost"
           type="button"
-          aria-label="Đóng bàn phím"
+          aria-label={t("kbCloseAria")}
           onClick={onClose}
         >
           <X size={20} strokeWidth={1.55} aria-hidden="true" />
@@ -575,7 +572,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
           })}
         </div>
         <div className="kb-grid-row">
-          {NAV_KEYS.map(({ key, symbol, label }) => (
+          {navKeys.map(({ key, symbol, label }) => (
             <button
               key={key}
               className="ui-key is-symbol"
@@ -591,7 +588,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
             id="kb-return-btn"
             className="ui-key is-symbol primary"
             type="button"
-            aria-label={isLive ? "Đồng bộ và gửi Enter" : "Gửi kèm Enter hoặc phím Return"}
+            aria-label={isLive ? t("kbReturnLiveAria") : t("kbReturnComposeAria")}
             onPointerDown={(e) => e.preventDefault()}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => sendInputText(true)}
