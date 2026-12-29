@@ -4,6 +4,8 @@ import SwiftUI
 struct ShortcutsStudioView: View {
     @Bindable var state: AppState
     @State private var showingAddSheet = false
+    @State private var editingShortcut: ShortcutModel?
+    @State private var pendingDelete: ShortcutModel?
     @State private var errorMessage = ""
 
     private var pinnedCount: Int {
@@ -15,8 +17,20 @@ struct ShortcutsStudioView: View {
             // Header bar
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.t("Shortcuts Studio", vi: "Quản lý phím tắt"))
-                        .font(.system(size: 16, weight: .semibold))
+                    HStack(spacing: 8) {
+                        Text(L10n.t("Shortcuts Studio", vi: "Quản lý phím tắt"))
+                            .font(.system(size: 16, weight: .semibold))
+                        Text("\(pinnedCount)/6")
+                            .font(.monospacedDigit(.caption)())
+                            .fontWeight(.semibold)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(
+                                (pinnedCount >= 6 ? Color.orange : Color.accentColor).opacity(0.16),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(pinnedCount >= 6 ? Color.orange : Color.accentColor)
+                    }
                     Text(L10n.f("Pin up to 6 items to the Menu Bar (%d/6 pinned).", vi: "Ghim tối đa 6 mục lên thanh menu (%d/6 đã ghim).", pinnedCount))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
@@ -62,62 +76,93 @@ struct ShortcutsStudioView: View {
 
                         Spacer()
 
-                        // Move up/down for reliable ordering
-                        HStack(spacing: 2) {
-                            Button {
-                                move(from: idx, delta: -1)
-                            } label: {
-                                Image(systemName: "chevron.up")
-                                    .font(.system(size: 11))
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(idx == 0)
+                        // Fixed-width trailing columns so every row aligns cleanly
+                        HStack(spacing: 6) {
+                            HStack(spacing: 2) {
+                                Button {
+                                    move(from: idx, delta: -1)
+                                } label: {
+                                    Image(systemName: "chevron.up")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .frame(width: 20, height: 24)
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(idx == 0)
+                                .help(L10n.t("Move up", vi: "Di chuyển lên"))
 
-                            Button {
-                                move(from: idx, delta: 1)
-                            } label: {
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 11))
+                                Button {
+                                    move(from: idx, delta: 1)
+                                } label: {
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .frame(width: 20, height: 24)
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(idx == state.shortcuts.count - 1)
+                                .help(L10n.t("Move down", vi: "Di chuyển xuống"))
                             }
-                            .buttonStyle(.borderless)
-                            .disabled(idx == state.shortcuts.count - 1)
-                        }
+                            .frame(width: 44)
 
-                        // Pin toggle (max 6)
-                        Toggle("", isOn: Binding(
-                            get: { sc.pinned },
-                            set: { wantPin in
-                                if wantPin && pinnedCount >= 6 {
+                            // Pin button (max 6)
+                            let pinBlocked = !sc.pinned && pinnedCount >= 6
+                            Button {
+                                if pinBlocked {
                                     errorMessage = L10n.t("Maximum 6 pinned shortcuts in Menu Bar.", vi: "Chỉ ghim tối đa 6 phím tắt lên thanh menu.")
                                     return
                                 }
                                 errorMessage = ""
-                                state.updateShortcut(id: sc.id, patch: ["pinned": wantPin])
-                            }
-                        ))
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .help(L10n.t("Pin to Menu Bar", vi: "Ghim lên thanh menu"))
-
-                        // Test run
-                        Button {
-                            state.runShortcut(id: sc.id)
-                        } label: {
-                            Image(systemName: state.lastExecutedShortcutID == sc.id ? "checkmark.circle.fill" : "play.circle")
-                                .foregroundStyle(state.lastExecutedShortcutID == sc.id ? Color.green : Color.primary)
-                        }
-                        .buttonStyle(.borderless)
-                        .help(L10n.t("Run now", vi: "Chạy thử"))
-
-                        if sc.type != "command" {
-                            Button(role: .destructive) {
-                                state.deleteShortcut(id: sc.id)
+                                state.updateShortcut(id: sc.id, patch: ["pinned": !sc.pinned])
                             } label: {
-                                Image(systemName: "trash")
-                                    .foregroundStyle(.secondary)
+                                Image(systemName: sc.pinned ? "pin.fill" : "pin")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(sc.pinned ? Color.accentColor : Color.secondary)
+                                    .frame(width: 26, height: 24)
                             }
                             .buttonStyle(.borderless)
-                            .help(L10n.t("Delete", vi: "Xoá"))
+                            .disabled(pinBlocked)
+                            .help(sc.pinned
+                                  ? L10n.t("Unpin from Menu Bar", vi: "Bỏ ghim khỏi thanh menu")
+                                  : L10n.t("Pin to Menu Bar", vi: "Ghim lên thanh menu"))
+
+                            // Test run
+                            Button {
+                                state.runShortcut(id: sc.id)
+                            } label: {
+                                Image(systemName: state.lastExecutedShortcutID == sc.id ? "checkmark.circle.fill" : "play.circle")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(state.lastExecutedShortcutID == sc.id ? Color.green : Color.primary)
+                                    .frame(width: 24, height: 24)
+                            }
+                            .buttonStyle(.borderless)
+                            .help(L10n.t("Run now", vi: "Chạy thử"))
+
+                            // Edit
+                            Button {
+                                editingShortcut = sc
+                            } label: {
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 24, height: 24)
+                            }
+                            .buttonStyle(.borderless)
+                            .help(L10n.t("Edit", vi: "Sửa"))
+
+                            // Delete (keep fixed-width spacer for system command shortcuts)
+                            if sc.type != "command" {
+                                Button(role: .destructive) {
+                                    pendingDelete = sc
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 24, height: 24)
+                                }
+                                .buttonStyle(.borderless)
+                                .help(L10n.t("Delete", vi: "Xoá"))
+                            } else {
+                                Color.clear.frame(width: 24, height: 24)
+                            }
                         }
                     }
                     .padding(.vertical, 3)
@@ -127,7 +172,39 @@ struct ShortcutsStudioView: View {
         }
         .navigationTitle(L10n.t("Shortcuts", vi: "Phím tắt"))
         .sheet(isPresented: $showingAddSheet) {
-            AddShortcutSheet(state: state, isPresented: $showingAddSheet)
+            ShortcutEditorSheet(state: state, editing: nil, isPresented: $showingAddSheet)
+        }
+        .sheet(item: $editingShortcut) { sc in
+            ShortcutEditorSheet(
+                state: state,
+                editing: sc,
+                isPresented: Binding(
+                    get: { editingShortcut != nil },
+                    set: { if !$0 { editingShortcut = nil } }
+                )
+            )
+        }
+        .confirmationDialog(
+            L10n.t("Delete shortcut?", vi: "Xoá phím tắt?"),
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(L10n.t("Delete", vi: "Xoá"), role: .destructive) {
+                if let sc = pendingDelete {
+                    state.deleteShortcut(id: sc.id)
+                    pendingDelete = nil
+                }
+            }
+            Button(L10n.t("Cancel", vi: "Huỷ"), role: .cancel) {
+                pendingDelete = nil
+            }
+        } message: {
+            if let sc = pendingDelete {
+                Text(L10n.f("“%@” will be removed from your shortcuts list.", vi: "“%@” sẽ bị xoá khỏi danh sách phím tắt.", sc.label))
+            }
         }
     }
 
@@ -141,51 +218,80 @@ struct ShortcutsStudioView: View {
     }
 }
 
-private struct AddShortcutSheet: View {
+private struct ShortcutEditorSheet: View {
     let state: AppState
+    let editing: ShortcutModel?
     @Binding var isPresented: Bool
 
-    @State private var label = ""
-    @State private var group = "Ứng dụng"
-    @State private var icon = "bolt"
-    @State private var type = "app"
-    @State private var target = ""
-    @State private var key = ""
-    @State private var mods = "cmd"
-    @State private var pinned = false
+    @State private var label: String
+    @State private var group: String
+    @State private var icon: String
+    @State private var type: String
+    @State private var target: String
+    @State private var key: String
+    @State private var mods: String
+    @State private var pinned: Bool
     @State private var error = ""
+
+    init(state: AppState, editing: ShortcutModel?, isPresented: Binding<Bool>) {
+        self.state = state
+        self.editing = editing
+        self._isPresented = isPresented
+        self._label = State(initialValue: editing?.label ?? "")
+        self._group = State(initialValue: editing?.group ?? "Ứng dụng")
+        self._icon = State(initialValue: editing?.icon ?? "bolt")
+        self._type = State(initialValue: editing?.type ?? "app")
+        self._target = State(initialValue: editing?.target ?? "")
+        self._key = State(initialValue: editing?.key ?? "")
+        self._mods = State(initialValue: editing?.mods.joined(separator: ",") ?? "cmd")
+        self._pinned = State(initialValue: editing?.pinned ?? false)
+    }
+
+    private var isSystemCommand: Bool {
+        editing?.type == "command"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(L10n.t("New Shortcut", vi: "Thêm phím tắt mới"))
+            Text(editing == nil
+                 ? L10n.t("New Shortcut", vi: "Thêm phím tắt mới")
+                 : L10n.t("Edit Shortcut", vi: "Chỉnh sửa phím tắt"))
                 .font(.system(size: 16, weight: .semibold))
 
             Form {
                 TextField(L10n.t("Name", vi: "Tên hiển thị"), text: $label)
-                Picker(L10n.t("Type", vi: "Loại"), selection: $type) {
-                    Text(L10n.t("Open App", vi: "Mở ứng dụng")).tag("app")
-                    Text(L10n.t("Apple Shortcut", vi: "Phím tắt Apple")).tag("shortcut")
-                    Text(L10n.t("Keyboard Combo", vi: "Tổ hợp phím")).tag("hotkey")
-                    Text(L10n.t("Media Key", vi: "Phím phương tiện")).tag("media_key")
-                }
 
-                if type == "app" {
-                    HStack {
-                        TextField(L10n.t("App name (e.g. Music)", vi: "Tên app (vd: Music)"), text: $target)
-                        Button(L10n.t("Choose…", vi: "Chọn…")) {
-                            pickApplication()
+                if !isSystemCommand {
+                    Picker(L10n.t("Type", vi: "Loại"), selection: $type) {
+                        Text(L10n.t("Open App", vi: "Mở ứng dụng")).tag("app")
+                        Text(L10n.t("Apple Shortcut", vi: "Phím tắt Apple")).tag("shortcut")
+                        Text(L10n.t("Keyboard Combo", vi: "Tổ hợp phím")).tag("hotkey")
+                        Text(L10n.t("Media Key", vi: "Phím phương tiện")).tag("media_key")
+                    }
+
+                    if type == "app" {
+                        HStack {
+                            TextField(L10n.t("App name (e.g. Music)", vi: "Tên app (vd: Music)"), text: $target)
+                            Button(L10n.t("Choose…", vi: "Chọn…")) {
+                                pickApplication()
+                            }
+                        }
+                    } else if type == "shortcut" {
+                        TextField(L10n.t("Shortcuts app name", vi: "Tên trong ứng dụng Shortcuts"), text: $target)
+                    } else if type == "hotkey" {
+                        TextField(L10n.t("Key (e.g. space, 4, k)", vi: "Phím (vd: space, 4, k)"), text: $key)
+                        TextField(L10n.t("Modifiers (comma-separated: cmd,shift)", vi: "Phím bổ trợ (vd: cmd,shift)"), text: $mods)
+                    } else {
+                        Picker(L10n.t("Action", vi: "Hành động"), selection: $key) {
+                            Text(L10n.t("Play / Pause", vi: "Phát / Tạm dừng")).tag("play_pause")
+                            Text(L10n.t("Next Track", vi: "Bài tiếp")).tag("next")
+                            Text(L10n.t("Previous Track", vi: "Bài trước")).tag("prev")
                         }
                     }
-                } else if type == "shortcut" {
-                    TextField(L10n.t("Shortcuts app name", vi: "Tên trong ứng dụng Shortcuts"), text: $target)
-                } else if type == "hotkey" {
-                    TextField(L10n.t("Key (e.g. space, 4, k)", vi: "Phím (vd: space, 4, k)"), text: $key)
-                    TextField(L10n.t("Modifiers (comma-separated: cmd,shift)", vi: "Phím bổ trợ (vd: cmd,shift)"), text: $mods)
                 } else {
-                    Picker(L10n.t("Action", vi: "Hành động"), selection: $key) {
-                        Text(L10n.t("Play / Pause", vi: "Phát / Tạm dừng")).tag("play_pause")
-                        Text(L10n.t("Next Track", vi: "Bài tiếp")).tag("next")
-                        Text(L10n.t("Previous Track", vi: "Bài trước")).tag("prev")
+                    LabeledContent(L10n.t("Type", vi: "Loại")) {
+                        Text(L10n.t("Built-in Command", vi: "Lệnh hệ thống"))
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -245,6 +351,35 @@ private struct AddShortcutSheet: View {
             error = L10n.t("Please enter a name.", vi: "Vui lòng nhập tên phím tắt.")
             return
         }
+
+        if let existing = editing {
+            var patch: [String: Any] = [
+                "label": cleanLabel,
+                "group": group,
+                "icon": icon,
+                "pinned": pinned,
+            ]
+            if !isSystemCommand {
+                patch["type"] = type
+                if type == "app" || type == "shortcut" {
+                    patch["target"] = target.trimmingCharacters(in: .whitespacesAndNewlines)
+                } else if type == "hotkey" {
+                    patch["key"] = key.trimmingCharacters(in: .whitespacesAndNewlines)
+                    patch["mods"] = mods.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                } else {
+                    patch["key"] = key.isEmpty ? "play_pause" : key
+                }
+            }
+            state.updateShortcut(id: existing.id, patch: patch) { ok in
+                if ok {
+                    isPresented = false
+                } else {
+                    error = L10n.t("Could not update shortcut.", vi: "Không thể cập nhật phím tắt.")
+                }
+            }
+            return
+        }
+
         let folded = cleanLabel
             .folding(options: .diacriticInsensitive, locale: .current)
             .lowercased()
