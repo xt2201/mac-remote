@@ -52,10 +52,13 @@ export interface TrackpadProfile {
   natural_scroll?: boolean;
   tap_to_click?: boolean;
   right_click?: boolean;
+  two_finger_right_click?: boolean;
+  momentum_scroll?: boolean;
   three_finger_drag?: boolean;
   gesture_finger_count?: number;
   macos_major_version?: number;
   launchpad_label?: string;
+  gesture_map?: Record<string, string>;
 }
 
 export interface FeatureFlags {
@@ -84,16 +87,18 @@ export interface StatusResponse {
 }
 
 export type ControlMessage =
-  | { t: "auth"; token: string; protocol: number }
-  | { t: "move"; dx: number; dy: number; c?: number; seq?: number; _reliable?: boolean }
-  | { t: "move_abs"; nx: number; ny: number; display_id?: number; c?: number }
+  | { t: "auth"; token: string; protocol: number; display_id?: number; quality?: string; show_cursor?: boolean; frame_hdr?: boolean }
+  | { t: "move"; dx: number; dy: number; c?: number; seq?: number; display_id?: number; _reliable?: boolean }
+  | { t: "move_abs"; nx: number; ny: number; display_id?: number; c?: number; seq?: number }
   | { t: "click"; btn: MouseButton; count: number; mods?: ModKey[] }
   | { t: "down"; btn: MouseButton; mods?: ModKey[] }
   | { t: "up"; btn: MouseButton; mods?: ModKey[] }
-  | { t: "scroll"; dx: number; dy: number; c?: number; _reliable?: boolean }
+  | { t: "scroll"; dx: number; dy: number; c?: number; seq?: number; display_id?: number; _reliable?: boolean }
   | { t: "gesture"; name: string }
   | { t: "key"; key: string; mods?: ModKey[] }
-  | { t: "text"; value: string; enter: boolean }
+  | { t: "keyframe" }
+  | { t: "text"; value: string; enter: boolean; backspaces?: number; direct?: boolean }
+  | { t: "ack"; seq: number }
   | { t: "ping"; c?: number };
 
 export interface ServerMessage {
@@ -103,15 +108,33 @@ export interface ServerMessage {
   message?: string;
   nx?: number;
   ny?: number;
+  w?: number;
+  h?: number;
+  cg_ms?: number;
   seq?: number;
   src?: string;
+  id?: string;
+  png_b64?: string;
+  hot_x?: number;
+  hot_y?: number;
   ibeam?: boolean;
   is_ibeam?: boolean;
   shape?: string;
   focused?: boolean;
+  is_text?: boolean;
   secure?: boolean;
+  locked?: boolean;
   initial?: boolean;
   c?: number;
+  tailscale_path?: string;
+  jpeg_dropped?: number;
+  helper?: {
+    cap_fps?: number;
+    jpeg_enc_ms?: number;
+    jpeg_width?: number;
+    jpeg_height?: number;
+    h264_enc_ms?: number;
+  };
   [key: string]: unknown;
 }
 
