@@ -127,6 +127,8 @@ class ScreenController:
         self._stream_recoveries: int = 0
         self._audio_queues: set[asyncio.Queue[tuple[bytes, int]]] = set()
         self._peer_connections: set[Any] = set()
+        self._pc_session_ids: dict[Any, str] = {}
+        self._pc_cleanup_callbacks: dict[Any, Callable[[], None]] = {}
         self._event_listeners: list[Callable[[dict[str, Any]], None]] = []
 
         # Reversible hardware states restored automatically on disconnect / shutdown
@@ -633,7 +635,9 @@ class ScreenController:
         quality: str = "auto",
         audio: bool = False,
         show_cursor: bool | None = None,
+        session_id: str | None = None,
         on_control_msg: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+        on_closed: Callable[[], None] | None = None,
     ) -> dict[str, str]:
         """Handle WebRTC SDP offer -> answer (dry-run returns synthetic valid answer)."""
         if self.dry_run:
@@ -665,6 +669,10 @@ class ScreenController:
         audio_q: asyncio.Queue[tuple[bytes, int]] = asyncio.Queue(maxsize=12)
 
         self._peer_connections.add(pc)
+        if session_id:
+            self._pc_session_ids[pc] = session_id
+        if on_closed is not None:
+            self._pc_cleanup_callbacks[pc] = on_closed
         self._h264_queues.add(h264_q)
         if want_audio:
             self._audio_queues.add(audio_q)
@@ -725,8 +733,11 @@ class ScreenController:
             r = reaper_ref[0]
             if r is not None and not r.done():
                 r.cancel()
+            cb: Callable[[], None] | None = None
             async with self._lock:
                 self._peer_connections.discard(pc)
+                self._pc_session_ids.pop(pc, None)
+                cb = self._pc_cleanup_callbacks.pop(pc, None)
                 self._h264_queues.discard(h264_q)
                 self._h264_wait_kf.discard(h264_q)
                 self._audio_queues.discard(audio_q)
@@ -734,6 +745,9 @@ class ScreenController:
                     await self._configure_capture()
                 else:
                     await self._schedule_idle_stop_if_empty()
+            if cb is not None:
+                with contextlib.suppress(Exception):
+                    cb()
 
         disconnect_task: asyncio.Task[None] | None = None
         reaper_ref: list[asyncio.Task[None] | None] = [None]
@@ -852,14 +866,35 @@ class ScreenController:
 
         return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
 
-    async def shutdown(self) -> None:
-        for pc in list(self._peer_connections):
+    async def close_peer_connections(self, session_id: str | None = None) -> int:
+        """Close active WebRTC peer connections (all, or matching a session_id)."""
+        targets = [
+            pc
+            for pc in list(self._peer_connections)
+            if session_id is None or self._pc_session_ids.get(pc) == session_id
+        ]
+        closed = 0
+        for pc in targets:
             with contextlib.suppress(Exception):
                 await pc.close()
-        self._peer_connections.clear()
+                closed += 1
+            self._peer_connections.discard(pc)
+            self._pc_session_ids.pop(pc, None)
+            cb = self._pc_cleanup_callbacks.pop(pc, None)
+            if cb is not None:
+                with contextlib.suppress(Exception):
+                    cb()
+        if session_id is None:
+            self._h264_queues.clear()
+            self._h264_wait_kf.clear()
+            self._audio_queues.clear()
+        if self.streaming_clients == 0:
+            await self._schedule_idle_stop_if_empty()
+        return closed
+
+    async def shutdown(self) -> None:
+        await self.close_peer_connections(None)
         self._jpeg_subscribers.clear()
         self._latest_jpeg = None
-        self._h264_queues.clear()
-        self._audio_queues.clear()
         await self.restore_environment()
         await self._stop_helper()

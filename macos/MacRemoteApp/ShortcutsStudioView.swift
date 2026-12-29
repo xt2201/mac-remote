@@ -134,10 +134,10 @@ struct ShortcutsStudioView: View {
     private func move(from idx: Int, delta: Int) {
         let targetIdx = idx + delta
         guard targetIdx >= 0 && targetIdx < state.shortcuts.count else { return }
-        let a = state.shortcuts[idx]
-        let b = state.shortcuts[targetIdx]
-        state.updateShortcut(id: a.id, patch: ["order": b.order])
-        state.updateShortcut(id: b.id, patch: ["order": a.order])
+        var reordered = state.shortcuts
+        reordered.swapAt(idx, targetIdx)
+        state.shortcuts = reordered
+        state.reorderShortcuts(ids: reordered.map(\.id))
     }
 }
 
@@ -245,9 +245,12 @@ private struct AddShortcutSheet: View {
             error = L10n.t("Please enter a name.", vi: "Vui lòng nhập tên phím tắt.")
             return
         }
-        let slug = cleanLabel.lowercased()
+        let folded = cleanLabel
+            .folding(options: .diacriticInsensitive, locale: .current)
+            .lowercased()
+            .replacingOccurrences(of: "đ", with: "d")
             .replacingOccurrences(of: " ", with: "_")
-            .filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+        let slug = folded.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
         let id = (slug.isEmpty ? "custom" : String(slug.prefix(24))) + "_\(Int(Date().timeIntervalSince1970) % 10000)"
 
         var payload: [String: Any] = [

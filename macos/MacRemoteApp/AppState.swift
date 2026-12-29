@@ -82,9 +82,11 @@ struct ActiveSessionModel: Identifiable, Equatable {
     let id: String
     let kind: String
     let device: String
+    let channels: [String]
     let connectedAt: Int
     let streamMode: String
     let rttMs: Int
+    let isLocal: Bool
 }
 
 @MainActor
@@ -114,6 +116,7 @@ final class AppState {
     var muteMacActive = false
     var keepAwake = false
     var pinConfigured = false
+    var currentToken = ""
 
     // Data collections
     var shortcuts: [ShortcutModel] = []
@@ -135,16 +138,8 @@ final class AppState {
             onActivationPolicyChanged?()
         }
     }
-    var autoPrivacyOnConnect: Bool = UserDefaults.standard.bool(forKey: autoPrivacyKey) {
-        didSet {
-            UserDefaults.standard.set(autoPrivacyOnConnect, forKey: Self.autoPrivacyKey)
-        }
-    }
-    var autoMuteOnConnect: Bool = UserDefaults.standard.bool(forKey: autoMuteKey) {
-        didSet {
-            UserDefaults.standard.set(autoMuteOnConnect, forKey: Self.autoMuteKey)
-        }
-    }
+    var autoPrivacyOnConnect: Bool = false
+    var autoMuteOnConnect: Bool = false
     var launchAtLogin: Bool = SystemIntegration.isLaunchAtLoginEnabled()
 
     // Callbacks into AppDelegate
@@ -158,19 +153,24 @@ final class AppState {
     var onActivationPolicyChanged: (() -> Void)?
     var onMenuIconStateChanged: (() -> Void)?
 
-    private var prevStreamingClients = 0
-
     init(paths: RuntimePaths, host: String, port: Int, version: String) {
         self.paths = paths
         self.host = host
         self.port = port
         self.version = version
+        let envFile = paths.runtimeURL.appendingPathComponent("daemon/.env")
+        self.currentToken = RuntimeBootstrap.readEnvValue(key: "MAC_REMOTE_TOKEN", envFile: envFile) ?? ""
         refreshPermissionsLocal()
     }
 
-    var token: String {
+    var token: String { currentToken }
+
+    func reloadTokenFromEnv() {
         let envFile = paths.runtimeURL.appendingPathComponent("daemon/.env")
-        return RuntimeBootstrap.readEnvValue(key: "MAC_REMOTE_TOKEN", envFile: envFile) ?? ""
+        let disk = RuntimeBootstrap.readEnvValue(key: "MAC_REMOTE_TOKEN", envFile: envFile) ?? ""
+        if !disk.isEmpty && disk != currentToken {
+            currentToken = disk
+        }
     }
 
     var baseURLString: String {
@@ -225,8 +225,9 @@ final class AppState {
         host = hp.host
         port = hp.port
         version = RuntimeBootstrap.resolveVersion(runtimeURL: paths.runtimeURL)
+        reloadTokenFromEnv()
 
-        guard daemonRunning, !token.isEmpty else { return }
+        guard daemonRunning, !currentToken.isEmpty else { return }
         fetchStatus()
         fetchShortcuts()
         fetchSessions()
@@ -249,19 +250,11 @@ final class AppState {
                 self.muteMacActive = (obj["mute_mac_active"] as? Bool) ?? false
                 self.keepAwake = (obj["keep_awake"] as? Bool) ?? false
                 self.pinConfigured = (obj["pin_configured"] as? Bool) ?? false
+                if let ap = obj["auto_privacy"] as? Bool { self.autoPrivacyOnConnect = ap }
+                if let am = obj["auto_mute"] as? Bool { self.autoMuteOnConnect = am }
                 if let ax = obj["accessibility_granted"] as? Bool { self.accessibilityGranted = ax }
                 if let sr = obj["screen_recording_granted"] as? Bool { self.screenRecordingGranted = sr }
 
-                // Optional privacy automation when a remote session starts
-                if self.prevStreamingClients == 0 && newClients > 0 {
-                    if self.autoPrivacyOnConnect && !self.privacyDimActive {
-                        self.setPrivacyDim(true)
-                    }
-                    if self.autoMuteOnConnect && !self.muteMacActive {
-                        self.setMuteMac(true)
-                    }
-                }
-                self.prevStreamingClients = newClients
                 if changedClients {
                     self.onMenuIconStateChanged?()
                 }
@@ -314,9 +307,11 @@ final class AppState {
                     id: id,
                     kind: (item["kind"] as? String) ?? "control",
                     device: (item["device"] as? String) ?? "iPhone",
+                    channels: (item["channels"] as? [String]) ?? [],
                     connectedAt: (item["connected_at"] as? Int) ?? 0,
                     streamMode: (item["stream_mode"] as? String) ?? "idle",
-                    rttMs: (item["rtt_ms"] as? Int) ?? 0
+                    rttMs: (item["rtt_ms"] as? Int) ?? 0,
+                    isLocal: (item["is_local"] as? Bool) ?? false
                 )
             }
             Task { @MainActor [weak self] in
@@ -392,6 +387,54 @@ final class AppState {
         }.resume()
     }
 
+    func setAutoPrivacy(_ enabled: Bool) {
+        let prev = autoPrivacyOnConnect
+        autoPrivacyOnConnect = enabled
+        guard let req = makeRequest(path: "/api/privacy/auto", method: "POST", body: ["auto_privacy": enabled]) else {
+            autoPrivacyOnConnect = prev
+            return
+        }
+        URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
+            let ok = err == nil && (resp as? HTTPURLResponse)?.statusCode == 200
+            Task { @MainActor [weak self] in
+                if !ok { self?.autoPrivacyOnConnect = prev }
+            }
+        }.resume()
+    }
+
+    func setAutoMute(_ enabled: Bool) {
+        let prev = autoMuteOnConnect
+        autoMuteOnConnect = enabled
+        guard let req = makeRequest(path: "/api/privacy/auto", method: "POST", body: ["auto_mute": enabled]) else {
+            autoMuteOnConnect = prev
+            return
+        }
+        URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
+            let ok = err == nil && (resp as? HTTPURLResponse)?.statusCode == 200
+            Task { @MainActor [weak self] in
+                if !ok { self?.autoMuteOnConnect = prev }
+            }
+        }.resume()
+    }
+
+    func disconnectSession(id: String) {
+        let prev = sessions
+        sessions.removeAll { $0.id == id }
+        guard let req = makeRequest(path: "/api/sessions/\(id)", method: "DELETE") else {
+            sessions = prev
+            return
+        }
+        URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
+            let ok = err == nil && (resp as? HTTPURLResponse)?.statusCode == 200
+            Task { @MainActor [weak self] in
+                if !ok { self?.sessions = prev }
+                self?.onMenuIconStateChanged?()
+                self?.fetchStatus()
+                self?.fetchSessions()
+            }
+        }.resume()
+    }
+
     func disconnectAllSessions() {
         guard let req = makeRequest(path: "/api/sessions/disconnect-all", method: "POST") else { return }
         URLSession.shared.dataTask(with: req) { [weak self] _, _, _ in
@@ -409,16 +452,36 @@ final class AppState {
             completion(false, L10n.t("Unable to reach local service.", vi: "Không kết nối được dịch vụ cục bộ."))
             return
         }
-        URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
             let ok = err == nil && (resp as? HTTPURLResponse)?.statusCode == 200
+            let newToken = data.flatMap { (try? JSONSerialization.jsonObject(with: $0) as? [String: Any])?["token"] as? String }
             Task { @MainActor [weak self] in
                 if ok {
+                    if let newToken = newToken, !newToken.isEmpty {
+                        self?.currentToken = newToken
+                    } else {
+                        self?.reloadTokenFromEnv()
+                    }
                     self?.sessions = []
                     self?.streamingClients = 0
                     self?.onMenuIconStateChanged?()
                     completion(true, L10n.t("All paired devices revoked. Scan the new QR code.", vi: "Đã thu hồi toàn bộ thiết bị. Hãy quét lại mã QR mới."))
                 } else {
                     completion(false, L10n.t("Failed to rotate pairing token.", vi: "Không thể thu hồi mã ghép nối."))
+                }
+            }
+        }.resume()
+    }
+
+    func reorderShortcuts(ids: [String]) {
+        guard let req = makeRequest(path: "/api/shortcuts/reorder", method: "POST", body: ["ids": ids]) else { return }
+        URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
+            let ok = err == nil && (resp as? HTTPURLResponse)?.statusCode == 200
+            Task { @MainActor [weak self] in
+                if ok {
+                    self?.fetchShortcuts()
+                } else {
+                    self?.fetchShortcuts()
                 }
             }
         }.resume()
