@@ -54,7 +54,11 @@ export function SplitHandle() {
     setDragging(true);
     setPreviewMode(splitMode);
     setShowOnceCue(false);
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Synthetic or inactive pointer events do not have a capturable pointer ID.
+    }
   };
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {

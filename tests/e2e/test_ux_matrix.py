@@ -904,6 +904,10 @@ def test_craft_regression_flex_layouts_wide_landscape_sheet_and_unlock(
     assert drawer.get_attribute("data-detent") == "full"
     page.locator("#sheet-display [data-close-sheet]").click()
     page.locator("#dock-btn-display").click()
+    page.wait_for_function(
+        "() => document.querySelector('#sheet-display .ui-drawer')?.getAttribute('data-detent') === 'half'",
+        timeout=3000,
+    )
     assert drawer.get_attribute("data-detent") == "half"
     page.locator("#sheet-display [data-close-sheet]").click()
 

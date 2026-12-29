@@ -39,9 +39,9 @@ export function Sheet({
 
   useFocusTrap(open, backdropRef, onClose);
 
-  // Reset detent & drag offset cleanly whenever the sheet opens.
+  // Reset detent & drag offset cleanly whenever the sheet opens or closes.
   useEffect(() => {
-    if (open && !prevOpenRef.current) {
+    if (open !== prevOpenRef.current) {
       setDetent(initialDetent);
       setDragY(0);
       setIsDragging(false);
@@ -57,7 +57,11 @@ export function Sheet({
     startYRef.current = e.clientY;
     activePointerIdRef.current = e.pointerId;
     setIsDragging(true);
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Synthetic or inactive pointer events do not have a capturable pointer ID.
+    }
   };
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
