@@ -643,6 +643,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             encoder.configure(width: Int32(w), height: Int32(h), fps: newConfig.fps, bitrate: newConfig.bitrate)
             do {
                 try await stream.updateConfiguration(scCfg)
+                encoder.requestKeyframe()
                 writer.writeJSON(["event": "reconfigured", "display_id": Int(newConfig.displayID), "width": w, "height": h, "fps": newConfig.fps])
                 return
             } catch {

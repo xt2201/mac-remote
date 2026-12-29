@@ -637,7 +637,6 @@ export class StreamController {
       this.dom.video.classList.add("hidden");
     }
     this.dom.jpeg?.classList.add("hidden");
-    this.dom.cursor?.classList.add("hidden");
     this.opts.onPlaceholderChange?.(true, "Nhấn Bắt đầu để xem màn hình Mac trực tiếp", true);
     this.opts.onStatusBadge?.("Đang chờ");
     this.dispatch({ type: "PATCH", patch: { streamState: "idle", audioUnavailableReason: "" } });
