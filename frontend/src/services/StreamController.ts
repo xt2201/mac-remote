@@ -596,7 +596,7 @@ export class StreamController {
     if (!this.active || this.kbSavedZoom) return;
     this.kbSavedZoom = { scale: this.scale, tx: this.tx, ty: this.ty };
     requestAnimationFrame(() => {
-      const target = Math.max(this.fitMinScale(), 2.0);
+      const target = Math.min(ZOOM_MAX, Math.max(this.fitMinScale() * 1.35, 2.0));
       this.scale = target;
       this.centerOnCursor(target);
       this.applyTransform({ rubberBand: false, animate: true });

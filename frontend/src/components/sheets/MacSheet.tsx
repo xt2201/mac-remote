@@ -1,5 +1,6 @@
 import {
   Activity,
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   Lock,
@@ -7,11 +8,12 @@ import {
   MonitorOff,
   Moon,
   Palette,
+  SlidersHorizontal,
   Sun,
   Touchpad,
   Workflow,
 } from "lucide-react";
-import type { GestureFingerPref, ThemePref, TrackpadProfile } from "../../core/protocol";
+import type { GestureFingerPref, ThemePref, TrackpadProfile, TransportPref } from "../../core/protocol";
 import {
   buildSparklinePath,
   computeBatteryNeedlePct,
@@ -53,6 +55,11 @@ export function MacSheet() {
   const cleanHost = formatHostName(state.hostName);
   const rtt = state.rttMs ?? metrics.moveRttMs;
   const effectiveRtt = rtt > 0 ? rtt : null;
+  const highLatency = effectiveRtt !== null && effectiveRtt >= 300;
+  const relayAlert = highLatency || (state.streamState === "jpeg" && state.transport !== "jpeg");
+  const relayMessage = highLatency
+    ? t("displayHighLatency", { rtt: effectiveRtt })
+    : t("displayRelayJpeg");
 
   const spark = buildSparklinePath(state.rttHistory, 320, 42);
   const pathLabel =
@@ -373,34 +380,17 @@ export function MacSheet() {
               </span>
             </button>
             <button
+              id="btn-mac-advanced"
               className="ui-list-row"
               type="button"
-              data-mac-subpage="automation"
-              onClick={() => setPage("automation")}
+              data-mac-subpage="advanced"
+              onClick={() => setPage("advanced")}
             >
               <span className="ui-list-row-lead">
                 <span className="ui-row-icon">
-                  <Workflow size={18} strokeWidth={1.55} aria-hidden="true" />
+                  <SlidersHorizontal size={18} strokeWidth={1.55} aria-hidden="true" />
                 </span>
-                <span className="ui-list-row-label">{t("settingsAutomation")}</span>
-              </span>
-              <span className="ui-list-row-value">
-                <span className="ui-row-trail">
-                  <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
-                </span>
-              </span>
-            </button>
-            <button
-              className="ui-list-row"
-              type="button"
-              data-mac-subpage="diagnostics"
-              onClick={() => setPage("diagnostics")}
-            >
-              <span className="ui-list-row-lead">
-                <span className="ui-row-icon">
-                  <Activity size={18} strokeWidth={1.55} aria-hidden="true" />
-                </span>
-                <span className="ui-list-row-label">{t("settingsDiagnostics")}</span>
+                <span className="ui-list-row-label">{t("settingsAdvancedRow")}</span>
               </span>
               <span className="ui-list-row-value">
                 <span className="ui-row-trail">
@@ -410,6 +400,144 @@ export function MacSheet() {
             </button>
           </div>
         </section>
+
+        <section className="sheet-section">
+          <h3 className="sheet-section-title">{t("settingsConnectionSection")}</h3>
+          <div className="stack-actions">
+            <button
+              id="btn-pair-open"
+              className="ui-btn primary block"
+              type="button"
+              onClick={() => dispatch({ type: "OPEN_MODAL", modal: "pair" })}
+            >
+              {t("settingsPair")}
+            </button>
+            <button
+              id="btn-logout-token"
+              className="ui-btn destructive-outline block"
+              type="button"
+              disabled={!state.token}
+              onClick={() => dispatch({ type: "OPEN_MODAL", modal: "confirm-logout" })}
+            >
+              {t("settingsLogout")}
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <div
+        id="mac-page-advanced"
+        className={cn(
+          "ui-drawer-body",
+          state.macSubpage === "advanced" ? "sheet-subpage-enter" : "hidden",
+        )}
+      >
+        <div className="sheet-subpage-bar">
+          <button
+            className="sheet-back-btn"
+            type="button"
+            data-mac-subpage="main"
+            onClick={() => setPage("main")}
+          >
+            <ChevronLeft size={18} strokeWidth={1.7} aria-hidden="true" />
+            <span>{t("dockSettings")}</span>
+          </button>
+        </div>
+        {relayAlert && (
+          <div
+            id="relay-latency-alert-advanced"
+            className="relay-alert-card"
+            data-relay-alert="advanced"
+            role="status"
+          >
+            <div className="relay-alert-head">
+              <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
+              <span>{relayMessage}</span>
+            </div>
+            {state.quality !== "low" && (
+              <button
+                id="btn-switch-low-quality-advanced"
+                className="ui-btn secondary"
+                type="button"
+                data-switch-low-quality
+                onClick={() => {
+                  dispatch({ type: "PATCH", patch: { quality: "low" } });
+                  dispatch({ type: "SHOW_HUD", text: t("displaySwitchedLow") });
+                }}
+              >
+                {t("displaySwitchLow")}
+              </button>
+            )}
+          </div>
+        )}
+        <div className="form-row">
+          <label htmlFor="select-transport">{t("settingsTransport")}</label>
+          <select
+            id="select-transport"
+            className="ui-select"
+            aria-label={t("settingsTransport")}
+            value={state.transport}
+            onChange={(e) =>
+              dispatch({ type: "PATCH", patch: { transport: e.target.value as TransportPref } })
+            }
+          >
+            <option value="auto">{t("transportAuto")}</option>
+            <option value="webrtc">{t("transportWebrtc")}</option>
+            <option value="jpeg">{t("transportCompat")}</option>
+          </select>
+        </div>
+        <div className="ui-list">
+          <SwitchRow
+            id="switch-stats"
+            label={t("settingsStats")}
+            checked={state.statsVisible}
+            onChange={(checked) => dispatch({ type: "PATCH", patch: { statsVisible: checked } })}
+          />
+          <SwitchRow
+            id="switch-cursor"
+            label={t("settingsCursor")}
+            checked={state.cursorVisible}
+            onChange={(checked) => dispatch({ type: "PATCH", patch: { cursorVisible: checked } })}
+          />
+        </div>
+        <div className="ui-list">
+          <button
+            className="ui-list-row"
+            type="button"
+            data-mac-subpage="automation"
+            onClick={() => setPage("automation")}
+          >
+            <span className="ui-list-row-lead">
+              <span className="ui-row-icon">
+                <Workflow size={18} strokeWidth={1.55} aria-hidden="true" />
+              </span>
+              <span className="ui-list-row-label">{t("settingsAutomation")}</span>
+            </span>
+            <span className="ui-list-row-value">
+              <span className="ui-row-trail">
+                <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
+              </span>
+            </span>
+          </button>
+          <button
+            className="ui-list-row"
+            type="button"
+            data-mac-subpage="diagnostics"
+            onClick={() => setPage("diagnostics")}
+          >
+            <span className="ui-list-row-lead">
+              <span className="ui-row-icon">
+                <Activity size={18} strokeWidth={1.55} aria-hidden="true" />
+              </span>
+              <span className="ui-list-row-label">{t("settingsDiagnostics")}</span>
+            </span>
+            <span className="ui-list-row-value">
+              <span className="ui-row-trail">
+                <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
+              </span>
+            </span>
+          </button>
+        </div>
       </div>
 
       <div
@@ -558,11 +686,11 @@ export function MacSheet() {
           <button
             className="sheet-back-btn"
             type="button"
-            data-mac-subpage="main"
-            onClick={() => setPage("main")}
+            data-mac-subpage="advanced"
+            onClick={() => setPage("advanced")}
           >
             <ChevronLeft size={18} strokeWidth={1.7} aria-hidden="true" />
-            <span>{t("dockSettings")}</span>
+            <span>{t("settingsAdvancedRow")}</span>
           </button>
         </div>
         <p className="hint-text">
@@ -628,11 +756,11 @@ export function MacSheet() {
           <button
             className="sheet-back-btn"
             type="button"
-            data-mac-subpage="main"
-            onClick={() => setPage("main")}
+            data-mac-subpage="advanced"
+            onClick={() => setPage("advanced")}
           >
             <ChevronLeft size={18} strokeWidth={1.7} aria-hidden="true" />
-            <span>{t("dockSettings")}</span>
+            <span>{t("settingsAdvancedRow")}</span>
           </button>
         </div>
         <div id="status-kv" className="kv-list">
@@ -642,25 +770,6 @@ export function MacSheet() {
               <span>{v}</span>
             </div>
           ))}
-        </div>
-        <div className="stack-actions">
-          <button
-            id="btn-pair-open"
-            className="ui-btn primary block"
-            type="button"
-            onClick={() => dispatch({ type: "OPEN_MODAL", modal: "pair" })}
-          >
-            {t("settingsPair")}
-          </button>
-          <button
-            id="btn-logout-token"
-            className="ui-btn destructive-outline block"
-            type="button"
-            disabled={!state.token}
-            onClick={() => dispatch({ type: "OPEN_MODAL", modal: "confirm-logout" })}
-          >
-            {t("settingsLogout")}
-          </button>
         </div>
       </div>
     </Sheet>

@@ -50,7 +50,8 @@ def test_sheet_rows_use_icon_medallions() -> None:
     ):
         src = (ROOT / rel).read_text(encoding="utf-8")
         assert "ui-row-icon" in src, f"{rel} must include .ui-row-icon medallions"
-        assert "ui-row-trail" in src, f"{rel} nav rows must include .ui-row-trail"
+        if rel.endswith("MacSheet.tsx"):
+            assert "ui-row-trail" in src, f"{rel} nav rows must include .ui-row-trail"
 
 
 def test_tactile_trackpad_and_orbital_cta_present() -> None:

@@ -1,13 +1,10 @@
 import {
   AlertTriangle,
   ArrowUpRight,
-  ChevronLeft,
-  ChevronRight,
   EyeOff,
   Leaf,
   Maximize2,
   Monitor,
-  SlidersHorizontal,
   Sparkles,
   Type,
   Volume2,
@@ -15,7 +12,7 @@ import {
   Waves,
   type LucideIcon,
 } from "lucide-react";
-import type { QualityPreset, TransportPref } from "../../core/protocol";
+import type { QualityPreset } from "../../core/protocol";
 import { useI18n } from "../../i18n";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState, useAvailability } from "../../state/AppContext";
@@ -56,35 +53,6 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
     ? t("displayHighLatency", { rtt: effectiveRtt })
     : t("displayRelayJpeg");
 
-  const renderRelayCard = (scope: "main" | "advanced") =>
-    relayAlert ? (
-      <div
-        id={`relay-latency-alert-${scope}`}
-        className="relay-alert-card"
-        data-relay-alert={scope}
-        role="status"
-      >
-        <div className="relay-alert-head">
-          <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
-          <span>{relayMessage}</span>
-        </div>
-        {state.quality !== "low" && (
-          <button
-            id={`btn-switch-low-quality-${scope}`}
-            className="ui-btn secondary"
-            type="button"
-            data-switch-low-quality
-            onClick={() => {
-              dispatch({ type: "PATCH", patch: { quality: "low" } });
-              dispatch({ type: "SHOW_HUD", text: t("displaySwitchedLow") });
-            }}
-          >
-            {t("displaySwitchLow")}
-          </button>
-        )}
-      </div>
-    ) : null;
-
   const setTouchMode = (asTrackpad: boolean) => {
     const mode = asTrackpad ? "trackpad" : "direct";
     dispatch({ type: "PATCH", patch: { screenTouchMode: mode } });
@@ -103,16 +71,36 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
       initialDetent="half"
       onClose={() => dispatch({ type: "CLOSE_SHEETS" })}
     >
-      <div
-        id="display-page-main"
-        className={cn(
-          "ui-drawer-body",
-          state.displaySubpage === "main" ? "sheet-subpage-enter" : "hidden",
-        )}
-      >
+      <div id="display-page-main" className="ui-drawer-body">
         <section className="sheet-section">
           <h3 className="sheet-section-title">{t("displayQuality")}</h3>
-          {renderRelayCard("main")}
+          {relayAlert && (
+            <div
+              id="relay-latency-alert-main"
+              className="relay-alert-card"
+              data-relay-alert="main"
+              role="status"
+            >
+              <div className="relay-alert-head">
+                <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
+                <span>{relayMessage}</span>
+              </div>
+              {state.quality !== "low" && (
+                <button
+                  id="btn-switch-low-quality-main"
+                  className="ui-btn secondary"
+                  type="button"
+                  data-switch-low-quality
+                  onClick={() => {
+                    dispatch({ type: "PATCH", patch: { quality: "low" } });
+                    dispatch({ type: "SHOW_HUD", text: t("displaySwitchedLow") });
+                  }}
+                >
+                  {t("displaySwitchLow")}
+                </button>
+              )}
+            </div>
+          )}
           <div className="ui-quality-picker" role="group" aria-label={t("displayQuality")}>
             {qualityOptions.map(({ id, label, Icon }) => {
               const active = state.quality === id;
@@ -262,25 +250,6 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
                 <ArrowUpRight size={16} strokeWidth={1.6} aria-hidden="true" />
               </span>
             </button>
-            <button
-              id="btn-display-advanced"
-              className="ui-list-row"
-              type="button"
-              data-display-subpage="advanced"
-              onClick={() => dispatch({ type: "PATCH", patch: { displaySubpage: "advanced" } })}
-            >
-              <span className="ui-list-row-lead">
-                <span className="ui-row-icon">
-                  <SlidersHorizontal size={18} strokeWidth={1.55} aria-hidden="true" />
-                </span>
-                <span className="ui-list-row-label">{t("displayAdvanced")}</span>
-              </span>
-              <span className="ui-list-row-value">
-                <span className="ui-row-trail">
-                  <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
-                </span>
-              </span>
-            </button>
           </div>
         </section>
 
@@ -298,57 +267,6 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
         >
           {streamActive ? t("displayStopStream") : t("displayStartStream")}
         </button>
-      </div>
-
-      <div
-        id="display-page-advanced"
-        className={cn(
-          "ui-drawer-body",
-          state.displaySubpage === "advanced" ? "sheet-subpage-enter" : "hidden",
-        )}
-      >
-        <div className="sheet-subpage-bar">
-          <button
-            className="sheet-back-btn"
-            type="button"
-            data-display-subpage="main"
-            onClick={() => dispatch({ type: "PATCH", patch: { displaySubpage: "main" } })}
-          >
-            <ChevronLeft size={18} strokeWidth={1.7} aria-hidden="true" />
-            <span>{t("displayTitle")}</span>
-          </button>
-        </div>
-        {renderRelayCard("advanced")}
-        <div className="form-row">
-          <label htmlFor="select-transport">{t("settingsTransport")}</label>
-          <select
-            id="select-transport"
-            className="ui-select"
-            aria-label={t("settingsTransport")}
-            value={state.transport}
-            onChange={(e) =>
-              dispatch({ type: "PATCH", patch: { transport: e.target.value as TransportPref } })
-            }
-          >
-            <option value="auto">{t("transportAuto")}</option>
-            <option value="webrtc">{t("transportWebrtc")}</option>
-            <option value="jpeg">{t("transportCompat")}</option>
-          </select>
-        </div>
-        <div className="ui-list">
-          <SwitchRow
-            id="switch-stats"
-            label={t("settingsStats")}
-            checked={state.statsVisible}
-            onChange={(checked) => dispatch({ type: "PATCH", patch: { statsVisible: checked } })}
-          />
-          <SwitchRow
-            id="switch-cursor"
-            label={t("settingsCursor")}
-            checked={state.cursorVisible}
-            onChange={(checked) => dispatch({ type: "PATCH", patch: { cursorVisible: checked } })}
-          />
-        </div>
       </div>
     </Sheet>
   );

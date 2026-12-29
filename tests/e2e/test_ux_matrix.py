@@ -523,7 +523,6 @@ def test_p1_alert_dialogs_for_sleep_and_logout(
     page.locator("#btn-sleep-cancel").click()
     assert not page.locator("#modal-confirm-sleep").is_visible()
 
-    page.locator("[data-mac-subpage='diagnostics']").click()
     page.locator("#btn-logout-token").click()
     confirm_modal = page.locator("#modal-confirm-logout")
     assert confirm_modal.is_visible()
@@ -550,19 +549,21 @@ def test_p2_sheets_structure_and_settings_subpages(app_page: Any) -> None:
     assert nested == 0
     app_page.locator("#sheet-commands [data-close-sheet]").click()
 
-    # Display sheet: 4 circular quality buttons, 2-pos touch toggle, advanced subpage
+    # Display sheet: 4 circular quality buttons, 2-pos touch toggle (in-session only)
     app_page.locator("#dock-btn-display").click()
     assert app_page.locator("#sheet-display .ui-quality-btn").count() == 4
     assert app_page.locator("#sheet-display [data-touch-mode]").count() == 2
-    app_page.locator("#btn-display-advanced").click()
-    assert app_page.locator("#display-page-advanced").is_visible()
     app_page.locator("#sheet-display [data-close-sheet]").click()
 
-    # Mac sheet: StatTiles + 4 settings subpages
+    # Mac sheet: StatTiles + settings subpages (trackpad, theme, advanced -> automation, diagnostics)
     app_page.locator("#dock-btn-mac").click()
     assert app_page.locator("#sheet-mac .ui-stat-tile").count() == 2
-    for sub in ("trackpad", "theme", "automation", "diagnostics"):
-        assert app_page.locator(f"#sheet-mac [data-mac-subpage='{sub}']").is_visible()
+    for sub in ("trackpad", "theme", "advanced"):
+        assert app_page.locator(f"#mac-page-main [data-mac-subpage='{sub}']").is_visible()
+    app_page.locator("#btn-mac-advanced").click()
+    assert app_page.locator("#mac-page-advanced").is_visible()
+    for sub in ("automation", "diagnostics"):
+        assert app_page.locator(f"#mac-page-advanced [data-mac-subpage='{sub}']").is_visible()
     app_page.locator("#sheet-mac [data-close-sheet]").click()
 
 
@@ -799,7 +800,7 @@ def test_v5_hud_quality_pill_touch_chip_and_dock_chuot(
     assert rc["btn"] == "right"
     page.locator("#dock-btn-keys").click()
 
-    # Streaming shows quality pill; clicking it opens Hiển thị > Nâng cao
+    # Streaming shows quality pill; clicking it opens Mac > Nâng cao
     page.locator("#btn-stream-cta").click()
     page.wait_for_function(
         "() => { const img = document.getElementById('screen-jpeg'); return img && !img.classList.contains('hidden') && img.naturalWidth > 0; }",
@@ -807,7 +808,7 @@ def test_v5_hud_quality_pill_touch_chip_and_dock_chuot(
     )
     assert page.locator("#stream-badge").is_visible()
     page.locator("#stream-badge").click()
-    assert page.locator("#display-page-advanced").is_visible()
+    assert page.locator("#mac-page-advanced").is_visible()
 
 
 def test_default_trackpad_mode_and_smooth_two_finger_screen_zoom(
@@ -882,6 +883,7 @@ def test_craft_regression_flex_layouts_wide_landscape_sheet_and_unlock(
     page.locator("#sheet-commands [data-close-sheet]").click()
 
     page.locator("#dock-btn-mac").click()
+    page.locator("#btn-mac-advanced").click()
     page.locator("[data-mac-subpage='diagnostics']").click()
     page.wait_for_selector(".kv-item", timeout=3000)
     assert page.locator(".kv-item").first.evaluate("el => getComputedStyle(el).display") == "flex"
@@ -962,8 +964,8 @@ def test_local_cursor_visible_when_streaming_and_toggles(
     assert not page.locator("#local-cursor").evaluate("el => el.classList.contains('hidden')")
 
     # Toggling "Con trỏ dự đoán" off hides #local-cursor
-    page.locator("#dock-btn-display").click()
-    page.locator("#btn-display-advanced").click()
+    page.locator("#dock-btn-mac").click()
+    page.locator("#btn-mac-advanced").click()
     page.locator("#switch-cursor").click()
     assert page.locator("#local-cursor").evaluate("el => el.classList.contains('hidden')")
 
@@ -986,7 +988,10 @@ def test_iphone_ux_7_fixes_hud_alignment_kb_layout_and_direct_override(
         timeout=8000,
     )
     page.locator("#dock-btn-type").click()
-    page.wait_for_timeout(160)
+    page.wait_for_function(
+        "() => !document.getElementById('btn-zoom-reset')?.classList.contains('hidden')",
+        timeout=3000,
+    )
 
     # 1. HUD pill faces align at exactly 32px while buttons keep >= 44px hit-target
     hud_metrics = page.evaluate(
@@ -1041,7 +1046,7 @@ def test_iphone_ux_7_fixes_hud_alignment_kb_layout_and_direct_override(
     assert page.locator("#relay-latency-alert-advanced").is_visible()
     page.locator("#btn-switch-low-quality-advanced").click()
     assert not page.locator("#btn-switch-low-quality-advanced").is_visible()
-    page.locator("#sheet-display [data-close-sheet]").click()
+    page.locator("#sheet-mac [data-close-sheet]").click()
 
     # 5. Live EN/VI language switching without page reload
     page.locator("#dock-btn-mac").click()

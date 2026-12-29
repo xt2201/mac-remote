@@ -29,7 +29,13 @@ export interface ToastHudState {
 
 export type ActiveSheet = "none" | "commands" | "display" | "mac";
 export type DisplaySubpage = "main" | "advanced";
-export type MacSubpage = "main" | "trackpad" | "theme" | "automation" | "diagnostics";
+export type MacSubpage =
+  | "main"
+  | "trackpad"
+  | "theme"
+  | "advanced"
+  | "automation"
+  | "diagnostics";
 export type ActiveModal = "none" | "pair" | "unlock" | "confirm-sleep" | "confirm-logout";
 export type ShortcutsLoadState = "idle" | "loading" | "error" | "ready";
 

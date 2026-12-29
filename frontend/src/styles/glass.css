@@ -1963,6 +1963,9 @@ body.is-fullscreen .dock-reveal-edge {
   .app-shell.dock-hidden .control-stage {
     padding-right: 0;
   }
+  .app-shell:not(.dock-hidden) #screen-hud-top {
+    right: calc(var(--sar) + 68px);
+  }
   .app-shell .control-dock {
     position: fixed;
     right: calc(var(--sar) + var(--space-2));

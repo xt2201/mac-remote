@@ -183,8 +183,8 @@ export function ScreenStage() {
             type="button"
             aria-label={t("hudQualityAria")}
             onClick={() => {
-              dispatch({ type: "OPEN_SHEET", sheet: "display" });
-              dispatch({ type: "PATCH", patch: { displaySubpage: "advanced" } });
+              dispatch({ type: "OPEN_SHEET", sheet: "mac" });
+              dispatch({ type: "PATCH", patch: { macSubpage: "advanced" } });
             }}
           >
             <span className="hud-pill-face">

@@ -87,7 +87,7 @@ export const en: Record<I18nKey, string> = {
   statsConnecting: "connecting (ice:{ice})",
   statsDropped: "drop",
   hudQualityAria: "Connection quality — open advanced settings",
-  hudRetryHigh: "Retry high quality",
+  hudRetryHigh: "Retry",
   hudDragReleaseAria: "Dragging — tap to release",
   hudTouchSwitchAria: "Switch touch mode: {mode}",
   hudZoomResetAria: "Reset zoom (press and hold for presets)",
