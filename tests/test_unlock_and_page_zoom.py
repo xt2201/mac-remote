@@ -14,8 +14,11 @@ def test_viewport_meta_and_gesture_events_lock_pwa_page_zoom() -> None:
     css = (ROOT / "frontend" / "src" / "styles" / "glass.css").read_text(encoding="utf-8")
     app = (ROOT / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")
 
-    assert "maximum-scale=1" in html
-    assert "user-scalable=no" in html
+    # WCAG 2.1 SC 1.4.4: avoid user-scalable=no/maximum-scale=1 in viewport meta;
+    # rely on touch-action: manipulation and gesturestart/gesturechange guards instead.
+    assert "viewport-fit=cover" in html
+    assert "user-scalable=no" not in html
+    assert "maximum-scale=1" not in html
     assert "touch-action: manipulation;" in css
     assert "gesturestart" in app
     assert "gesturechange" in app

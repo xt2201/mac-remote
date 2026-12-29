@@ -170,7 +170,10 @@ export function MacSheet() {
     >
       <div
         id="mac-page-main"
-        className={cn("ui-drawer-body", state.macSubpage !== "main" && "hidden")}
+        className={cn(
+          "ui-drawer-body",
+          state.macSubpage === "main" ? "sheet-subpage-enter" : "hidden",
+        )}
       >
         <section
           id="mac-telemetry-wave"
@@ -289,9 +292,7 @@ export function MacSheet() {
                 <span className="ui-list-row-label">Tắt màn hình</span>
               </span>
               <span className="ui-list-row-value">
-                <span className="ui-row-trail">
-                  <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
-                </span>
+                <span>Chạy ngay</span>
               </span>
             </button>
             <button
@@ -308,9 +309,7 @@ export function MacSheet() {
                 <span className="ui-list-row-label">Cho Mac ngủ</span>
               </span>
               <span className="ui-list-row-value">
-                <span className="ui-row-trail">
-                  <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
-                </span>
+                <span>Xác nhận</span>
               </span>
             </button>
           </div>
@@ -399,7 +398,10 @@ export function MacSheet() {
 
       <div
         id="mac-page-trackpad"
-        className={cn("ui-drawer-body", state.macSubpage !== "trackpad" && "hidden")}
+        className={cn(
+          "ui-drawer-body",
+          state.macSubpage === "trackpad" ? "sheet-subpage-enter" : "hidden",
+        )}
       >
         <div className="sheet-subpage-bar">
           <button
@@ -477,7 +479,10 @@ export function MacSheet() {
 
       <div
         id="mac-page-theme"
-        className={cn("ui-drawer-body", state.macSubpage !== "theme" && "hidden")}
+        className={cn(
+          "ui-drawer-body",
+          state.macSubpage === "theme" ? "sheet-subpage-enter" : "hidden",
+        )}
       >
         <div className="sheet-subpage-bar">
           <button
@@ -511,7 +516,10 @@ export function MacSheet() {
 
       <div
         id="mac-page-automation"
-        className={cn("ui-drawer-body", state.macSubpage !== "automation" && "hidden")}
+        className={cn(
+          "ui-drawer-body",
+          state.macSubpage === "automation" ? "sheet-subpage-enter" : "hidden",
+        )}
       >
         <div className="sheet-subpage-bar">
           <button
@@ -577,7 +585,10 @@ export function MacSheet() {
 
       <div
         id="mac-page-diagnostics"
-        className={cn("ui-drawer-body", state.macSubpage !== "diagnostics" && "hidden")}
+        className={cn(
+          "ui-drawer-body",
+          state.macSubpage === "diagnostics" ? "sheet-subpage-enter" : "hidden",
+        )}
       >
         <div className="sheet-subpage-bar">
           <button

@@ -24,7 +24,7 @@ import { useHoldConfirm } from "../ui/useHoldConfirm";
 
 const FILTERS: ReadonlyArray<{ id: CmdFilter; label: string }> = [
   { id: "all", label: "Tất cả" },
-  { id: "combos", label: "Phím tắt" },
+  { id: "combos", label: "Tổ hợp phím" },
   { id: "gestures", label: "Cử chỉ" },
   { id: "apps", label: "Ứng dụng" },
   { id: "media", label: "Phương tiện" },
@@ -46,7 +46,7 @@ const GESTURES: ReadonlyArray<{
   { name: "space_right", label: "Space phải", Icon: ArrowRight },
   { name: "lookup", label: "Tra cứu", Icon: Search },
   { name: "show_desktop", label: "Màn hình nền", Icon: Monitor },
-  { name: "launchpad", label: "Ứng dụng", Icon: Sparkles, isLaunchpad: true },
+  { name: "launchpad", label: "Launchpad", Icon: Sparkles, isLaunchpad: true },
 ];
 
 const COMBOS: ReadonlyArray<{ key: string; mods: ModKey[]; label: string; hold?: boolean }> = [
@@ -88,7 +88,7 @@ export function CommandsSheet() {
   const dispatch = useAppDispatch();
   const { conn, sendControl, refreshAll } = useServices();
 
-  const launchpadLabel = state.trackpadProfile?.launchpad_label || "Ứng dụng";
+  const launchpadLabel = state.trackpadProfile?.launchpad_label || "Launchpad";
   const filter = state.cmdFilter;
   const byId = new Map(state.shortcuts.map((s) => [s.id, s]));
   const orderedPinned = state.pinnedShortcuts

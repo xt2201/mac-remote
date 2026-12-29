@@ -862,3 +862,81 @@ def test_default_trackpad_mode_and_smooth_two_finger_screen_zoom(
     page.locator("#btn-zoom-reset").click()
     page.wait_for_timeout(300)
     assert not page.locator("#btn-zoom-reset").is_visible()
+
+
+def test_craft_regression_flex_layouts_wide_landscape_sheet_and_unlock(
+    make_page: Callable[..., Any],
+) -> None:
+    # 1. Flex computed styles for keyboard input pill, shortcut item, and kv item
+    page = make_page(viewport={"width": 390, "height": 844})
+    page.locator("#dock-btn-type").click()
+    assert page.locator(".kb-input-pill").evaluate("el => getComputedStyle(el).display") == "flex"
+    page.locator("#kb-close-btn").click()
+
+    page.locator("#dock-btn-commands").click()
+    page.wait_for_selector(".shortcut-item", timeout=3000)
+    assert (
+        page.locator(".shortcut-item").first.evaluate("el => getComputedStyle(el).display")
+        == "flex"
+    )
+    page.locator("#sheet-commands [data-close-sheet]").click()
+
+    page.locator("#dock-btn-mac").click()
+    page.locator("[data-mac-subpage='diagnostics']").click()
+    page.wait_for_selector(".kv-item", timeout=3000)
+    assert page.locator(".kv-item").first.evaluate("el => getComputedStyle(el).display") == "flex"
+    page.locator("#sheet-mac [data-close-sheet]").click()
+
+    # 2. Sheet resets detent back to initial ("half") after full -> close -> reopen
+    page.locator("#dock-btn-display").click()
+    drawer = page.locator("#sheet-display .ui-drawer")
+    assert drawer.get_attribute("data-detent") == "half"
+    page.evaluate(
+        """() => {
+            const cap = document.querySelector('#sheet-display .ui-sheet-cap');
+            const opts = (y) => ({ bubbles: true, cancelable: true, clientX: 195, clientY: y, pointerId: 7, pointerType: 'touch', isPrimary: true });
+            cap.dispatchEvent(new PointerEvent('pointerdown', opts(400)));
+            cap.dispatchEvent(new PointerEvent('pointermove', opts(260)));
+            cap.dispatchEvent(new PointerEvent('pointerup', opts(260)));
+        }"""
+    )
+    page.wait_for_timeout(120)
+    assert drawer.get_attribute("data-detent") == "full"
+    page.locator("#sheet-display [data-close-sheet]").click()
+    page.locator("#dock-btn-display").click()
+    assert drawer.get_attribute("data-detent") == "half"
+    page.locator("#sheet-display [data-close-sheet]").click()
+
+    # 3. Wide landscape (1024x768) keeps TopBar visible and no phone dock padding-right
+    wide = make_page(viewport={"width": 1024, "height": 768})
+    assert wide.locator("#topbar").is_visible()
+    stage_pad = wide.locator("#screen-stage").evaluate("el => getComputedStyle(el).paddingRight")
+    assert stage_pad == "0px", stage_pad
+
+    # 4. UnlockModal stays open and shows inline error when unlocked === false
+    unlock_page = make_page(viewport={"width": 390, "height": 844})
+    unlock_page.route(
+        "**/api/action/unlock",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="application/json",
+            body='{"ok": true, "unlocked": false}',
+        ),
+    )
+    unlock_page.route(
+        "**/api/status",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="application/json",
+            body='{"ok": true, "protocol": 1, "version": "test", "hostname": "MacTest", "accessibility_granted": true, "screen_recording_granted": true, "screen_locked": true, "features": {"unlock": true}}',
+        ),
+    )
+    unlock_page.reload(wait_until="domcontentloaded")
+    unlock_page.wait_for_selector("#btn-stage-unlock:not(.hidden)", timeout=8000)
+    unlock_page.locator("#btn-stage-unlock").click()
+    assert unlock_page.locator("#modal-unlock").is_visible()
+    unlock_page.locator("#input-unlock-pw").fill("wrong-password")
+    unlock_page.locator("#btn-unlock-submit").click()
+    unlock_page.wait_for_selector("#unlock-error", timeout=3000)
+    assert unlock_page.locator("#modal-unlock").is_visible()
+    assert "chưa mở khoá" in (unlock_page.locator("#unlock-error").text_content() or "")

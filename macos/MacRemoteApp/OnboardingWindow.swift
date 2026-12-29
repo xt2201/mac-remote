@@ -57,8 +57,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         )
         win.title = L10n.t("MacRemote Setup Wizard", vi: "Hướng dẫn thiết lập MacRemote")
         win.isReleasedWhenClosed = false
-        win.appearance = NSAppearance(named: .darkAqua)
-        win.backgroundColor = NSColor(calibratedRed: 0.06, green: 0.075, blue: 0.105, alpha: 1.0)
+        win.backgroundColor = .windowBackgroundColor
         win.center()
         super.init(window: win)
         win.delegate = self
@@ -107,7 +106,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         titleStack.spacing = 2
         let mainTitle = NSTextField(labelWithString: L10n.t("Welcome to MacRemote", vi: "Chào mừng đến MacRemote"))
         mainTitle.font = .systemFont(ofSize: 18, weight: .bold)
-        mainTitle.textColor = .white
+        mainTitle.textColor = .labelColor
         let mainSub = NSTextField(labelWithString: L10n.t(
             "One-time setup to control your Mac securely from your iPhone.",
             vi: "Thiết lập một lần để điều khiển Mac an toàn từ iPhone."
@@ -147,13 +146,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
         root.addArrangedSubview(pillRow)
 
-        // Card container
-        let card = NSView()
-        card.wantsLayer = true
-        card.layer?.backgroundColor = NSColor(calibratedRed: 0.10, green: 0.12, blue: 0.16, alpha: 1.0).cgColor
-        card.layer?.cornerRadius = 14
-        card.layer?.borderWidth = 1
-        card.layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.08).cgColor
+        // Card container (AppKit semantic colors adapt automatically to Light & Dark mode)
+        let card = NSBox()
+        card.boxType = .custom
+        card.fillColor = .controlBackgroundColor
+        card.borderColor = .separatorColor
+        card.borderWidth = 1
+        card.cornerRadius = 14
         card.translatesAutoresizingMaskIntoConstraints = false
         root.addArrangedSubview(card)
         NSLayoutConstraint.activate([
@@ -165,16 +164,18 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         cardStack.alignment = .centerX
         cardStack.spacing = 12
         cardStack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(cardStack)
-        NSLayoutConstraint.activate([
-            cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 22),
-            cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22),
-            cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
-            cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
-        ])
+        card.contentView?.addSubview(cardStack)
+        if let cardContent = card.contentView {
+            NSLayoutConstraint.activate([
+                cardStack.topAnchor.constraint(equalTo: cardContent.topAnchor, constant: 22),
+                cardStack.bottomAnchor.constraint(equalTo: cardContent.bottomAnchor, constant: -22),
+                cardStack.leadingAnchor.constraint(equalTo: cardContent.leadingAnchor, constant: 24),
+                cardStack.trailingAnchor.constraint(equalTo: cardContent.trailingAnchor, constant: -24),
+            ])
+        }
 
         cardTitle.font = .systemFont(ofSize: 16, weight: .semibold)
-        cardTitle.textColor = .white
+        cardTitle.textColor = .labelColor
         cardTitle.alignment = .center
 
         cardBody.font = .systemFont(ofSize: 12.5)
@@ -340,9 +341,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     private func updateBadge(granted: Bool, yesText: String, noText: String) {
         statusBadge.stringValue = granted ? yesText : noText
-        statusBadge.textColor = granted
-            ? NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
-            : NSColor(calibratedRed: 1.0, green: 0.78, blue: 0.15, alpha: 1.0)
+        statusBadge.textColor = granted ? .systemGreen : .systemOrange
     }
 
     private func clearDynamicContainer() {
@@ -356,7 +355,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let btn = NSButton(title: title, target: self, action: action)
         btn.bezelStyle = .rounded
         btn.controlSize = .large
-        btn.contentTintColor = NSColor(calibratedRed: 0.90, green: 0.25, blue: 0.25, alpha: 1.0)
+        btn.contentTintColor = .controlAccentColor
         return btn
     }
 
@@ -374,13 +373,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
         for (idx, pill) in stepPills.enumerated() {
             if idx == currentStep {
-                pill.layer?.backgroundColor = NSColor(calibratedRed: 0.88, green: 0.22, blue: 0.22, alpha: 0.92).cgColor
+                pill.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
                 pill.textColor = .white
             } else if doneFlags[idx] {
-                pill.layer?.backgroundColor = NSColor(calibratedRed: 0.15, green: 0.55, blue: 0.28, alpha: 0.45).cgColor
-                pill.textColor = NSColor(calibratedRed: 0.42, green: 0.92, blue: 0.54, alpha: 1.0)
+                pill.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.18).cgColor
+                pill.textColor = .systemGreen
             } else {
-                pill.layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.06).cgColor
+                pill.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
                 pill.textColor = .secondaryLabelColor
             }
         }
@@ -550,7 +549,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             if let errText = tailscaleErrorText, !errText.isEmpty {
                 let errLabel = NSTextField(wrappingLabelWithString: errText)
                 errLabel.font = .systemFont(ofSize: 11.5)
-                errLabel.textColor = NSColor(calibratedRed: 1.0, green: 0.78, blue: 0.15, alpha: 1.0)
+                errLabel.textColor = .systemOrange
                 errLabel.alignment = .center
                 errLabel.translatesAutoresizingMaskIntoConstraints = false
                 errLabel.widthAnchor.constraint(equalToConstant: 420).isActive = true
@@ -727,7 +726,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             switch res {
             case .success:
                 self.pinField.stringValue = ""
-                self.pinFeedbackLabel.textColor = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+                self.pinFeedbackLabel.textColor = .systemGreen
                 self.pinFeedbackLabel.stringValue = L10n.t("6-digit PIN saved!", vi: "Đã lưu mã PIN 6 số!")
             case .failure(let err):
                 self.pinFeedbackLabel.textColor = .systemRed

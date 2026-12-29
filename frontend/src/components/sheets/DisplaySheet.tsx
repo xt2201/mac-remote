@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   EyeOff,
@@ -66,7 +67,10 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
     >
       <div
         id="display-page-main"
-        className={cn("ui-drawer-body", state.displaySubpage !== "main" && "hidden")}
+        className={cn(
+          "ui-drawer-body",
+          state.displaySubpage === "main" ? "sheet-subpage-enter" : "hidden",
+        )}
       >
         <section className="sheet-section">
           <h3 className="sheet-section-title">Chất lượng</h3>
@@ -216,9 +220,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
                 <span className="ui-list-row-label">Toàn màn hình</span>
               </span>
               <span className="ui-list-row-value">
-                <span className="ui-row-trail">
-                  <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
-                </span>
+                <ArrowUpRight size={16} strokeWidth={1.6} aria-hidden="true" />
               </span>
             </button>
             <button
@@ -261,7 +263,10 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
 
       <div
         id="display-page-advanced"
-        className={cn("ui-drawer-body", state.displaySubpage !== "advanced" && "hidden")}
+        className={cn(
+          "ui-drawer-body",
+          state.displaySubpage === "advanced" ? "sheet-subpage-enter" : "hidden",
+        )}
       >
         <div className="sheet-subpage-bar">
           <button

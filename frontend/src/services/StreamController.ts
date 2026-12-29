@@ -781,7 +781,10 @@ export class StreamController {
     if (this.dom.zoomBtn) {
       const zoomed = this.scale > minS + 0.05;
       this.dom.zoomBtn.classList.toggle("hidden", !zoomed);
-      this.dom.zoomBtn.textContent = zoomed ? `${this.scale.toFixed(1)}x` : "1x";
+      const labelEl = this.dom.zoomBtn.querySelector("[data-zoom-label]");
+      const labelText = zoomed ? `${this.scale.toFixed(1)}x` : "1x";
+      if (labelEl) labelEl.textContent = labelText;
+      else this.dom.zoomBtn.textContent = labelText;
     }
     this.renderCursor();
   }

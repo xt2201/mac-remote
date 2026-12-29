@@ -12,7 +12,10 @@ final class PairingWindowController: NSWindowController {
     private let getTailscaleURL: () -> URL?
 
     private let pinStatusLabel = NSTextField(labelWithString: "")
-    private let pinField = NSTextField()
+    private let pinSecureField = NSSecureTextField()
+    private let pinPlainField = NSTextField()
+    private let pinToggleButton = NSButton()
+    private var pinVisible = false
     private let qrView = NSImageView()
     private let urlLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
@@ -34,8 +37,7 @@ final class PairingWindowController: NSWindowController {
         )
         win.title = L10n.t("6-Digit PIN & Pairing — MacRemote", vi: "Cài mã PIN 6 số — MacRemote")
         win.isReleasedWhenClosed = false
-        win.appearance = NSAppearance(named: .darkAqua)
-        win.backgroundColor = NSColor(calibratedRed: 0.06, green: 0.08, blue: 0.11, alpha: 1.0)
+        win.backgroundColor = .windowBackgroundColor
         win.center()
         super.init(window: win)
         setupUI()
@@ -65,11 +67,11 @@ final class PairingWindowController: NSWindowController {
             vi: "Cài sẵn mã PIN 6 số để mở trên iPhone"
         ))
         title.font = .systemFont(ofSize: 15, weight: .semibold)
-        title.textColor = .white
+        title.textColor = .labelColor
 
         let sub = NSTextField(wrappingLabelWithString: L10n.t(
-            "Choose a 6-digit PIN. When opening MacRemote on your iPhone, enter it to pair right away (stored as a salted hash in daemon/.env).",
-            vi: "Đặt mã 6 chữ số cố định của bạn. Khi mở MacRemote trên iPhone, chỉ cần nhập đúng 6 số này (đã lưu dạng băm an toàn trong daemon/.env)."
+            "Choose a 6-digit PIN. When opening MacRemote on your iPhone, enter it to pair right away (stored securely as a salted hash on this Mac).",
+            vi: "Đặt mã 6 chữ số cố định của bạn. Khi mở MacRemote trên iPhone, chỉ cần nhập đúng 6 số này (được băm an toàn trên máy Mac)."
         ))
         sub.font = .systemFont(ofSize: 12)
         sub.textColor = .secondaryLabelColor
@@ -79,14 +81,37 @@ final class PairingWindowController: NSWindowController {
         pinStatusLabel.textColor = .labelColor
         pinStatusLabel.stringValue = L10n.t("PIN status: checking…", vi: "Trạng thái PIN: đang kiểm tra…")
 
-        pinField.placeholderString = L10n.t("6 digits (e.g. 246810)", vi: "Nhập 6 chữ số (vd: 246810)")
-        pinField.font = .monospacedDigitSystemFont(ofSize: 22, weight: .bold)
-        pinField.alignment = .center
-        pinField.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            pinField.widthAnchor.constraint(equalToConstant: 240),
-            pinField.heightAnchor.constraint(equalToConstant: 36),
-        ])
+        let pinRow = NSStackView()
+        pinRow.orientation = .horizontal
+        pinRow.alignment = .centerY
+        pinRow.spacing = 6
+
+        for field in [pinSecureField, pinPlainField] {
+            field.placeholderString = L10n.t("6 digits (e.g. 246810)", vi: "Nhập 6 chữ số (vd: 246810)")
+            field.font = .monospacedDigitSystemFont(ofSize: 22, weight: .bold)
+            field.alignment = .center
+            field.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                field.widthAnchor.constraint(equalToConstant: 210),
+                field.heightAnchor.constraint(equalToConstant: 36),
+            ])
+        }
+        pinPlainField.isHidden = true
+
+        pinToggleButton.bezelStyle = .rounded
+        pinToggleButton.setButtonType(.momentaryPushIn)
+        if let eyeImg = NSImage(systemSymbolName: "eye", accessibilityDescription: L10n.t("Show or hide PIN", vi: "Hiện hoặc ẩn mã PIN")) {
+            pinToggleButton.image = eyeImg
+            pinToggleButton.title = ""
+        } else {
+            pinToggleButton.title = L10n.t("Show", vi: "Hiện")
+        }
+        pinToggleButton.target = self
+        pinToggleButton.action = #selector(togglePinVisibility)
+
+        pinRow.addArrangedSubview(pinSecureField)
+        pinRow.addArrangedSubview(pinPlainField)
+        pinRow.addArrangedSubview(pinToggleButton)
 
         let pinBtnRow = NSStackView()
         pinBtnRow.orientation = .horizontal
@@ -160,13 +185,13 @@ final class PairingWindowController: NSWindowController {
         btnRow.addArrangedSubview(btnOpenMac)
 
         statusLabel.font = .systemFont(ofSize: 11.5)
-        statusLabel.textColor = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+        statusLabel.textColor = .systemGreen
         statusLabel.stringValue = ""
 
         stack.addArrangedSubview(title)
         stack.addArrangedSubview(sub)
         stack.addArrangedSubview(pinStatusLabel)
-        stack.addArrangedSubview(pinField)
+        stack.addArrangedSubview(pinRow)
         stack.addArrangedSubview(pinBtnRow)
         stack.addArrangedSubview(divider)
         stack.addArrangedSubview(qrHint)
@@ -181,7 +206,7 @@ final class PairingWindowController: NSWindowController {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         refreshPairing()
-        window?.makeFirstResponder(pinField)
+        window?.makeFirstResponder(pinVisible ? pinPlainField : pinSecureField)
     }
 
     static func makeQRImage(from text: String, size: CGFloat = 164) -> NSImage? {
@@ -282,13 +307,40 @@ final class PairingWindowController: NSWindowController {
                 "● 6-digit PIN enabled (enter it on iPhone to connect)",
                 vi: "● Đã cài mã PIN 6 số (nhập 6 số trên iPhone để vào ngay)"
             )
-            pinStatusLabel.textColor = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+            pinStatusLabel.textColor = .systemGreen
         } else {
             pinStatusLabel.stringValue = L10n.t(
                 "○ 6-digit PIN not configured",
                 vi: "○ Chưa cài mã PIN 6 số"
             )
-            pinStatusLabel.textColor = NSColor(calibratedRed: 1.0, green: 0.84, blue: 0.04, alpha: 1.0)
+            pinStatusLabel.textColor = .systemOrange
+        }
+    }
+
+    private func currentPinInput() -> String {
+        return pinVisible ? pinPlainField.stringValue : pinSecureField.stringValue
+    }
+
+    private func clearPinInputs() {
+        pinSecureField.stringValue = ""
+        pinPlainField.stringValue = ""
+    }
+
+    @objc private func togglePinVisibility() {
+        let value = currentPinInput()
+        pinVisible.toggle()
+        if pinVisible {
+            pinPlainField.stringValue = value
+            pinSecureField.isHidden = true
+            pinPlainField.isHidden = false
+            pinToggleButton.image = NSImage(systemSymbolName: "eye.slash", accessibilityDescription: L10n.t("Hide PIN", vi: "Ẩn mã PIN"))
+            window?.makeFirstResponder(pinPlainField)
+        } else {
+            pinSecureField.stringValue = value
+            pinPlainField.isHidden = true
+            pinSecureField.isHidden = false
+            pinToggleButton.image = NSImage(systemSymbolName: "eye", accessibilityDescription: L10n.t("Show PIN", vi: "Hiện mã PIN"))
+            window?.makeFirstResponder(pinSecureField)
         }
     }
 
@@ -298,8 +350,8 @@ final class PairingWindowController: NSWindowController {
             switch result {
             case .success(let configured):
                 self.updatePinStatusLabel(configured: configured)
-                self.pinField.stringValue = ""
-                self.statusLabel.textColor = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+                self.clearPinInputs()
+                self.statusLabel.textColor = .systemGreen
                 self.statusLabel.stringValue = configured
                     ? L10n.t("6-digit PIN saved! You can now enter it on your iPhone.", vi: "Đã lưu mã PIN 6 số! Giờ bạn có thể nhập trực tiếp trên iPhone.")
                     : L10n.t("6-digit PIN disabled.", vi: "Đã tắt mã PIN 6 số.")
@@ -311,7 +363,7 @@ final class PairingWindowController: NSWindowController {
     }
 
     @objc private func savePin() {
-        let digits = pinField.stringValue.filter(\.isNumber)
+        let digits = currentPinInput().filter(\.isNumber)
         if digits.count != 6 {
             statusLabel.textColor = .systemRed
             statusLabel.stringValue = L10n.t(
@@ -331,7 +383,7 @@ final class PairingWindowController: NSWindowController {
         guard let pairURL = makePairingURL() else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(pairURL, forType: .string)
-        statusLabel.textColor = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+        statusLabel.textColor = .systemGreen
         statusLabel.stringValue = L10n.t(
             "Copied pairing link (open in iPhone Safari).",
             vi: "Đã chép link ghép nối (dán vào Safari iPhone)."
@@ -342,7 +394,7 @@ final class PairingWindowController: NSWindowController {
         guard let tok = readToken(), !tok.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(tok, forType: .string)
-        statusLabel.textColor = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+        statusLabel.textColor = .systemGreen
         statusLabel.stringValue = L10n.t(
             "Copied token (for Apple Shortcuts).",
             vi: "Đã chép Token (dùng cho Apple Shortcuts)."

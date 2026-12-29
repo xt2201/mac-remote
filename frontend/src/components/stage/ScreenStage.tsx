@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, LockOpen, Play, Pointer } from "lucide-react";
+import { AlertTriangle, ChevronDown, LockOpen, Play, Pointer } from "lucide-react";
 import { GestureEngine } from "../../services/GestureEngine";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState, useAppStateRef } from "../../state/AppContext";
@@ -20,11 +20,31 @@ export function ScreenStage() {
   const cursorImgRef = useRef<HTMLImageElement>(null);
   const cursorSvgRef = useRef<SVGSVGElement>(null);
   const zoomBtnRef = useRef<HTMLButtonElement>(null);
+  const zoomWrapRef = useRef<HTMLDivElement>(null);
   const rippleRef = useRef<HTMLDivElement>(null);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heldRef = useRef(false);
 
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
+
+  // Close zoom menu on outside tap or Escape key.
+  useEffect(() => {
+    if (!zoomMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (zoomWrapRef.current && !zoomWrapRef.current.contains(e.target as Node)) {
+        setZoomMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setZoomMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [zoomMenuOpen]);
 
   // Bind DOM refs into StreamController and attach screen GestureEngine once.
   useEffect(() => {
@@ -145,7 +165,7 @@ export function ScreenStage() {
           <button
             id="stream-badge"
             className={cn(
-              "ui-badge on-stage min-h-[36px] cursor-pointer",
+              "ui-badge on-stage cursor-pointer",
               !live && state.connState !== "reconnecting" && "hidden",
             )}
             type="button"
@@ -203,13 +223,14 @@ export function ScreenStage() {
             <span id="hud-touch-label">{state.dragging ? "Đang kéo" : isDirect ? "Chạm thẳng" : "Di chuột"}</span>
           </button>
 
-          <div className="relative inline-flex items-center">
+          <div ref={zoomWrapRef} className="relative inline-flex items-center">
             <button
               id="btn-zoom-reset"
               ref={zoomBtnRef}
-              className="stage-action-pill hidden"
+              className="stage-action-pill hidden inline-flex items-center gap-1"
               type="button"
-              aria-label="Đặt lại thu phóng"
+              aria-label="Đặt lại thu phóng (nhấn giữ để chọn mức)"
+              aria-expanded={zoomMenuOpen}
               onPointerDown={() => {
                 heldRef.current = false;
                 if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
@@ -236,7 +257,8 @@ export function ScreenStage() {
                 stream.resetZoom();
               }}
             >
-              1x
+              <span data-zoom-label>1x</span>
+              <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
             </button>
             <div
               id="zoom-menu"

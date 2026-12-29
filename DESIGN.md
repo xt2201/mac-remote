@@ -1,35 +1,40 @@
 # DESIGN.md — MacRemote Design System
 
-> **Diện mạo:** [tweakcn Concept 3](https://tweakcn.com/r/themes/cmxy26yde000104l8h5yt9321) (chuẩn shadcn/ui token, giữ nguyên file xuất trong `web/theme/theme.css`).
-> **Hành vi:** Apple Human Interface Guidelines (bố cục một tay, cử chỉ, safe area, vùng chạm `≥ 44×44pt`, Dynamic Type `rem`, Reduce Motion).
-> **Stack:** Vanilla ES Modules + CSS thuần 4 lớp, 0 build step, 0 CDN ngoài.
+> **Diện mạo:** Obsidian & Luminous Glass (chuẩn shadcn/ui token, giữ nguyên file xuất trong `frontend/src/styles/theme/theme.css`).
+> **Hành vi:** Apple Human Interface Guidelines & Craft (thao tác trực tiếp bám tay, signifier trung thực, optical sizing, safe area, vùng chạm `≥ 44×44px`, Dynamic Type `rem`, Reduce Motion).
+> **Stack:** React 19 + TypeScript (`strict: true`) + Vite + Tailwind CSS v4 trong `frontend/` (build ra `web/` không cần Node.js cho end-user), 0 CDN ngoài.
 
-## 1. Kiến trúc CSS 4 lớp
+## 1. Kiến trúc CSS & Token
 
 | Lớp | File | Vai trò |
 | --- | --- | --- |
-| 1. Theme | `web/theme/theme.css` | CSS biến màu xuất nguyên bản từ tweakcn Concept 3 (`:root` sáng, `.dark` tối). **Không sửa tay.** |
-| 2. Token app | `web/theme/tokens.css` | Derived radii (`--radius-sm/md/lg/sheet/full`), spacing 4pt, typography Dynamic Type (`rem`), motion, safe-area, semantic app tokens (`--stage`, `--glass`, `--success`, `--warning`, `--primary-text`), và điều chỉnh tương phản WCAG AA. |
-| 3. Component | `web/components/*.css` | Mỗi component một định nghĩa duy nhất (Button, IconButton, Key, Switch, ToggleGroup, FilterChip, QualityPicker, ListRow, Drawer, AlertDialog, Input, InputOTP, Toast, Badge, Dock, CircleButton, StatTile, TickRuler, SheetHeader, GestureGrid). |
-| 4. Màn hình | `web/screens/*.css` | Chỉ bố cục, **không đặt màu viết cứng** (kiểm tự động bởi `scripts/check.sh`). |
+| 1. Theme | `frontend/src/styles/theme/theme.css` | CSS biến màu (`:root` sáng, `.dark` tối). **Không sửa tay.** |
+| 2. Token app | `frontend/src/styles/theme/tokens.css` | Derived radii, spacing 4pt, typography Dynamic Type (`rem`), motion (`--motion-press`, `--motion-state`, `--motion-sheet`), safe-area, semantic app tokens (`--stage`, `--glass`, `--success`, `--warning`, `--primary-text`, `--surface-rim`). |
+| 3. Tailwind & Base | `frontend/src/styles/app.css` | `@theme inline` mapping sang Tailwind v4 utilities, `@layer base`, và rule `prefers-reduced-motion: reduce`. |
+| 4. Craft & Geometry | `frontend/src/styles/glass.css` | Các hình học phức tạp (concave-notch SVG mask cho Sheet, micro-dot trackpad mask, spring keyframes, media queries portrait/landscape/wide-landscape). |
 
-## 2. Quy tắc đồng bộ theme & tương phản
+## 2. Quy tắc bảo mật theme & tương phản
 - Chạy `scripts/check_theme.py` trong `./scripts/check.sh` và CI để đảm bảo:
   - Chữ trên nền: **≥ 4.5:1** ở cả Light và Dark.
   - Viền control / icon: **≥ 3.0:1** ở cả Light và Dark.
-- `applyTheme()` gắn cả class `.dark` (cho `theme.css`) và thuộc tính `data-theme`, đồng thời đọc giá trị thực tế `--background` để cập nhật `<meta name="theme-color">`.
-- Mặc định theme là `system` (theo `prefers-color-scheme`).
-- Cấm màu viết cứng (`#hex`, `rgb()`, `rgba()`, `hsl()`, `oklch()`) trong `web/` ngoài `web/theme/`.
+- `applyDocumentTheme()` gắn class `.dark` và thuộc tính `data-theme`, đồng thời đọc `--background` để cập nhật `<meta name="theme-color">`.
+- Cấm màu viết cứng (`#hex`, `rgb()`, `rgba()`, `hsl()`, `oklch()`) ngoài `frontend/src/styles/theme/` (CI chặn cứng ở bước 6 của `scripts/check.sh`).
 
-## 3. Thang giá trị
+## 3. Optical Sizing & Vật lý tương tác
+- **Hit-target vs Optical size:** Mọi nút tương tác giữ vùng chạm `≥ 44×44px` nhưng cho phép kích thước thị giác gọn hơn (ví dụ `#stream-badge` cao `30px` kèm pseudo-element `::after { inset: -7px -4px; }`, `.kb-input-action` tròn `36×36px` bên trong pill `44px` với `::after { inset: -4px; }`).
+- **Sheet physics (`Sheet.tsx`):** Dùng `PointerEvents` trên cả `.ui-sheet-cap` và `.ui-sheet-header`, hỗ trợ kéo 1:1 (`.is-dragging { transition: none !important; }`), kháng lực rubber-band khi kéo quá `full`, và tự reset `detent` về `initialDetent` khi mở lại.
+- **Signifier trung thực:** Giữ `.ui-row-trail` với `ChevronRight` cho các hàng mở trang con; các hàng thực thi hành động tức thì dùng nhãn/icon hành động trực tiếp (`Chạy ngay`, `Xác nhận`, `ArrowUpRight`).
+- **Wide-landscape responsive:** Điều kiện landscape phone dùng `@media (orientation: landscape) and (max-width: 899px), (orientation: landscape) and (max-height: 519px)` để iPad/desktop (`≥ 900×520`) giữ nguyên `TopBar` và không bị dư `padding-right`.
+
+## 4. Thang giá trị
 
 | Hạng mục | Giá trị |
 | --- | --- |
 | Chữ (`rem`, Dynamic Type) | Display `1.75rem` · Title `1.25rem` · Body `1.0625rem` · Callout `0.9375rem` · Footnote `0.8125rem` · Caption `0.6875rem` |
 | Khoảng cách (lưới 4pt) | `4 · 8 · 12 · 16 · 24 · 32px` |
-| Bo góc | `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-sheet: 24px`, `--radius-full: 9999px` |
-| Chuyển động | `150ms` nhấn · `220ms` đổi trạng thái · `300ms` sheet (tắt khi bật `prefers-reduced-motion: reduce`) |
-| Vùng chạm tối thiểu | `44×44px` trên mọi control tương tác |
+| Bo góc | `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-sheet: 28px`, `--radius-full: 9999px` |
+| Chuyển động | `150ms` nhấn · `220ms` đổi trạng thái · `300ms` sheet · `180ms` subpage transition (tắt khi `prefers-reduced-motion: reduce`) |
+| Vùng chạm tối thiểu | `44×44px` (thực tế hoặc mở rộng bằng hit-area vô hình) |
 
-## 4. Iconography
-- Toàn bộ icon SVG inline tập trung trong `web/modules/icons.js`: `viewBox="0 0 24 24"`, `stroke-width="1.75"`, `stroke-linecap="round"`, `stroke-linejoin="round"`.
+## 5. Iconography
+- Toàn bộ icon sử dụng **Lucide React** với `strokeWidth={1.55}` (chevron / UI nhỏ `1.7–1.8`), đảm bảo đồng nhất quang học trên nền Obsidian & Light.
