@@ -5,6 +5,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and SemV
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-29
+### Fixed
+- **Đợt 1 — Backend & State (`daemon/`, `AppState.swift`):**
+  - Gộp phiên theo `(ip, device)` kèm `channels` (`control` / `screen` / `webrtc`) và cờ `is_local` trong `GET /api/sessions`; thêm `DELETE /api/sessions/{session_id}` và đóng sạch mọi `RTCPeerConnection` trong `screen_ctrl` khi ngắt từng phiên hoặc `disconnect-all`.
+  - Chuyển `auto_privacy` và `auto_mute` xuống daemon (`MAC_REMOTE_AUTO_PRIVACY`, `MAC_REMOTE_AUTO_MUTE`, `POST /api/privacy/auto`, trả về trong `GET /api/status`) để kích hoạt tức thì khi client đầu tiên kết nối (`0 -> 1`) và tự khôi phục khi ngắt.
+  - Thêm `POST /api/shortcuts/reorder` (loopback-only, ghi atomic 1 lần) thay thế 2 `PUT` song song; chuẩn hoá slug tiếng Việt có dấu sang ASCII trong `ShortcutsStudioView.swift` (`đ -> d`, bỏ dấu).
+  - Đổi `token` sang stored property `@Observable currentToken` trong `AppState.swift` để QR Code cập nhật ngay sau khi `rotateToken()`.
+- **Đợt 2 — Native macOS UI/UX (`macos/MacRemoteApp/`):**
+  - `OnboardingWindow.swift`: căn giữa tuyệt đối chữ trong 4 step pills bằng `NSView` container và nâng chiều cao cửa sổ lên `660pt` để không bị cắt QR ở bước 4.
+  - `ShortcutsStudioView.swift`: cố định chiều rộng các cột trailing (giữ placeholder `24pt` cho nút xoá bị ẩn ở lệnh hệ thống), thay `Toggle` bằng nút Ghim `pin.fill` kèm badge `N/6`, thêm sheet Sửa (`pencil`) dùng chung `ShortcutEditorSheet`, và thêm `.confirmationDialog` trước khi xoá.
+  - `DevicesSecurityView.swift`: chuyển sang `Form { Section { ... } }.formStyle(.grouped)` chuẩn macOS System Settings full-width, hiển thị thời gian tương đối (`RelativeDateTimeFormatter`), nhãn `Cục bộ`, và nút **Ngắt** riêng từng thiết bị.
+  - `DashboardView.swift`: chuẩn hoá toàn bộ card full-width với nền `.quaternary.opacity(0.45)`.
+  - `MenuBarPopoverView.swift`: đổi nút header trùng lặp `qrcode` thành **Cài đặt (`gearshape`)** mở thẳng tab `.settings`.
+- **Đợt 3 — Hoàn thiện 100% i18n EN/VI & Zero-Jargon PWA (`frontend/`):**
+  - Trích xuất toàn bộ chuỗi tiếng Việt còn lại trên 17 component sang `frontend/src/i18n/{vi,en}.ts` với key parity 100% và viết lại thông báo độ trễ cao/tương thích theo ngôn ngữ đời thường.
+  - Mở rộng `frontend/src/test/i18n.test.ts` tự động chặn cứng chuỗi tiếng Việt hardcode trong `frontend/src/components/`.
+  - Nâng `sw.js` lên `macremote-shell-1.0.1-r40`.
+
 ## [1.0.0] - 2026-12-29
 ### Added
 - **MacRemote v1.0.0 — Consumer-Grade Redesign (`NATIVE_SHELL_VERSION=2`):**
