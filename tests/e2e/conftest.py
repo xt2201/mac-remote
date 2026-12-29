@@ -138,6 +138,7 @@ def make_page(
             has_touch=True,
             is_mobile=vp["width"] < 768,
             device_scale_factor=2,
+            locale="vi-VN",
         )
         page_errors: list[str] = []
         console_errors: list[str] = []

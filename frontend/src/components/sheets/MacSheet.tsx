@@ -17,6 +17,7 @@ import {
   computeBatteryNeedlePct,
   computeLatencyNeedlePct,
 } from "../../core/telemetry";
+import { useI18n, type LocalePref } from "../../i18n";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState, useAvailability } from "../../state/AppContext";
 import { cn } from "../ui/cn";
@@ -24,10 +25,10 @@ import { Sheet } from "../ui/Sheet";
 import { SwitchRow } from "../ui/Switch";
 import { SensitivityRuler, StatVernierRuler } from "../ui/TickRuler";
 
-const THEME_LABELS: Record<ThemePref, string> = {
-  system: "Hệ thống",
-  dark: "Tối",
-  light: "Sáng",
+const LOCALE_LABELS: Record<LocalePref, string> = {
+  auto: "Hệ thống",
+  vi: "Tiếng Việt",
+  en: "English",
 };
 
 function formatHostName(raw: string): string {
@@ -39,6 +40,13 @@ export function MacSheet() {
   const avail = useAvailability();
   const dispatch = useAppDispatch();
   const { conn, metrics, submitPowerAction } = useServices();
+  const { t } = useI18n();
+
+  const themeLabels: Record<ThemePref, string> = {
+    system: t("system"),
+    dark: t("dark"),
+    light: t("light"),
+  };
 
   const online = state.connState === "online";
   const connecting = state.connState === "connecting" || state.connState === "reconnecting";
@@ -347,10 +355,10 @@ export function MacSheet() {
                 <span className="ui-row-icon">
                   <Palette size={18} strokeWidth={1.55} aria-hidden="true" />
                 </span>
-                <span className="ui-list-row-label">Giao diện</span>
+                <span className="ui-list-row-label">{t("settingsTheme")} &amp; {t("settingsLanguage")}</span>
               </span>
               <span className="ui-list-row-value">
-                <span id="val-theme-summary">{THEME_LABELS[state.theme]}</span>
+                <span id="val-theme-summary">{themeLabels[state.theme]}</span>
                 <span className="ui-row-trail">
                   <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
                 </span>
@@ -496,8 +504,8 @@ export function MacSheet() {
           </button>
         </div>
         <div className="sheet-section">
-          <h3 className="sheet-section-title">Chế độ màu</h3>
-          <div className="ui-toggle-group" role="group" aria-label="Chế độ màu">
+          <h3 className="sheet-section-title">{t("settingsTheme")}</h3>
+          <div className="ui-toggle-group" role="group" aria-label={t("settingsTheme")}>
             {(["system", "dark", "light"] as const).map((pref) => (
               <button
                 key={pref}
@@ -507,7 +515,24 @@ export function MacSheet() {
                 aria-pressed={state.theme === pref}
                 onClick={() => dispatch({ type: "PATCH", patch: { theme: pref } })}
               >
-                {THEME_LABELS[pref]}
+                {themeLabels[pref]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="sheet-section">
+          <h3 className="sheet-section-title">{t("settingsLanguage")}</h3>
+          <div className="ui-toggle-group" role="group" aria-label={t("settingsLanguage")}>
+            {(["auto", "vi", "en"] as const).map((pref) => (
+              <button
+                key={pref}
+                className={cn("ui-toggle-item", state.locale === pref && "active")}
+                type="button"
+                data-locale-pref={pref}
+                aria-pressed={state.locale === pref}
+                onClick={() => dispatch({ type: "PATCH", patch: { locale: pref } })}
+              >
+                {pref === "auto" ? t("system") : LOCALE_LABELS[pref]}
               </button>
             ))}
           </div>

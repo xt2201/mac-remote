@@ -1041,3 +1041,16 @@ def test_iphone_ux_7_fixes_hud_alignment_kb_layout_and_direct_override(
     assert page.locator("#relay-latency-alert-advanced").is_visible()
     page.locator("#btn-switch-low-quality-advanced").click()
     assert not page.locator("#btn-switch-low-quality-advanced").is_visible()
+    page.locator("#sheet-display [data-close-sheet]").click()
+
+    # 5. Live EN/VI language switching without page reload
+    page.locator("#dock-btn-mac").click()
+    page.locator("[data-mac-subpage='theme']").click()
+    page.locator("[data-locale-pref='en']").click()
+    page.wait_for_timeout(80)
+    assert page.evaluate("() => document.documentElement.lang") == "en"
+    assert "Mouse" in (page.locator("#dock-item-keys").text_content() or "")
+    page.locator("[data-locale-pref='vi']").click()
+    page.wait_for_timeout(80)
+    assert page.evaluate("() => document.documentElement.lang") == "vi"
+    assert "Chuột" in (page.locator("#dock-item-keys").text_content() or "")

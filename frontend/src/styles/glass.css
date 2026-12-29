@@ -2463,3 +2463,24 @@ body.is-fullscreen .dock-reveal-edge {
   gap: var(--space-2);
   margin-top: var(--space-1);
 }
+
+.onboard-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: var(--space-2) 0;
+}
+
+.onboard-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
+  transition: width var(--motion-state), background var(--motion-state);
+}
+
+.onboard-dot.active {
+  width: 20px;
+  background: var(--primary);
+}

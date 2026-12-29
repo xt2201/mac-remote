@@ -7,6 +7,7 @@ import { CommandsSheet } from "./components/sheets/CommandsSheet";
 import { ConfirmDialogs } from "./components/sheets/ConfirmDialogs";
 import { DisplaySheet } from "./components/sheets/DisplaySheet";
 import { MacSheet } from "./components/sheets/MacSheet";
+import { OnboardingOverlay } from "./components/sheets/OnboardingOverlay";
 import { PairModal } from "./components/sheets/PairModal";
 import { UnlockModal } from "./components/sheets/UnlockModal";
 import { ScreenStage } from "./components/stage/ScreenStage";
@@ -15,6 +16,7 @@ import { cn } from "./components/ui/cn";
 import { ToastHud } from "./components/ui/ToastHud";
 import type { ModKey } from "./core/protocol";
 import { applyDocumentTheme } from "./core/theme";
+import { resolveLocale } from "./i18n";
 import { ServicesProvider, useServices } from "./services/ServicesContext";
 import { useAppDispatch, useAppState, useAppStateRef } from "./state/AppContext";
 import { isModActive, isModLocked } from "./state/reducer";
@@ -131,6 +133,11 @@ function MacRemoteShell() {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, [state.theme]);
+
+  // Keep <html lang> synced with active EN/VI preference.
+  useEffect(() => {
+    document.documentElement.lang = resolveLocale(state.locale);
+  }, [state.locale]);
 
   // Register modifier release & auto-keyboard-on-tap handlers with ServicesProvider.
   useEffect(() => {
@@ -257,6 +264,7 @@ function MacRemoteShell() {
 
       <PairModal />
       <UnlockModal />
+      <OnboardingOverlay />
       <ConfirmDialogs />
     </div>
   );

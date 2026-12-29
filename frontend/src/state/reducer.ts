@@ -70,6 +70,8 @@ export function getDefaultState(): AppState {
     quality: "auto",
     transport: "auto",
     theme: "system",
+    locale: "auto",
+    onboardedV1: false,
     displayId: null,
     displays: [],
     shortcuts: [],

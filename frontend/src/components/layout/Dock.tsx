@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   Zap,
 } from "lucide-react";
+import { useI18n } from "../../i18n";
 import { useAppDispatch, useAppState } from "../../state/AppContext";
 import { cn } from "../ui/cn";
 
@@ -20,6 +21,7 @@ export interface DockProps {
 export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggleTouchMode }: DockProps) {
   const state = useAppState();
   const dispatch = useAppDispatch();
+  const { t } = useI18n();
 
   const modsActive = state.activeMods.length > 0 || state.lockedMods.length > 0 || state.dragging;
   const keysActive = state.modBarOpen || modsActive;
@@ -30,13 +32,13 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
 
   return (
     <>
-      <nav id="control-dock" className="ui-dock control-dock z-25 shrink-0" aria-label="Thanh điều khiển chính">
+      <nav id="control-dock" className="ui-dock control-dock z-25 shrink-0" aria-label={t("dockAria")}>
         <div className={cn("ui-dock-item", keysActive && "active")} id="dock-item-keys">
           <button
             id="dock-btn-keys"
             className={cn("ui-circle-btn", keysActive && "selected")}
             type="button"
-            aria-label="Thao tác chuột và phím bổ trợ"
+            aria-label={t("dockMouse")}
             aria-expanded={state.modBarOpen}
             data-icon="mouse-left"
             onClick={() => {
@@ -47,7 +49,7 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
           >
             <MousePointerClick size={22} strokeWidth={1.55} aria-hidden="true" />
           </button>
-          <span className="ui-dock-label">Chuột</span>
+          <span className="ui-dock-label">{t("dockMouse")}</span>
         </div>
 
         <div className={cn("ui-dock-item", cmdActive && "active")} id="dock-item-commands">
@@ -55,14 +57,14 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
             id="dock-btn-commands"
             className={cn("ui-circle-btn", cmdActive && "selected")}
             type="button"
-            aria-label="Lệnh"
+            aria-label={t("dockCommands")}
             aria-controls="sheet-commands"
             data-icon="zap"
             onClick={() => dispatch({ type: "OPEN_SHEET", sheet: "commands" })}
           >
             <Zap size={22} strokeWidth={1.55} aria-hidden="true" />
           </button>
-          <span className="ui-dock-label">Lệnh</span>
+          <span className="ui-dock-label">{t("dockCommands")}</span>
         </div>
 
         <div className={cn("ui-dock-item", state.keyboardOpen && "active")} id="dock-item-type">
@@ -70,13 +72,13 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
             id="dock-btn-type"
             className={cn("ui-circle-btn lg", state.keyboardOpen && "selected")}
             type="button"
-            aria-label="Gõ"
+            aria-label={t("dockType")}
             data-icon="keyboard"
             onClick={onToggleKeyboard}
           >
             <Keyboard size={24} strokeWidth={1.55} aria-hidden="true" />
           </button>
-          <span className="ui-dock-label">Gõ</span>
+          <span className="ui-dock-label">{t("dockType")}</span>
         </div>
 
         <div className={cn("ui-dock-item", dispActive && "active")} id="dock-item-display">
@@ -84,14 +86,14 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
             id="dock-btn-display"
             className={cn("ui-circle-btn", dispActive && "selected")}
             type="button"
-            aria-label="Hiển thị"
+            aria-label={t("dockDisplay")}
             aria-controls="sheet-display"
             data-icon="sliders"
             onClick={() => dispatch({ type: "OPEN_SHEET", sheet: "display" })}
           >
             <SlidersHorizontal size={22} strokeWidth={1.55} aria-hidden="true" />
           </button>
-          <span className="ui-dock-label">Hiển thị</span>
+          <span className="ui-dock-label">{t("dockDisplay")}</span>
         </div>
 
         <div className={cn("ui-dock-item", macActive && "active")} id="dock-item-mac">
@@ -99,14 +101,14 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
             id="dock-btn-mac"
             className={cn("ui-circle-btn", macActive && "selected")}
             type="button"
-            aria-label="Mac"
+            aria-label={t("dockSettings")}
             aria-controls="sheet-mac"
             data-icon="laptop"
             onClick={() => dispatch({ type: "OPEN_SHEET", sheet: "mac" })}
           >
             <Laptop size={22} strokeWidth={1.55} aria-hidden="true" />
           </button>
-          <span className="ui-dock-label">Mac</span>
+          <span className="ui-dock-label">{t("dockSettings")}</span>
         </div>
 
         <div className="ui-dock-item dock-touch-item">
@@ -114,13 +116,13 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
             id="dock-btn-touch-mode"
             className="ui-circle-btn sm"
             type="button"
-            aria-label={isDirect ? "Chạm thẳng" : "Di chuột"}
+            aria-label={isDirect ? t("touchDirect") : t("touchTrackpad")}
             aria-pressed={isDirect}
             onClick={onToggleTouchMode}
           >
             <Pointer size={20} strokeWidth={1.55} aria-hidden="true" />
           </button>
-          <span className="ui-dock-label">Chạm</span>
+          <span className="ui-dock-label">{t("dockTouch")}</span>
         </div>
 
         <div className="ui-dock-item dock-exit-item">
@@ -128,12 +130,12 @@ export function Dock({ onToggleKeyboard, onExitFullscreen, onRevealDock, onToggl
             id="dock-btn-exit-fs"
             className="ui-circle-btn sm"
             type="button"
-            aria-label="Thoát toàn màn hình"
+            aria-label={t("displayFullscreen")}
             onClick={onExitFullscreen}
           >
             <Minimize2 size={20} strokeWidth={1.55} aria-hidden="true" />
           </button>
-          <span className="ui-dock-label">Thoát</span>
+          <span className="ui-dock-label">{t("dockExit")}</span>
         </div>
       </nav>
 

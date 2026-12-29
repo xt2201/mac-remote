@@ -16,18 +16,12 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { QualityPreset, TransportPref } from "../../core/protocol";
+import { useI18n } from "../../i18n";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState, useAvailability } from "../../state/AppContext";
 import { cn } from "../ui/cn";
 import { Sheet } from "../ui/Sheet";
 import { SwitchRow } from "../ui/Switch";
-
-const QUALITY_OPTIONS: ReadonlyArray<{ id: QualityPreset; label: string; Icon: LucideIcon }> = [
-  { id: "auto", label: "Tự động", Icon: Sparkles },
-  { id: "sharp", label: "Chữ nét", Icon: Type },
-  { id: "smooth", label: "Mượt", Icon: Waves },
-  { id: "low", label: "Tiết kiệm", Icon: Leaf },
-];
 
 export interface DisplaySheetProps {
   onEnterFullscreen: () => void;
@@ -38,6 +32,14 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
   const avail = useAvailability();
   const dispatch = useAppDispatch();
   const { stream, metrics, setMuteMac, setPrivacyDim } = useServices();
+  const { t } = useI18n();
+
+  const qualityOptions: ReadonlyArray<{ id: QualityPreset; label: string; Icon: LucideIcon }> = [
+    { id: "auto", label: t("qualityAuto"), Icon: Sparkles },
+    { id: "sharp", label: t("qualitySharp"), Icon: Type },
+    { id: "smooth", label: t("qualitySmooth"), Icon: Waves },
+    { id: "low", label: t("qualityLow"), Icon: Leaf },
+  ];
 
   const features = state.statusData?.features ?? {};
   const selectedDisp =
@@ -51,8 +53,8 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
   const highLatency = effectiveRtt > 0 && effectiveRtt >= 300;
   const relayAlert = highLatency || (state.streamState === "jpeg" && state.transport !== "jpeg");
   const relayMessage = highLatency
-    ? `Độ trễ cao (${effectiveRtt} ms) — có thể đang đi qua relay Tailscale DERP. Hãy chuyển sang chất lượng Tiết kiệm để mượt hơn.`
-    : "Đang chạy chế độ tương thích (JPEG) vì chưa nối được WebRTC trực tiếp.";
+    ? t("displayHighLatency", { rtt: effectiveRtt })
+    : t("displayRelayJpeg");
 
   const renderRelayCard = (scope: "main" | "advanced") =>
     relayAlert ? (
@@ -96,7 +98,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
     <Sheet
       id="sheet-display"
       open={state.activeSheet === "display"}
-      title="Hiển thị"
+      title={t("displayTitle")}
       titleId="sheet-display-title"
       initialDetent="half"
       onClose={() => dispatch({ type: "CLOSE_SHEETS" })}
@@ -109,10 +111,10 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
         )}
       >
         <section className="sheet-section">
-          <h3 className="sheet-section-title">Chất lượng</h3>
+          <h3 className="sheet-section-title">{t("displayQuality")}</h3>
           {renderRelayCard("main")}
-          <div className="ui-quality-picker" role="group" aria-label="Chất lượng hình ảnh">
-            {QUALITY_OPTIONS.map(({ id, label, Icon }) => {
+          <div className="ui-quality-picker" role="group" aria-label={t("displayQuality")}>
+            {qualityOptions.map(({ id, label, Icon }) => {
               const active = state.quality === id;
               return (
                 <div key={id} className={cn("ui-quality-option", active && "active")} data-quality-opt={id}>
@@ -294,7 +296,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
             else void stream.start();
           }}
         >
-          {streamActive ? "Dừng xem màn hình" : "Xem màn hình"}
+          {streamActive ? t("displayStopStream") : t("displayStartStream")}
         </button>
       </div>
 
