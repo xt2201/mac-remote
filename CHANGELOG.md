@@ -4,6 +4,15 @@ All notable changes to MacRemote will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and SemVer.
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-29
+### Added
+- **MacRemote v1.0.0 — Consumer-Grade Redesign (`NATIVE_SHELL_VERSION=2`):**
+  - **Phase 1 — Backend Daemon API & Security (`daemon/`):** Mở rộng `shortcuts.json` & `shortcuts_ctrl.py` với `pinned`, `order` và lưu atomic (`.tmp` + `os.replace`); thêm CRUD `POST/PUT/DELETE /api/shortcuts` (bắt buộc loopback thật, chặn header proxy `X-Forwarded-For`/`Tailscale-User-Login`/`Forwarded`/`X-Real-IP`, chặn tạo/đổi `type == "command"` và sửa `argv` qua HTTP); thêm `GET /api/sessions`, `POST /api/sessions/disconnect-all`, và `POST /api/pair/rotate-token` (loopback-only, atomic `0o600`, không log token).
+  - **Phase 2 — Native macOS SwiftUI App (`macos/MacRemoteApp/`):** Xây dựng bằng SwiftUI thuần (`@Observable`, `NavigationSplitView`, `.ultraThinMaterial`, SF Symbols, 0 Xcode project, biên dịch sạch 0 warnings với `swiftc -target arm64-apple-macosx14.0`): **Control Center Popover 320pt** (`MenuBarPopoverView.swift`), **Companion Window 2 cột** (`DashboardView`, `ShortcutsStudioView`, `DevicesSecurityView`, `MacSettingsView` kèm nhóm gập *Nâng cao*), mô hình **Hybrid Activation Policy** (`.regular` / `.accessory`), active badge dot trên icon Menu Bar, polling thích ứng 3s/15s, và `L10n.swift` hỗ trợ đổi ngôn ngữ `auto / vi / en` trong app.
+  - **Phase 3 — iPhone PWA Redesign, Onboarding & i18n (`frontend/`):** Hệ thống song ngữ EN/VI nhẹ, type-safe (`frontend/src/i18n/{vi,en,index}.ts`, unit test parity key), `OnboardingOverlay.tsx` 3 bước sau ghép nối lần đầu, chọn ngôn ngữ `Hệ thống / Tiếng Việt / English` đổi tức thì không cần reload; nâng `sw.js` lên `macremote-shell-1.0.0-r39`.
+  - **Phase 4 — Release Versioning:** Nâng `VERSION` lên `1.0.0` và `NATIVE_SHELL_VERSION` lên `2` (để `UpdateManager.swift` hướng dẫn người dùng `0.9.0` cài đè `.dmg` 1 lần khi lên bản shell native mới).
+
 ### Fixed
 - **Khắc phục 7 vấn đề UX/UI thực tế trên iPhone PWA:**
   - **Khóa outer page zoom (`frontend/index.html`):** khôi phục `maximum-scale=1.0, user-scalable=no` vì app có pinch-zoom riêng cho màn hình Mac; chặn triệt để lỗi iOS tự phóng nhẹ outer viewport làm cắt mép phải ~20px (`2.6x v`, nút `X`, `⇧`, `↵`).

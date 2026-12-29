@@ -125,6 +125,25 @@ def test_iphone_ux_7_fixes_contracts() -> None:
     assert "minScreenPx" in stream_ts
 
 
+def test_v1_release_contracts() -> None:
+    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == "1.0.0"
+    assert (ROOT / "NATIVE_SHELL_VERSION").read_text(encoding="utf-8").strip() == "2"
+    for rel in (
+        "macos/MacRemoteApp/AppState.swift",
+        "macos/MacRemoteApp/MenuBarPopoverView.swift",
+        "macos/MacRemoteApp/CompanionWindowController.swift",
+        "macos/MacRemoteApp/DashboardView.swift",
+        "macos/MacRemoteApp/ShortcutsStudioView.swift",
+        "macos/MacRemoteApp/DevicesSecurityView.swift",
+        "macos/MacRemoteApp/MacSettingsView.swift",
+        "frontend/src/components/sheets/OnboardingOverlay.tsx",
+        "frontend/src/i18n/index.ts",
+        "frontend/src/i18n/vi.ts",
+        "frontend/src/i18n/en.ts",
+    ):
+        assert (ROOT / rel).is_file(), f"Missing v1.0.0 file: {rel}"
+
+
 def test_local_cursor_not_hardcoded_hidden() -> None:
     stage_tsx = (ROOT / "frontend" / "src" / "components" / "stage" / "ScreenStage.tsx").read_text(
         encoding="utf-8"
