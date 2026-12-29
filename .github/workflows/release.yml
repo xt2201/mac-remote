@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       MACREMOTE_DRY_RUN: "1"
     steps:
