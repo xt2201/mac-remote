@@ -54,18 +54,24 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
     ? `Độ trễ cao (${effectiveRtt} ms) — có thể đang đi qua relay Tailscale DERP. Hãy chuyển sang chất lượng Tiết kiệm để mượt hơn.`
     : "Đang chạy chế độ tương thích (JPEG) vì chưa nối được WebRTC trực tiếp.";
 
-  const renderRelayCard = () =>
+  const renderRelayCard = (scope: "main" | "advanced") =>
     relayAlert ? (
-      <div id="relay-latency-alert" className="relay-alert-card" role="status">
+      <div
+        id={`relay-latency-alert-${scope}`}
+        className="relay-alert-card"
+        data-relay-alert={scope}
+        role="status"
+      >
         <div className="relay-alert-head">
           <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
           <span>{relayMessage}</span>
         </div>
         {state.quality !== "low" && (
           <button
-            id="btn-switch-low-quality"
+            id={`btn-switch-low-quality-${scope}`}
             className="ui-btn secondary"
             type="button"
+            data-switch-low-quality
             onClick={() => {
               dispatch({ type: "PATCH", patch: { quality: "low" } });
               dispatch({ type: "SHOW_HUD", text: "Đã chuyển sang chất lượng Tiết kiệm" });
@@ -104,7 +110,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
       >
         <section className="sheet-section">
           <h3 className="sheet-section-title">Chất lượng</h3>
-          {renderRelayCard()}
+          {renderRelayCard("main")}
           <div className="ui-quality-picker" role="group" aria-label="Chất lượng hình ảnh">
             {QUALITY_OPTIONS.map(({ id, label, Icon }) => {
               const active = state.quality === id;
@@ -310,7 +316,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
             <span>Hiển thị</span>
           </button>
         </div>
-        {renderRelayCard()}
+        {renderRelayCard("advanced")}
         <div className="form-row">
           <label htmlFor="select-transport">Giao thức truyền</label>
           <select

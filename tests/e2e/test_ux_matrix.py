@@ -1038,6 +1038,6 @@ def test_iphone_ux_7_fixes_hud_alignment_kb_layout_and_direct_override(
 
     # 4. JPEG fallback shows actionable relay/quality alert card with low-quality switch
     page.locator("#stream-badge").click()
-    assert page.locator("#relay-latency-alert").is_visible()
-    page.locator("#btn-switch-low-quality").click()
-    assert not page.locator("#relay-latency-alert").is_visible()
+    assert page.locator("#relay-latency-alert-advanced").is_visible()
+    page.locator("#btn-switch-low-quality-advanced").click()
+    assert not page.locator("#btn-switch-low-quality-advanced").is_visible()
