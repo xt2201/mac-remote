@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and SemV
 
 ## [Unreleased]
 ### Added
+- **Frontend Refactor sang React 19 + TypeScript (`strict: true`) + Vite + Tailwind CSS v4 (`frontend/` → `web/`):**
+  - Tách kiến trúc nguồn vào `frontend/src/` (`core/`, `state/`, `services/`, `components/{ui,layout,stage,keyboard,sheets}/`, `styles/`), tài nguyên tĩnh vào `frontend/public/` (bỏ 11,975 dòng vanilla JS/CSS/HTML cũ trong `web/`); output build `web/` được thêm vào `.gitignore` (end-user không cần Node.js).
+  - Ánh xạ trực tiếp token OKLCH (`theme.css` + `tokens.css`) sang Tailwind CSS v4 `@theme inline`, giữ nguyên giao diện Obsidian & Luminous Glass Craft, Concave-Notch Bottom Sheets, Vernier Tick-Ruler StatTiles, Orbital CTA, Micro-dot Trackpad, và Sparkline RTT JSX SVG (`0` `innerHTML`, `0` màu cứng ngoài `frontend/src/styles/theme/`).
+  - Thay `icons.js` bằng `lucide-react`; thêm `ErrorBoundary`, `useFocusTrap`, `useHoldConfirm` (600ms cho `⌘Q`), `ToastHud`, `OtpInput`, `SensitivityRuler`, `StatVernierRuler`, và split Context + `useReducer` (`AppContext`, `ServicesContext`).
+  - Bundle production: JS **409.08 kB (119.26 kB gzip)**, CSS **71.26 kB (13.05 kB gzip)**; `sw.js` nâng lên `macremote-shell-0.9.0-r38` (chỉ cache shell & icon tĩnh).
+  - Cổng kiểm tra mới trong `scripts/check.sh`, `scripts/deploy.sh`, `scripts/build_release.sh`, và `.github/workflows/{ci,release}.yml`: `tsc --noEmit`, ESLint flat config, Vitest (**19/19** test thuần), Vite build, `check_theme.py`, và **32/32 Playwright E2E** trên ma trận 10 viewport.
 - **Consumer-Ready `$0` Distribution, Onboarding Wizard & Zero-Password Dev Deploy:**
   - **Smart incremental dev deploy (`NATIVE_SHELL_VERSION=1`):** `scripts/deploy.sh` hashes native Swift/icon/plist inputs (intentionally excluding `VERSION`) and skips `swiftc`, `codesign`, and `.app` replacement when unchanged (`--force-rebuild-app` to override), plus optional one-time `scripts/fix_codesign_keychain.sh` helper (`--check` supported).
   - **Modular bilingual Swift app (`macos/MacRemoteApp/`):** Split `daemon/launcher.swift` into `L10n.swift` (auto English/Vietnamese by macOS locale, `MACREMOTE_LANG` override), `RuntimeBootstrap.swift` (standalone seed extraction, free loopback port scan `8765–8799`, `0o600` `.env`), `SystemIntegration.swift` (`SMAppService` Launch at Login, Tailscale status & `serve --bg`), `PairingWindow.swift`, `AppDelegate.swift`, and `main.swift`.
