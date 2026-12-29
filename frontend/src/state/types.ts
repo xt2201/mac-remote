@@ -38,6 +38,7 @@ export interface AppState {
   mode: ViewMode;
   splitMode: SplitMode;
   screenTouchMode: ScreenTouchMode;
+  kbTouchOverride: ScreenTouchMode | null;
   kbMode: KeyboardMode;
   dragging: boolean;
   activeMods: ModKey[];

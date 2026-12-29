@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
@@ -36,7 +37,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
   const state = useAppState();
   const avail = useAvailability();
   const dispatch = useAppDispatch();
-  const { stream, setMuteMac, setPrivacyDim } = useServices();
+  const { stream, metrics, setMuteMac, setPrivacyDim } = useServices();
 
   const features = state.statusData?.features ?? {};
   const selectedDisp =
@@ -46,6 +47,35 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
   const showPrivacyDim = Boolean(features.privacy_dim && (selectedDisp ? selectedDisp.can_dim !== false : true));
   const isDirect = state.screenTouchMode !== "trackpad";
   const streamActive = state.streamState !== "idle" && state.streamState !== "error";
+  const effectiveRtt = state.rttMs ?? metrics.moveRttMs;
+  const highLatency = effectiveRtt > 0 && effectiveRtt >= 300;
+  const relayAlert = highLatency || (state.streamState === "jpeg" && state.transport !== "jpeg");
+  const relayMessage = highLatency
+    ? `Độ trễ cao (${effectiveRtt} ms) — có thể đang đi qua relay Tailscale DERP. Hãy chuyển sang chất lượng Tiết kiệm để mượt hơn.`
+    : "Đang chạy chế độ tương thích (JPEG) vì chưa nối được WebRTC trực tiếp.";
+
+  const renderRelayCard = () =>
+    relayAlert ? (
+      <div id="relay-latency-alert" className="relay-alert-card" role="status">
+        <div className="relay-alert-head">
+          <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
+          <span>{relayMessage}</span>
+        </div>
+        {state.quality !== "low" && (
+          <button
+            id="btn-switch-low-quality"
+            className="ui-btn secondary"
+            type="button"
+            onClick={() => {
+              dispatch({ type: "PATCH", patch: { quality: "low" } });
+              dispatch({ type: "SHOW_HUD", text: "Đã chuyển sang chất lượng Tiết kiệm" });
+            }}
+          >
+            Chuyển sang Tiết kiệm
+          </button>
+        )}
+      </div>
+    ) : null;
 
   const setTouchMode = (asTrackpad: boolean) => {
     const mode = asTrackpad ? "trackpad" : "direct";
@@ -74,6 +104,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
       >
         <section className="sheet-section">
           <h3 className="sheet-section-title">Chất lượng</h3>
+          {renderRelayCard()}
           <div className="ui-quality-picker" role="group" aria-label="Chất lượng hình ảnh">
             {QUALITY_OPTIONS.map(({ id, label, Icon }) => {
               const active = state.quality === id;
@@ -279,6 +310,7 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
             <span>Hiển thị</span>
           </button>
         </div>
+        {renderRelayCard()}
         <div className="form-row">
           <label htmlFor="select-transport">Giao thức truyền</label>
           <select

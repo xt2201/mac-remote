@@ -21,7 +21,8 @@
 - Cấm màu viết cứng (`#hex`, `rgb()`, `rgba()`, `hsl()`, `oklch()`) ngoài `frontend/src/styles/theme/` (CI chặn cứng ở bước 6 của `scripts/check.sh`).
 
 ## 3. Optical Sizing & Vật lý tương tác
-- **Hit-target vs Optical size:** Mọi nút tương tác giữ vùng chạm `≥ 44×44px` nhưng cho phép kích thước thị giác gọn hơn (ví dụ `#stream-badge` cao `30px` kèm pseudo-element `::after { inset: -7px -4px; }`, `.kb-input-action` tròn `36×36px` bên trong pill `44px` với `::after { inset: -4px; }`).
+- **Hit-target vs Optical size:** Mọi nút tương tác giữ vùng chạm `≥ 44×44px` nhưng cho phép kích thước thị giác gọn hơn (ví dụ `.hud-pill-btn` vùng chạm `≥ 44×44px` bọc `.hud-pill-face` cao đồng nhất `32px` cho `#stream-badge`, `#btn-hud-touch-mode`, `#btn-zoom-reset`; `.kb-input-action` tròn `36×36px` bên trong pill `44px` với `::after { inset: -4px; }`).
+- **Khoá outer page zoom:** Giữ `maximum-scale=1.0, user-scalable=no` trong `frontend/index.html` vì MacRemote là ứng dụng remote desktop có pinch-zoom riêng trên vùng ảnh Mac; ngăn iOS Safari/PWA tự phóng nhẹ khung điều khiển ngoài gây cắt mép phải.
 - **Sheet physics (`Sheet.tsx`):** Dùng `PointerEvents` trên cả `.ui-sheet-cap` và `.ui-sheet-header`, hỗ trợ kéo 1:1 (`.is-dragging { transition: none !important; }`), kháng lực rubber-band khi kéo quá `full`, và tự reset `detent` về `initialDetent` khi mở lại.
 - **Signifier trung thực:** Giữ `.ui-row-trail` với `ChevronRight` cho các hàng mở trang con; các hàng thực thi hành động tức thì dùng nhãn/icon hành động trực tiếp (`Chạy ngay`, `Xác nhận`, `ArrowUpRight`).
 - **Wide-landscape responsive:** Điều kiện landscape phone dùng `@media (orientation: landscape) and (max-width: 899px), (orientation: landscape) and (max-height: 519px)` để iPad/desktop (`≥ 900×520`) giữ nguyên `TopBar` và không bị dư `padding-right`.

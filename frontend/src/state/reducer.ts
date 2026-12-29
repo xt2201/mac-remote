@@ -42,6 +42,7 @@ export function getDefaultState(): AppState {
     mode: "screen",
     splitMode: "screen",
     screenTouchMode: "trackpad",
+    kbTouchOverride: null,
     kbMode: "compose",
     dragging: false,
     activeMods: [],
