@@ -1,0 +1,278 @@
+import AppKit
+import SwiftUI
+
+struct ShortcutsStudioView: View {
+    @Bindable var state: AppState
+    @State private var showingAddSheet = false
+    @State private var errorMessage = ""
+
+    private var pinnedCount: Int {
+        state.shortcuts.filter(\.pinned).count
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Header bar
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("Shortcuts Studio", vi: "Quản lý phím tắt"))
+                        .font(.system(size: 16, weight: .semibold))
+                    Text(L10n.f("Pin up to 6 items to the Menu Bar (%d/6 pinned).", vi: "Ghim tối đa 6 mục lên thanh menu (%d/6 đã ghim).", pinnedCount))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    showingAddSheet = true
+                } label: {
+                    Label(L10n.t("Add Shortcut", vi: "Thêm phím tắt"), systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            if !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.red)
+                    .padding(.bottom, 6)
+            }
+
+            Divider()
+
+            List {
+                ForEach(Array(state.shortcuts.enumerated()), id: \.element.id) { idx, sc in
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(Color.primary.opacity(0.08))
+                                .frame(width: 32, height: 32)
+                            Image(systemName: sc.sfSymbol)
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(sc.label)
+                                .font(.system(size: 13.5, weight: .medium))
+                            Text(sc.group)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        // Move up/down for reliable ordering
+                        HStack(spacing: 2) {
+                            Button {
+                                move(from: idx, delta: -1)
+                            } label: {
+                                Image(systemName: "chevron.up")
+                                    .font(.system(size: 11))
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(idx == 0)
+
+                            Button {
+                                move(from: idx, delta: 1)
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 11))
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(idx == state.shortcuts.count - 1)
+                        }
+
+                        // Pin toggle (max 6)
+                        Toggle("", isOn: Binding(
+                            get: { sc.pinned },
+                            set: { wantPin in
+                                if wantPin && pinnedCount >= 6 {
+                                    errorMessage = L10n.t("Maximum 6 pinned shortcuts in Menu Bar.", vi: "Chỉ ghim tối đa 6 phím tắt lên thanh menu.")
+                                    return
+                                }
+                                errorMessage = ""
+                                state.updateShortcut(id: sc.id, patch: ["pinned": wantPin])
+                            }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .help(L10n.t("Pin to Menu Bar", vi: "Ghim lên thanh menu"))
+
+                        // Test run
+                        Button {
+                            state.runShortcut(id: sc.id)
+                        } label: {
+                            Image(systemName: state.lastExecutedShortcutID == sc.id ? "checkmark.circle.fill" : "play.circle")
+                                .foregroundStyle(state.lastExecutedShortcutID == sc.id ? Color.green : Color.primary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(L10n.t("Run now", vi: "Chạy thử"))
+
+                        if sc.type != "command" {
+                            Button(role: .destructive) {
+                                state.deleteShortcut(id: sc.id)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help(L10n.t("Delete", vi: "Xoá"))
+                        }
+                    }
+                    .padding(.vertical, 3)
+                }
+            }
+            .listStyle(.inset)
+        }
+        .navigationTitle(L10n.t("Shortcuts", vi: "Phím tắt"))
+        .sheet(isPresented: $showingAddSheet) {
+            AddShortcutSheet(state: state, isPresented: $showingAddSheet)
+        }
+    }
+
+    private func move(from idx: Int, delta: Int) {
+        let targetIdx = idx + delta
+        guard targetIdx >= 0 && targetIdx < state.shortcuts.count else { return }
+        let a = state.shortcuts[idx]
+        let b = state.shortcuts[targetIdx]
+        state.updateShortcut(id: a.id, patch: ["order": b.order])
+        state.updateShortcut(id: b.id, patch: ["order": a.order])
+    }
+}
+
+private struct AddShortcutSheet: View {
+    let state: AppState
+    @Binding var isPresented: Bool
+
+    @State private var label = ""
+    @State private var group = "Ứng dụng"
+    @State private var icon = "bolt"
+    @State private var type = "app"
+    @State private var target = ""
+    @State private var key = ""
+    @State private var mods = "cmd"
+    @State private var pinned = false
+    @State private var error = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L10n.t("New Shortcut", vi: "Thêm phím tắt mới"))
+                .font(.system(size: 16, weight: .semibold))
+
+            Form {
+                TextField(L10n.t("Name", vi: "Tên hiển thị"), text: $label)
+                Picker(L10n.t("Type", vi: "Loại"), selection: $type) {
+                    Text(L10n.t("Open App", vi: "Mở ứng dụng")).tag("app")
+                    Text(L10n.t("Apple Shortcut", vi: "Phím tắt Apple")).tag("shortcut")
+                    Text(L10n.t("Keyboard Combo", vi: "Tổ hợp phím")).tag("hotkey")
+                    Text(L10n.t("Media Key", vi: "Phím phương tiện")).tag("media_key")
+                }
+
+                if type == "app" {
+                    HStack {
+                        TextField(L10n.t("App name (e.g. Music)", vi: "Tên app (vd: Music)"), text: $target)
+                        Button(L10n.t("Choose…", vi: "Chọn…")) {
+                            pickApplication()
+                        }
+                    }
+                } else if type == "shortcut" {
+                    TextField(L10n.t("Shortcuts app name", vi: "Tên trong ứng dụng Shortcuts"), text: $target)
+                } else if type == "hotkey" {
+                    TextField(L10n.t("Key (e.g. space, 4, k)", vi: "Phím (vd: space, 4, k)"), text: $key)
+                    TextField(L10n.t("Modifiers (comma-separated: cmd,shift)", vi: "Phím bổ trợ (vd: cmd,shift)"), text: $mods)
+                } else {
+                    Picker(L10n.t("Action", vi: "Hành động"), selection: $key) {
+                        Text(L10n.t("Play / Pause", vi: "Phát / Tạm dừng")).tag("play_pause")
+                        Text(L10n.t("Next Track", vi: "Bài tiếp")).tag("next")
+                        Text(L10n.t("Previous Track", vi: "Bài trước")).tag("prev")
+                    }
+                }
+
+                Picker(L10n.t("Group", vi: "Nhóm"), selection: $group) {
+                    Text(L10n.t("Apps", vi: "Ứng dụng")).tag("Ứng dụng")
+                    Text(L10n.t("System", vi: "Hệ thống")).tag("Hệ thống")
+                    Text(L10n.t("Media", vi: "Phương tiện")).tag("Phương tiện")
+                }
+
+                Picker(L10n.t("Icon", vi: "Biểu tượng"), selection: $icon) {
+                    ForEach(ShortcutModel.selectableIcons, id: \.id) { item in
+                        Label(item.label, systemImage: item.symbol).tag(item.id)
+                    }
+                }
+
+                Toggle(L10n.t("Pin to Menu Bar", vi: "Ghim lên thanh menu"), isOn: $pinned)
+            }
+            .formStyle(.grouped)
+
+            if !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Button(L10n.t("Cancel", vi: "Huỷ")) {
+                    isPresented = false
+                }
+                Spacer()
+                Button(L10n.t("Save", vi: "Lưu")) {
+                    save()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(18)
+        .frame(width: 440)
+    }
+
+    private func pickApplication() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            let name = url.deletingPathExtension().lastPathComponent
+            target = name
+            if label.isEmpty { label = name }
+        }
+    }
+
+    private func save() {
+        let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanLabel.isEmpty else {
+            error = L10n.t("Please enter a name.", vi: "Vui lòng nhập tên phím tắt.")
+            return
+        }
+        let slug = cleanLabel.lowercased()
+            .replacingOccurrences(of: " ", with: "_")
+            .filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+        let id = (slug.isEmpty ? "custom" : String(slug.prefix(24))) + "_\(Int(Date().timeIntervalSince1970) % 10000)"
+
+        var payload: [String: Any] = [
+            "id": id,
+            "label": cleanLabel,
+            "group": group,
+            "icon": icon,
+            "type": type,
+            "pinned": pinned,
+        ]
+        if type == "app" || type == "shortcut" {
+            payload["target"] = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if type == "hotkey" {
+            payload["key"] = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            payload["mods"] = mods.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        } else {
+            payload["key"] = key.isEmpty ? "play_pause" : key
+        }
+
+        state.createShortcut(payload) { ok, msg in
+            if ok {
+                isPresented = false
+            } else {
+                error = msg ?? L10n.t("Could not save shortcut.", vi: "Không thể lưu phím tắt.")
+            }
+        }
+    }
+}
