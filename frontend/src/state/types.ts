@@ -1,5 +1,6 @@
 /** Strongly-typed global state, actions, and derived control availability. */
 
+import type { LocalePref } from "../i18n";
 import type {
   BatteryInfo,
   CmdFilter,
@@ -66,6 +67,8 @@ export interface AppState {
   quality: QualityPreset;
   transport: TransportPref;
   theme: ThemePref;
+  locale: LocalePref;
+  onboardedV1: boolean;
   displayId: number | null;
   displays: DisplayInfo[];
   shortcuts: ShortcutItem[];

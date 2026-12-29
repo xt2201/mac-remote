@@ -26,6 +26,8 @@ export const PERSISTED_SPECS = {
   showMouseButtons: { key: "mr_show_mouse_buttons", type: "bool" },
   trackpadHintSeen: { key: "mr_trackpad_hint_seen", type: "bool" },
   theme: { key: "mr_theme", type: "string", allowed: ["dark", "light", "system"] },
+  locale: { key: "mr_locale", type: "string", allowed: ["auto", "vi", "en"] },
+  onboardedV1: { key: "mr_onboarded_v1", type: "bool" },
   token: { key: "macremote_token", type: "string" },
 } as const satisfies Record<string, PersistedFieldSpec>;
 
