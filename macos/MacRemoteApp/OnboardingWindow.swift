@@ -1,6 +1,15 @@
 import AppKit
 import Foundation
 
+private final class AppearanceObserverView: NSView {
+    var onAppearanceChanged: (() -> Void)?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChanged?()
+    }
+}
+
 final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     static let completedKey = "onboardingCompleted"
     static let resumeStepKey = "onboardingResumeStep"
@@ -31,7 +40,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private let nextButton = NSButton(title: "", target: nil, action: nil)
 
     // Step 4 controls (kept alive across refreshes while on step 4)
-    private let pinField = NSTextField()
+    private let pinSecureField = NSSecureTextField()
+    private let pinPlainField = NSTextField()
+    private let pinToggleButton = NSButton()
+    private var pinVisible = false
     private let pinFeedbackLabel = NSTextField(labelWithString: "")
     private let qrImageView = NSImageView()
     private let urlCaptionLabel = NSTextField(labelWithString: "")
@@ -58,8 +70,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         win.title = L10n.t("MacRemote Setup Wizard", vi: "Hướng dẫn thiết lập MacRemote")
         win.isReleasedWhenClosed = false
         win.backgroundColor = .windowBackgroundColor
+        let observerView = AppearanceObserverView(frame: win.contentRect(forFrameRect: win.frame))
+        win.contentView = observerView
         win.center()
         super.init(window: win)
+        observerView.onAppearanceChanged = { [weak self] in
+            self?.updateStepPills()
+        }
         win.delegate = self
         setupUI()
     }
@@ -240,12 +257,26 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         root.addArrangedSubview(footer)
 
         // Configure reusable step 4 views
-        pinField.placeholderString = L10n.t("6 digits (e.g. 246810)", vi: "6 chữ số (vd: 246810)")
-        pinField.font = .monospacedDigitSystemFont(ofSize: 18, weight: .bold)
-        pinField.alignment = .center
-        pinField.translatesAutoresizingMaskIntoConstraints = false
-        pinField.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        pinField.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        for field in [pinSecureField, pinPlainField] {
+            field.placeholderString = L10n.t("6 digits (e.g. 246810)", vi: "6 chữ số (vd: 246810)")
+            field.font = .monospacedDigitSystemFont(ofSize: 18, weight: .bold)
+            field.alignment = .center
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.widthAnchor.constraint(equalToConstant: 165).isActive = true
+            field.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        }
+        pinPlainField.isHidden = true
+
+        pinToggleButton.bezelStyle = .rounded
+        pinToggleButton.setButtonType(.momentaryPushIn)
+        if let eyeImg = NSImage(systemSymbolName: "eye", accessibilityDescription: L10n.t("Show or hide PIN", vi: "Hiện hoặc ẩn mã PIN")) {
+            pinToggleButton.image = eyeImg
+            pinToggleButton.title = ""
+        } else {
+            pinToggleButton.title = L10n.t("Show", vi: "Hiện")
+        }
+        pinToggleButton.target = self
+        pinToggleButton.action = #selector(togglePinVisibility)
 
         pinFeedbackLabel.font = .systemFont(ofSize: 11.5)
         pinFeedbackLabel.alignment = .center
@@ -599,9 +630,11 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         // PIN row
         let pinRow = NSStackView()
         pinRow.orientation = .horizontal
-        pinRow.spacing = 8
+        pinRow.spacing = 6
         pinRow.alignment = .centerY
-        pinRow.addArrangedSubview(pinField)
+        pinRow.addArrangedSubview(pinSecureField)
+        pinRow.addArrangedSubview(pinPlainField)
+        pinRow.addArrangedSubview(pinToggleButton)
         pinRow.addArrangedSubview(makeSecondaryButton(
             title: L10n.t("Save PIN", vi: "Lưu PIN"),
             action: #selector(handleSavePin)
@@ -714,8 +747,27 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    @objc private func togglePinVisibility() {
+        let value = pinVisible ? pinPlainField.stringValue : pinSecureField.stringValue
+        pinVisible.toggle()
+        if pinVisible {
+            pinPlainField.stringValue = value
+            pinSecureField.isHidden = true
+            pinPlainField.isHidden = false
+            pinToggleButton.image = NSImage(systemSymbolName: "eye.slash", accessibilityDescription: L10n.t("Hide PIN", vi: "Ẩn mã PIN"))
+            window?.makeFirstResponder(pinPlainField)
+        } else {
+            pinSecureField.stringValue = value
+            pinPlainField.isHidden = true
+            pinSecureField.isHidden = false
+            pinToggleButton.image = NSImage(systemSymbolName: "eye", accessibilityDescription: L10n.t("Show PIN", vi: "Hiện mã PIN"))
+            window?.makeFirstResponder(pinSecureField)
+        }
+    }
+
     @objc private func handleSavePin() {
-        let digits = pinField.stringValue.filter(\.isNumber)
+        let raw = pinVisible ? pinPlainField.stringValue : pinSecureField.stringValue
+        let digits = raw.filter(\.isNumber)
         if digits.count != 6 {
             pinFeedbackLabel.textColor = .systemRed
             pinFeedbackLabel.stringValue = L10n.t("Enter exactly 6 digits (0–9).", vi: "Nhập đúng 6 chữ số (0–9).")
@@ -725,7 +777,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             guard let self = self else { return }
             switch res {
             case .success:
-                self.pinField.stringValue = ""
+                self.pinSecureField.stringValue = ""
+                self.pinPlainField.stringValue = ""
                 self.pinFeedbackLabel.textColor = .systemGreen
                 self.pinFeedbackLabel.stringValue = L10n.t("6-digit PIN saved!", vi: "Đã lưu mã PIN 6 số!")
             case .failure(let err):

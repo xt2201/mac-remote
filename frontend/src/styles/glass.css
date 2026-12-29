@@ -1368,6 +1368,10 @@ button.ui-list-row:active:not(:disabled) {
   white-space: nowrap;
   pointer-events: none;
   z-index: 14;
+  opacity: 1;
+}
+
+.split-cue.is-once {
   animation: split-cue-fade 2.8s var(--ease-out) forwards;
 }
 
