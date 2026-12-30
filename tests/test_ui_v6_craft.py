@@ -120,9 +120,13 @@ def test_iphone_ux_7_fixes_contracts() -> None:
     assert "kb-ios-active" in glass_css
     # Toggle icon on Soạn/Trực tiếp chip
     assert "ArrowLeftRight" in kb_tsx
-    # High-latency / relay alert card in DisplaySheet
-    assert "relay-latency-alert-" in display_tsx
-    assert "btn-switch-low-quality-" in display_tsx
+    # High-latency / relay alert card extracted into shared LatencyAlertCard
+    alert_tsx = (
+        ROOT / "frontend" / "src" / "components" / "ui" / "LatencyAlertCard.tsx"
+    ).read_text(encoding="utf-8")
+    assert "LatencyAlertCard" in display_tsx
+    assert "relay-latency-alert-" in alert_tsx
+    assert "btn-switch-low-quality-" in alert_tsx
     # Minimum optical cursor size on screen
     assert "minScreenPx" in stream_ts
 

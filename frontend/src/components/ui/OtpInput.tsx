@@ -5,20 +5,21 @@ import { cn } from "./cn";
 export interface OtpInputProps {
   id: string;
   value: string;
+  disabled?: boolean;
   inputRef?: RefObject<HTMLInputElement | null>;
   onChange: (digits: string) => void;
 }
 
-export function OtpInput({ id, value, inputRef, onChange }: OtpInputProps) {
+export function OtpInput({ id, value, disabled = false, inputRef, onChange }: OtpInputProps) {
   const [focused, setFocused] = useState(false);
   const { t } = useI18n();
   const digits = value.replace(/\D/g, "").slice(0, 6);
 
   return (
-    <div id="otp-wrap" className="ui-otp-wrap">
+    <div id="otp-wrap" className={cn("ui-otp-wrap", disabled && "opacity-60")}>
       {Array.from({ length: 6 }, (_, i) => {
         const filled = i < digits.length;
-        const active = focused && i === Math.min(digits.length, 5);
+        const active = !disabled && focused && i === Math.min(digits.length, 5);
         return (
           <div key={i} className={cn("ui-otp-cell", filled && "filled", active && "active")}>
             {filled ? "•" : ""}
@@ -35,10 +36,14 @@ export function OtpInput({ id, value, inputRef, onChange }: OtpInputProps) {
         maxLength={6}
         autoComplete="one-time-code"
         aria-label={t("otpAria")}
+        disabled={disabled}
         value={digits}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 6))}
+        onChange={(e) => {
+          if (disabled) return;
+          onChange(e.target.value.replace(/\D/g, "").slice(0, 6));
+        }}
       />
     </div>
   );
