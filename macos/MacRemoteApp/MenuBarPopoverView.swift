@@ -1,8 +1,14 @@
+import AppKit
 import SwiftUI
 
 struct MenuBarPopoverView: View {
     @Bindable var state: AppState
     let onDismiss: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showQuickQR = false
+    @State private var pulsePhase = false
+    @State private var copiedLink = false
 
     private var statusColor: Color {
         if !state.daemonRunning || !state.healthOK {
@@ -32,20 +38,43 @@ struct MenuBarPopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Tier 1: Live status header
+            // Tier 1: Live status header (click to flip Quick-Pair QR)
             HStack(spacing: 10) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 10, height: 10)
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0.04)) {
+                        showQuickQR.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(statusColor)
+                            .frame(width: 10, height: 10)
+                            .opacity(state.streamingClients > 0 && !reduceMotion ? (pulsePhase ? 0.55 : 1.0) : 1.0)
+                            .animation(
+                                state.streamingClients > 0 && !reduceMotion
+                                    ? .easeInOut(duration: 1.15).repeatForever(autoreverses: true)
+                                    : .default,
+                                value: pulsePhase
+                            )
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("MacRemote")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text(statusTitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("MacRemote")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            Text(showQuickQR
+                                 ? L10n.t("Tap to return to controls", vi: "Chạm để quay lại điều khiển")
+                                 : statusTitle)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
                 }
+                .buttonStyle(.plain)
+                .help(L10n.t("Toggle quick pairing QR code", vi: "Chuyển nhanh mã QR ghép nối"))
+                .accessibilityLabel(showQuickQR
+                    ? L10n.t("Show controls", vi: "Hiện bảng điều khiển")
+                    : L10n.t("Show quick pairing QR code", vi: "Hiện nhanh mã QR ghép nối"))
 
                 Spacer()
 
@@ -59,6 +88,7 @@ struct MenuBarPopoverView: View {
                 }
                 .buttonStyle(.bordered)
                 .help(L10n.t("Settings", vi: "Cài đặt"))
+                .accessibilityLabel(L10n.t("Open Settings", vi: "Mở Cài đặt"))
 
                 Button {
                     onDismiss()
@@ -70,9 +100,96 @@ struct MenuBarPopoverView: View {
                 }
                 .buttonStyle(.bordered)
                 .help(L10n.t("Open MacRemote", vi: "Mở ứng dụng"))
+                .accessibilityLabel(L10n.t("Open MacRemote Companion", vi: "Mở ứng dụng MacRemote"))
             }
             .frame(height: 44)
 
+            if showQuickQR {
+                quickQRPanel
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            } else {
+                controlsPanel
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+        .background(.ultraThinMaterial)
+        .onAppear {
+            if state.streamingClients > 0 && !reduceMotion {
+                pulsePhase = true
+            }
+        }
+        .onChange(of: state.streamingClients) { _, newCount in
+            pulsePhase = newCount > 0 && !reduceMotion
+        }
+    }
+
+    private var quickQRPanel: some View {
+        VStack(spacing: 12) {
+            if let qr = PairingWindowController.makeQRImage(from: state.pairingURLString, size: 170) {
+                Image(nsImage: qr)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: 162, height: 162)
+                    .padding(10)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityLabel(L10n.t("iPhone pairing QR code", vi: "Mã QR ghép nối iPhone"))
+            } else {
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(width: 182, height: 182)
+                    .overlay(Image(systemName: "qrcode").font(.largeTitle).foregroundStyle(.secondary))
+            }
+
+            Text(L10n.t(
+                "Scan with iPhone Camera while Tailscale is connected.",
+                vi: "Quét bằng Camera iPhone khi đang bật Tailscale."
+            ))
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+
+            HStack(spacing: 8) {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(state.pairingURLString, forType: .string)
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) {
+                        copiedLink = true
+                    }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(1500))
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) {
+                            copiedLink = false
+                        }
+                    }
+                } label: {
+                    Label(
+                        copiedLink ? L10n.t("Copied", vi: "Đã chép") : L10n.t("Copy Link", vi: "Chép link"),
+                        systemImage: copiedLink ? "checkmark" : "doc.on.doc"
+                    )
+                    .foregroundStyle(copiedLink ? Color.green : Color.primary)
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel(L10n.t("Copy pairing link", vi: "Sao chép liên kết ghép nối"))
+
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0.04)) {
+                        showQuickQR = false
+                    }
+                } label: {
+                    Text(L10n.t("Done", vi: "Xong"))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var controlsPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
             if state.needsSetupBanner {
                 Button {
                     onDismiss()
@@ -94,6 +211,7 @@ struct MenuBarPopoverView: View {
                     .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("Open setup wizard to finish permissions or remote access", vi: "Mở hướng dẫn hoàn tất cấp quyền hoặc kết nối từ xa"))
             }
 
             // Tier 2: 2x2 Bento quick toggles
@@ -134,24 +252,11 @@ struct MenuBarPopoverView: View {
                 Divider()
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                     ForEach(quickShortcuts) { sc in
-                        let ran = state.lastExecutedShortcutID == sc.id
-                        Button {
-                            state.runShortcut(id: sc.id)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: ran ? "checkmark.circle.fill" : sc.sfSymbol)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(ran ? Color.green : Color.primary)
-                                Text(sc.label)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 7)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
-                        }
-                        .buttonStyle(.plain)
+                        QuickShortcutTile(
+                            shortcut: sc,
+                            ran: state.lastExecutedShortcutID == sc.id,
+                            action: { state.runShortcut(id: sc.id) }
+                        )
                     }
                 }
             }
@@ -184,9 +289,50 @@ struct MenuBarPopoverView: View {
                 }
             }
         }
-        .padding(14)
-        .frame(width: 320)
-        .background(.ultraThinMaterial)
+    }
+}
+
+private struct PopoverScaleButtonStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1.0)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.16, extraBounce: 0.05), value: configuration.isPressed)
+    }
+}
+
+private struct QuickShortcutTile: View {
+    let shortcut: ShortcutModel
+    let ran: Bool
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: ran ? "checkmark.circle.fill" : shortcut.sfSymbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(ran ? Color.green : Color.primary)
+                Text(shortcut.label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(
+                Color.primary.opacity(isHovered ? 0.11 : 0.06),
+                in: RoundedRectangle(cornerRadius: 9)
+            )
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18, extraBounce: 0.04), value: isHovered)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: ran)
+        }
+        .buttonStyle(PopoverScaleButtonStyle(reduceMotion: reduceMotion))
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(L10n.f("Run shortcut %@", vi: "Chạy phím tắt %@", shortcut.label))
     }
 }
 
@@ -197,44 +343,56 @@ private struct BentoToggleTile: View {
     var isMomentary: Bool = false
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var flash = false
+    @State private var isHovered = false
+
+    private var lit: Bool { active || flash }
 
     var body: some View {
         Button {
             action()
             if isMomentary {
-                flash = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { flash = false }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) { flash = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { flash = false }
+                }
             }
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     ZStack {
                         Circle()
-                            .fill((active || flash) ? Color.white.opacity(0.22) : Color.primary.opacity(0.1))
+                            .fill(lit ? Color.white.opacity(0.22) : Color.primary.opacity(isHovered ? 0.14 : 0.1))
                             .frame(width: 28, height: 28)
                         Image(systemName: symbol)
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle((active || flash) ? .white : .primary)
+                            .foregroundStyle(lit ? .white : .primary)
                     }
                     Spacer()
                 }
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle((active || flash) ? .white : .primary)
+                    .foregroundStyle(lit ? .white : .primary)
                     .lineLimit(1)
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                (active || flash) ? Color.accentColor : Color.primary.opacity(0.06),
+                lit ? Color.accentColor : Color.primary.opacity(isHovered ? 0.11 : 0.06),
                 in: RoundedRectangle(cornerRadius: 12)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.primary.opacity((active || flash) ? 0.0 : 0.08), lineWidth: 1)
+                    .stroke(Color.primary.opacity(lit ? 0.0 : 0.08), lineWidth: 1)
             )
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2, extraBounce: 0.05), value: lit)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: isHovered)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PopoverScaleButtonStyle(reduceMotion: reduceMotion))
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(title)
+        .accessibilityValue(isMomentary ? "" : (active ? L10n.t("On", vi: "Bật") : L10n.t("Off", vi: "Tắt")))
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ShortcutsStudioView: View {
     @Bindable var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingAddSheet = false
     @State private var editingShortcut: ShortcutModel?
     @State private var pendingDelete: ShortcutModel?
@@ -31,7 +32,7 @@ struct ShortcutsStudioView: View {
                             )
                             .foregroundStyle(pinnedCount >= 6 ? Color.orange : Color.accentColor)
                     }
-                    Text(L10n.f("Pin up to 6 items to the Menu Bar (%d/6 pinned).", vi: "Ghim tối đa 6 mục lên thanh menu (%d/6 đã ghim).", pinnedCount))
+                    Text(L10n.f("Drag rows to reorder. Pin up to 6 items (%d/6 pinned).", vi: "Kéo thả để sắp xếp. Ghim tối đa 6 mục (%d/6 đã ghim).", pinnedCount))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
@@ -42,6 +43,8 @@ struct ShortcutsStudioView: View {
                     Label(L10n.t("Add Shortcut", vi: "Thêm phím tắt"), systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut("n", modifiers: .command)
+                .accessibilityLabel(L10n.t("Add new shortcut", vi: "Thêm phím tắt mới"))
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
@@ -55,120 +58,133 @@ struct ShortcutsStudioView: View {
 
             Divider()
 
-            List {
-                ForEach(Array(state.shortcuts.enumerated()), id: \.element.id) { idx, sc in
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(Color.primary.opacity(0.08))
-                                .frame(width: 32, height: 32)
-                            Image(systemName: sc.sfSymbol)
-                                .font(.system(size: 14, weight: .semibold))
-                        }
-
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(sc.label)
-                                .font(.system(size: 13.5, weight: .medium))
-                            Text(sc.group)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        // Fixed-width trailing columns so every row aligns cleanly
-                        HStack(spacing: 6) {
-                            HStack(spacing: 2) {
-                                Button {
-                                    move(from: idx, delta: -1)
-                                } label: {
-                                    Image(systemName: "chevron.up")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .frame(width: 20, height: 24)
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(idx == 0)
-                                .help(L10n.t("Move up", vi: "Di chuyển lên"))
-
-                                Button {
-                                    move(from: idx, delta: 1)
-                                } label: {
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .frame(width: 20, height: 24)
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(idx == state.shortcuts.count - 1)
-                                .help(L10n.t("Move down", vi: "Di chuyển xuống"))
-                            }
-                            .frame(width: 44)
-
-                            // Pin button (max 6)
-                            let pinBlocked = !sc.pinned && pinnedCount >= 6
-                            Button {
-                                if pinBlocked {
-                                    errorMessage = L10n.t("Maximum 6 pinned shortcuts in Menu Bar.", vi: "Chỉ ghim tối đa 6 phím tắt lên thanh menu.")
-                                    return
-                                }
-                                errorMessage = ""
-                                state.updateShortcut(id: sc.id, patch: ["pinned": !sc.pinned])
-                            } label: {
-                                Image(systemName: sc.pinned ? "pin.fill" : "pin")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(sc.pinned ? Color.accentColor : Color.secondary)
-                                    .frame(width: 26, height: 24)
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(pinBlocked)
-                            .help(sc.pinned
-                                  ? L10n.t("Unpin from Menu Bar", vi: "Bỏ ghim khỏi thanh menu")
-                                  : L10n.t("Pin to Menu Bar", vi: "Ghim lên thanh menu"))
-
-                            // Test run
-                            Button {
-                                state.runShortcut(id: sc.id)
-                            } label: {
-                                Image(systemName: state.lastExecutedShortcutID == sc.id ? "checkmark.circle.fill" : "play.circle")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(state.lastExecutedShortcutID == sc.id ? Color.green : Color.primary)
-                                    .frame(width: 24, height: 24)
-                            }
-                            .buttonStyle(.borderless)
-                            .help(L10n.t("Run now", vi: "Chạy thử"))
-
-                            // Edit
-                            Button {
-                                editingShortcut = sc
-                            } label: {
-                                Image(systemName: "pencil")
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 24, height: 24)
-                            }
-                            .buttonStyle(.borderless)
-                            .help(L10n.t("Edit", vi: "Sửa"))
-
-                            // Delete (keep fixed-width spacer for system command shortcuts)
-                            if sc.type != "command" {
-                                Button(role: .destructive) {
-                                    pendingDelete = sc
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .font(.system(size: 12.5))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 24, height: 24)
-                                }
-                                .buttonStyle(.borderless)
-                                .help(L10n.t("Delete", vi: "Xoá"))
-                            } else {
-                                Color.clear.frame(width: 24, height: 24)
-                            }
-                        }
+            if state.shortcuts.isEmpty {
+                ContentUnavailableView {
+                    Label(L10n.t("No Shortcuts Yet", vi: "Chưa có phím tắt"), systemImage: "square.grid.2x2")
+                } description: {
+                    Text(L10n.t(
+                        "Add your favorite apps, Apple Shortcuts, or hotkeys for one-tap access from your iPhone and menu bar.",
+                        vi: "Thêm ứng dụng yêu thích, Apple Shortcuts hoặc tổ hợp phím để chạy 1 chạm từ iPhone và thanh menu."
+                    ))
+                } actions: {
+                    Button {
+                        showingAddSheet = true
+                    } label: {
+                        Label(L10n.t("Add Shortcut", vi: "Thêm phím tắt"), systemImage: "plus")
                     }
-                    .padding(.vertical, 3)
+                    .buttonStyle(.borderedProminent)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(Array(state.shortcuts.enumerated()), id: \.element.id) { idx, sc in
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(Color.primary.opacity(0.08))
+                                    .frame(width: 32, height: 32)
+                                Image(systemName: sc.sfSymbol)
+                                    .font(.system(size: 14, weight: .semibold))
+                            }
+                            .accessibilityHidden(true)
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(sc.label)
+                                    .font(.system(size: 13.5, weight: .medium))
+                                Text(sc.group)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer()
+
+                            // Compact 3-action trailing bar (no icon soup)
+                            HStack(spacing: 8) {
+                                let pinBlocked = !sc.pinned && pinnedCount >= 6
+                                Button {
+                                    if pinBlocked {
+                                        errorMessage = L10n.t("Maximum 6 pinned shortcuts in Menu Bar.", vi: "Chỉ ghim tối đa 6 phím tắt lên thanh menu.")
+                                        return
+                                    }
+                                    errorMessage = ""
+                                    state.updateShortcut(id: sc.id, patch: ["pinned": !sc.pinned])
+                                } label: {
+                                    Image(systemName: sc.pinned ? "pin.fill" : "pin")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(sc.pinned ? Color.accentColor : Color.secondary)
+                                        .frame(width: 26, height: 26)
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(pinBlocked)
+                                .help(sc.pinned
+                                      ? L10n.t("Unpin from Menu Bar", vi: "Bỏ ghim khỏi thanh menu")
+                                      : L10n.t("Pin to Menu Bar", vi: "Ghim lên thanh menu"))
+                                .accessibilityLabel(sc.pinned
+                                      ? L10n.f("Unpin %@", vi: "Bỏ ghim %@", sc.label)
+                                      : L10n.f("Pin %@", vi: "Ghim %@", sc.label))
+
+                                Button {
+                                    state.runShortcut(id: sc.id)
+                                } label: {
+                                    Image(systemName: state.lastExecutedShortcutID == sc.id ? "checkmark.circle.fill" : "play.circle")
+                                        .font(.system(size: 14.5))
+                                        .foregroundStyle(state.lastExecutedShortcutID == sc.id ? Color.green : Color.primary)
+                                        .frame(width: 26, height: 26)
+                                }
+                                .buttonStyle(.borderless)
+                                .help(L10n.t("Run now", vi: "Chạy thử"))
+                                .accessibilityLabel(L10n.f("Run %@", vi: "Chạy thử %@", sc.label))
+
+                                Menu {
+                                    Button {
+                                        editingShortcut = sc
+                                    } label: {
+                                        Label(L10n.t("Edit…", vi: "Chỉnh sửa…"), systemImage: "pencil")
+                                    }
+
+                                    Divider()
+
+                                    Button {
+                                        move(from: idx, delta: -1)
+                                    } label: {
+                                        Label(L10n.t("Move Up", vi: "Di chuyển lên"), systemImage: "chevron.up")
+                                    }
+                                    .disabled(idx == 0)
+
+                                    Button {
+                                        move(from: idx, delta: 1)
+                                    } label: {
+                                        Label(L10n.t("Move Down", vi: "Di chuyển xuống"), systemImage: "chevron.down")
+                                    }
+                                    .disabled(idx == state.shortcuts.count - 1)
+
+                                    if sc.type != "command" {
+                                        Divider()
+                                        Button(role: .destructive) {
+                                            pendingDelete = sc
+                                        } label: {
+                                            Label(L10n.t("Delete…", vi: "Xoá…"), systemImage: "trash")
+                                        }
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 26, height: 26)
+                                }
+                                .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                                .help(L10n.t("More actions", vi: "Thao tác khác"))
+                                .accessibilityLabel(L10n.f("More actions for %@", vi: "Thao tác khác cho %@", sc.label))
+                            }
+                        }
+                        .padding(.vertical, 3)
+                    }
+                    .onMove(perform: moveShortcuts)
+                }
+                .listStyle(.inset)
             }
-            .listStyle(.inset)
         }
         .navigationTitle(L10n.t("Shortcuts", vi: "Phím tắt"))
         .sheet(isPresented: $showingAddSheet) {
@@ -208,12 +224,23 @@ struct ShortcutsStudioView: View {
         }
     }
 
+    private func moveShortcuts(from source: IndexSet, to destination: Int) {
+        var reordered = state.shortcuts
+        reordered.move(fromOffsets: source, toOffset: destination)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+            state.shortcuts = reordered
+        }
+        state.reorderShortcuts(ids: reordered.map(\.id))
+    }
+
     private func move(from idx: Int, delta: Int) {
         let targetIdx = idx + delta
         guard targetIdx >= 0 && targetIdx < state.shortcuts.count else { return }
         var reordered = state.shortcuts
         reordered.swapAt(idx, targetIdx)
-        state.shortcuts = reordered
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+            state.shortcuts = reordered
+        }
         state.reorderShortcuts(ids: reordered.map(\.id))
     }
 }
@@ -321,11 +348,13 @@ private struct ShortcutEditorSheet: View {
                 Button(L10n.t("Cancel", vi: "Huỷ")) {
                     isPresented = false
                 }
+                .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(L10n.t("Save", vi: "Lưu")) {
                     save()
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(18)

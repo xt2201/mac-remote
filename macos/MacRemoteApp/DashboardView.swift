@@ -3,10 +3,13 @@ import SwiftUI
 
 struct PairingCardView: View {
     let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pinInput = ""
     @State private var showPin = false
     @State private var feedback = ""
     @State private var feedbackOK = true
+    @State private var copiedLink = false
+    @State private var confirmRotate = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 20) {
@@ -18,6 +21,7 @@ struct PairingCardView: View {
                         .frame(width: 142, height: 142)
                         .padding(8)
                         .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityLabel(L10n.t("iPhone pairing QR code", vi: "Mã QR ghép nối iPhone"))
                 } else {
                     RoundedRectangle(cornerRadius: 12)
                         .fill(Color.primary.opacity(0.06))
@@ -25,16 +29,40 @@ struct PairingCardView: View {
                         .overlay(Image(systemName: "qrcode").font(.title).foregroundStyle(.secondary))
                 }
 
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(state.pairingURLString, forType: .string)
-                    feedbackOK = true
-                    feedback = L10n.t("Pairing link copied.", vi: "Đã sao chép đường dẫn ghép nối.")
-                } label: {
-                    Label(L10n.t("Copy Link", vi: "Chép liên kết"), systemImage: "doc.on.doc")
+                HStack(spacing: 6) {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(state.pairingURLString, forType: .string)
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) {
+                            copiedLink = true
+                        }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(1500))
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) {
+                                copiedLink = false
+                            }
+                        }
+                    } label: {
+                        Label(
+                            copiedLink ? L10n.t("Copied", vi: "Đã chép") : L10n.t("Copy Link", vi: "Chép liên kết"),
+                            systemImage: copiedLink ? "checkmark" : "doc.on.doc"
+                        )
                         .font(.system(size: 12))
+                        .foregroundStyle(copiedLink ? Color.green : Color.primary)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel(L10n.t("Copy pairing link", vi: "Sao chép liên kết ghép nối"))
+
+                    Button(role: .destructive) {
+                        confirmRotate = true
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.bordered)
+                    .help(L10n.t("Revoke & regenerate QR code", vi: "Thu hồi & tạo lại mã QR mới"))
+                    .accessibilityLabel(L10n.t("Revoke and regenerate QR code", vi: "Thu hồi và tạo lại mã QR mới"))
                 }
-                .buttonStyle(.bordered)
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -52,6 +80,7 @@ struct PairingCardView: View {
                     Circle()
                         .fill(state.pinConfigured ? Color.green : Color.orange)
                         .frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
                     Text(state.pinConfigured
                          ? L10n.t("6-digit PIN enabled", vi: "Đã bật mã PIN 6 số")
                          : L10n.t("6-digit PIN not set", vi: "Chưa đặt mã PIN 6 số"))
@@ -69,6 +98,16 @@ struct PairingCardView: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.monospacedDigit(.body)())
                     .frame(width: 128)
+                    .onChange(of: pinInput) { _, newValue in
+                        let filtered = String(newValue.filter(\.isNumber).prefix(6))
+                        if filtered != newValue {
+                            pinInput = filtered
+                        }
+                    }
+                    .onSubmit {
+                        submitPin(pinInput)
+                    }
+                    .accessibilityLabel(L10n.t("6-digit pairing PIN", vi: "Mã PIN ghép nối 6 chữ số"))
 
                     Button {
                         showPin.toggle()
@@ -76,11 +115,15 @@ struct PairingCardView: View {
                         Image(systemName: showPin ? "eye.slash" : "eye")
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityLabel(showPin
+                        ? L10n.t("Hide PIN", vi: "Ẩn mã PIN")
+                        : L10n.t("Show PIN", vi: "Hiện mã PIN"))
 
                     Button(L10n.t("Save PIN", vi: "Lưu PIN")) {
-                        submitPin(pinInput.filter(\.isNumber))
+                        submitPin(pinInput)
                     }
                     .buttonStyle(.borderedProminent)
+                    .disabled(pinInput.count != 6)
                 }
 
                 if state.pinConfigured {
@@ -102,6 +145,24 @@ struct PairingCardView: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+        .confirmationDialog(
+            L10n.t("Revoke & regenerate QR code?", vi: "Thu hồi & tạo lại mã QR mới?"),
+            isPresented: $confirmRotate,
+            titleVisibility: .visible
+        ) {
+            Button(L10n.t("Regenerate QR", vi: "Tạo lại mã QR"), role: .destructive) {
+                state.rotateToken { ok, msg in
+                    feedbackOK = ok
+                    feedback = msg
+                }
+            }
+            Button(L10n.t("Cancel", vi: "Huỷ"), role: .cancel) {}
+        } message: {
+            Text(L10n.t(
+                "All currently paired iPhones will be disconnected and need to scan the new QR code.",
+                vi: "Tất cả iPhone đang ghép nối sẽ bị ngắt và cần quét lại mã QR mới."
+            ))
+        }
     }
 
     private func submitPin(_ digits: String) {
@@ -147,6 +208,8 @@ struct DashboardView: View {
                             .font(.system(size: 22, weight: .semibold))
                             .foregroundStyle(heroColor)
                     }
+                    .accessibilityHidden(true)
+
                     VStack(alignment: .leading, spacing: 3) {
                         Text(heroTitle)
                             .font(.system(size: 20, weight: .bold))
@@ -249,5 +312,6 @@ private struct HealthPill: View {
             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(label): \(ok ? L10n.t("Ready", vi: "Sẵn sàng") : L10n.t("Needs setup", vi: "Cần thiết lập"))")
     }
 }

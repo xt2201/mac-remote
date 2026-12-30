@@ -19,16 +19,32 @@ struct DevicesSecurityView: View {
         Form {
             Section {
                 if state.sessions.isEmpty {
-                    Text(L10n.t("No devices are currently controlling this Mac.", vi: "Hiện không có thiết bị nào đang điều khiển Mac."))
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 4)
+                    ContentUnavailableView {
+                        Label(
+                            L10n.t("No Active Devices", vi: "Chưa có thiết bị nào kết nối"),
+                            systemImage: "iphone.slash"
+                        )
+                    } description: {
+                        Text(L10n.t(
+                            "Scan the QR code from Overview to control your Mac securely from your iPhone.",
+                            vi: "Quét mã QR ở tab Tổng quan để điều khiển Mac an toàn từ iPhone."
+                        ))
+                    } actions: {
+                        Button(L10n.t("Show Pairing QR", vi: "Hiện mã QR ghép nối")) {
+                            state.selectedTab = .dashboard
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
                 } else {
                     ForEach(state.sessions) { sess in
                         HStack(spacing: 12) {
                             Image(systemName: sess.device == "iPhone" ? "iphone" : (sess.device == "iPad" ? "ipad" : "display"))
                                 .font(.system(size: 16))
                                 .frame(width: 26)
+                                .accessibilityHidden(true)
 
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
@@ -66,6 +82,7 @@ struct DevicesSecurityView: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                            .accessibilityLabel(L10n.f("Disconnect %@", vi: "Ngắt kết nối %@", sess.device))
                         }
                         .padding(.vertical, 2)
                     }
@@ -75,11 +92,11 @@ struct DevicesSecurityView: View {
                     Text(L10n.t("Connected Devices", vi: "Thiết bị đang kết nối"))
                     Spacer()
                     if !state.sessions.isEmpty {
-                        Button(L10n.t("Disconnect All", vi: "Ngắt tất cả")) {
+                        Button(L10n.t("Disconnect All", vi: "Ngắt tất cả"), role: .destructive) {
                             state.disconnectAllSessions()
                         }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 12, weight: .medium))
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                 }
             }
