@@ -591,12 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func showOnboarding(startingAt step: Int?) {
         if onboardingWindow == nil {
             onboardingWindow = OnboardingWindowController(
-                runtimeURL: paths.runtimeURL,
-                getHostPort: { [weak self] in
-                    guard let self = self else { return ("127.0.0.1", 8765) }
-                    return RuntimeBootstrap.resolveHostAndPort(runtimeURL: self.paths.runtimeURL)
-                },
-                getTailscaleURL: { [weak self] in self?.appState.tailscaleURL },
+                state: appState,
                 onTailscaleURLUpdated: { [weak self] url in
                     self?.appState.tailscaleURL = url
                 },
