@@ -5,6 +5,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and SemV
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+### Added
+- **Phase 1 — Tactile Motion, Phím tắt & Accessibility trên macOS (`macos/MacRemoteApp/`):**
+  - `MenuBarPopoverView.swift`: thêm hiệu ứng hover/nhấn `.snappy(duration: 0.2)` cho `BentoToggleTile` và phím tắt ghim (tôn trọng `accessibilityReduceMotion`), hiệu ứng thở nhẹ cho chấm trạng thái khi có iPhone kết nối, **Quick-Pair QR flip** ngay trong Popover (bấm header để đổi qua mặt mã QR), và `.accessibilityLabel` đầy đủ cho nút icon-only.
+  - `ShortcutsStudioView.swift`: rút gọn trailing từ 6 icon xuống 3 (`pin`, `play.circle`, menu `…` chứa *Chỉnh sửa*, *Di chuyển lên/xuống*, *Xoá*), thêm kéo-thả native `.onMove` gọi atomic `reorderShortcuts(ids:)`, phím tắt `⌘N`, và `ContentUnavailableView` khi trống.
+  - `DashboardView.swift` (`PairingCardView`): lọc chỉ nhận số và giới hạn cứng 6 ký tự khi nhập PIN, hỗ trợ `Enter` (`.onSubmit`), nút *Chép liên kết* tự đổi icon `checkmark` xanh trong `1.5s`, và nút làm mới/thu hồi QR có dialog xác nhận.
+  - `CompanionWindowController.swift`: gỡ `.id(state.language)` khỏi `NavigationSplitView` để đổi ngôn ngữ tại chỗ không mất vị trí cuộn/focus; bổ sung phím tắt `⌘1..⌘4` và `⌘R` (giữ `⌘,` mở Cài đặt).
+  - `DevicesSecurityView.swift`: thay text trống bằng `ContentUnavailableView` kèm nút *Hiện mã QR ghép nối*; nút *Ngắt tất cả* dùng `.buttonStyle(.bordered)` + `.controlSize(.small)` + `role: .destructive`.
+- **Phase 2 — Smooth Transitions, GPU Budget & IA Flat trên iPhone PWA (`frontend/`):**
+  - `Sheet.tsx` & `glass.css`: thêm exit transition trượt xuống `220ms cubic-bezier(0.32, 0.72, 0, 1)` tôn trọng `prefers-reduced-motion`; hạ `backdrop-filter` trên backdrop khi kéo sheet (`is-dragging`) để giữ mượt trên video WebRTC 60fps.
+  - Tách component dùng chung `LatencyAlertCard.tsx` (xoá trùng lặp giữa `DisplaySheet.tsx` và `MacSheet.tsx`); chạm `#stream-badge` khi RTT `≥ 300ms` mở thẳng `DisplaySheet` để chuyển nhanh sang *Tiết kiệm*.
+  - Làm phẳng điều hướng `MacSheet.tsx` từ 3 tầng xuống 2 tầng (`main → advanced`), gộp `Tự động hoá` và `Chẩn đoán` thành 2 accordion `<details className="ui-accordion">` ngay trong `#mac-page-advanced`.
+  - Gia cố `OnboardingOverlay.tsx` (`useFocusTrap` + CSS classes thay inline styles) và `PairModal.tsx` (khoá `OtpInput` khi `submitting`, tự xoá & focus lại ô PIN kèm animation `shake` khi lỗi).
+- **Phase 3 — SwiftUI Onboarding (`macos/MacRemoteApp/OnboardingView.swift`):**
+  - Viết lại toàn bộ Onboarding Wizard bằng SwiftUI thuần nhúng qua `NSHostingController`, tái sử dụng trực tiếp `PairingCardView` trong `ScrollView` ở bước 4 (không bao giờ cắt QR), stepper indicator căn giữa chuẩn Apple, và tự gọi `state.pollAll()` khi quyền/Tailscale thay đổi.
+- **Release Versioning:** Nâng `VERSION` lên `1.1.0`, `NATIVE_SHELL_VERSION` lên `3`, `sw.js` lên `macremote-shell-1.1.0-r41`.
+
 ## [1.0.1] - 2026-12-29
 ### Fixed
 - **Đợt 1 — Backend & State (`daemon/`, `AppState.swift`):**

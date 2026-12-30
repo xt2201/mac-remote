@@ -134,7 +134,8 @@ def test_iphone_ux_7_fixes_contracts() -> None:
 def test_v1_release_contracts() -> None:
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     assert re.match(r"^1\.\d+\.\d+$", version), f"Unexpected v1.x VERSION: {version}"
-    assert (ROOT / "NATIVE_SHELL_VERSION").read_text(encoding="utf-8").strip() == "2"
+    shell_ver = int((ROOT / "NATIVE_SHELL_VERSION").read_text(encoding="utf-8").strip())
+    assert shell_ver >= 2
     for rel in (
         "macos/MacRemoteApp/AppState.swift",
         "macos/MacRemoteApp/MenuBarPopoverView.swift",
