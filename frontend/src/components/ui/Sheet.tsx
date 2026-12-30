@@ -4,6 +4,8 @@ import { useI18n } from "../../i18n";
 import { cn } from "./cn";
 import { useFocusTrap } from "./useFocusTrap";
 
+const EXIT_DURATION_MS = 220;
+
 export interface SheetProps {
   id: string;
   open: boolean;
@@ -32,25 +34,53 @@ export function Sheet({
   const backdropRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const { t } = useI18n();
+  const [rendered, setRendered] = useState(open);
   const [detent, setDetent] = useState<"half" | "full">(initialDetent);
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const startYRef = useRef<number | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
-  const prevOpenRef = useRef(false);
+  const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useFocusTrap(open, backdropRef, onClose);
 
-  // Reset detent & drag offset cleanly whenever the sheet opens or closes.
+  // Keep sheet mounted for 220ms after close for smooth slide-down exit transition.
   useEffect(() => {
-    if (open !== prevOpenRef.current) {
+    if (exitTimerRef.current !== null) {
+      clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+    if (open) {
       setDetent(initialDetent);
       setDragY(0);
       setIsDragging(false);
       startYRef.current = null;
       activePointerIdRef.current = null;
+      setRendered(true);
+      return undefined;
     }
-    prevOpenRef.current = open;
+
+    setIsDragging(false);
+    setDragY(0);
+    if (reduceMotion) {
+      setRendered(false);
+      return undefined;
+    }
+    exitTimerRef.current = setTimeout(() => {
+      exitTimerRef.current = null;
+      setRendered(false);
+    }, EXIT_DURATION_MS);
+    return () => {
+      if (exitTimerRef.current !== null) {
+        clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+    };
   }, [open, initialDetent]);
 
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -100,14 +130,23 @@ export function Sheet({
     onPointerCancel: finishPointerDrag,
   };
 
+  const mounted = open || rendered;
+  const isClosing = !open && rendered;
+
   return (
     <div
       id={id}
       ref={backdropRef}
-      className={cn("ui-drawer-backdrop", !open && "hidden")}
+      className={cn(
+        "ui-drawer-backdrop",
+        !mounted && "hidden",
+        isClosing && "is-closing",
+        isDragging && "is-dragging",
+      )}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
+      aria-hidden={!open}
       onClick={(e) => {
         if (e.target === backdropRef.current) onClose();
       }}
@@ -118,6 +157,7 @@ export function Sheet({
           "ui-drawer",
           luminousWash && "has-luminous-wash",
           isDragging && "is-dragging",
+          isClosing && "is-closing",
         )}
         data-detent={detent}
         style={dragY !== 0 ? { transform: `translateY(${dragY}px)` } : undefined}

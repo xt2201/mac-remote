@@ -1,5 +1,4 @@
 import {
-  AlertTriangle,
   ArrowUpRight,
   EyeOff,
   Leaf,
@@ -17,6 +16,7 @@ import { useI18n } from "../../i18n";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState, useAvailability } from "../../state/AppContext";
 import { cn } from "../ui/cn";
+import { LatencyAlertCard } from "../ui/LatencyAlertCard";
 import { Sheet } from "../ui/Sheet";
 import { SwitchRow } from "../ui/Switch";
 
@@ -75,31 +75,15 @@ export function DisplaySheet({ onEnterFullscreen }: DisplaySheetProps) {
         <section className="sheet-section">
           <h3 className="sheet-section-title">{t("displayQuality")}</h3>
           {relayAlert && (
-            <div
-              id="relay-latency-alert-main"
-              className="relay-alert-card"
-              data-relay-alert="main"
-              role="status"
-            >
-              <div className="relay-alert-head">
-                <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
-                <span>{relayMessage}</span>
-              </div>
-              {state.quality !== "low" && (
-                <button
-                  id="btn-switch-low-quality-main"
-                  className="ui-btn secondary"
-                  type="button"
-                  data-switch-low-quality
-                  onClick={() => {
-                    dispatch({ type: "PATCH", patch: { quality: "low" } });
-                    dispatch({ type: "SHOW_HUD", text: t("displaySwitchedLow") });
-                  }}
-                >
-                  {t("displaySwitchLow")}
-                </button>
-              )}
-            </div>
+            <LatencyAlertCard
+              scope="main"
+              message={relayMessage}
+              showSwitchLow={state.quality !== "low"}
+              onSwitchLow={() => {
+                dispatch({ type: "PATCH", patch: { quality: "low" } });
+                dispatch({ type: "SHOW_HUD", text: t("displaySwitchedLow") });
+              }}
+            />
           )}
           <div className="ui-quality-picker" role="group" aria-label={t("displayQuality")}>
             {qualityOptions.map(({ id, label, Icon }) => {

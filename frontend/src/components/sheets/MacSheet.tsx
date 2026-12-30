@@ -1,6 +1,5 @@
 import {
   Activity,
-  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   Lock,
@@ -23,6 +22,7 @@ import { useI18n, type LocalePref } from "../../i18n";
 import { useServices } from "../../services/ServicesContext";
 import { useAppDispatch, useAppState, useAvailability } from "../../state/AppContext";
 import { cn } from "../ui/cn";
+import { LatencyAlertCard } from "../ui/LatencyAlertCard";
 import { Sheet } from "../ui/Sheet";
 import { SwitchRow } from "../ui/Switch";
 import { SensitivityRuler, StatVernierRuler } from "../ui/TickRuler";
@@ -444,31 +444,15 @@ export function MacSheet() {
           </button>
         </div>
         {relayAlert && (
-          <div
-            id="relay-latency-alert-advanced"
-            className="relay-alert-card"
-            data-relay-alert="advanced"
-            role="status"
-          >
-            <div className="relay-alert-head">
-              <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
-              <span>{relayMessage}</span>
-            </div>
-            {state.quality !== "low" && (
-              <button
-                id="btn-switch-low-quality-advanced"
-                className="ui-btn secondary"
-                type="button"
-                data-switch-low-quality
-                onClick={() => {
-                  dispatch({ type: "PATCH", patch: { quality: "low" } });
-                  dispatch({ type: "SHOW_HUD", text: t("displaySwitchedLow") });
-                }}
-              >
-                {t("displaySwitchLow")}
-              </button>
-            )}
-          </div>
+          <LatencyAlertCard
+            scope="advanced"
+            message={relayMessage}
+            showSwitchLow={state.quality !== "low"}
+            onSwitchLow={() => {
+              dispatch({ type: "PATCH", patch: { quality: "low" } });
+              dispatch({ type: "SHOW_HUD", text: t("displaySwitchedLow") });
+            }}
+          />
         )}
         <div className="form-row">
           <label htmlFor="select-transport">{t("settingsTransport")}</label>
@@ -500,44 +484,91 @@ export function MacSheet() {
             onChange={(checked) => dispatch({ type: "PATCH", patch: { cursorVisible: checked } })}
           />
         </div>
-        <div className="ui-list">
-          <button
-            className="ui-list-row"
-            type="button"
-            data-mac-subpage="automation"
-            onClick={() => setPage("automation")}
-          >
+        <details id="mac-page-automation" className="ui-accordion">
+          <summary className="ui-accordion-head" data-mac-subpage="automation">
             <span className="ui-list-row-lead">
               <span className="ui-row-icon">
                 <Workflow size={18} strokeWidth={1.55} aria-hidden="true" />
               </span>
               <span className="ui-list-row-label">{t("settingsAutomation")}</span>
             </span>
-            <span className="ui-list-row-value">
-              <span className="ui-row-trail">
-                <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
-              </span>
-            </span>
-          </button>
-          <button
-            className="ui-list-row"
-            type="button"
-            data-mac-subpage="diagnostics"
-            onClick={() => setPage("diagnostics")}
-          >
+            <ChevronRight size={15} strokeWidth={1.7} className="ui-accordion-chevron" aria-hidden="true" />
+          </summary>
+          <div className="ui-accordion-body">
+            <p className="hint-text">
+              {t("autoHintLead")}
+              <strong>{t("autoHintAction")}</strong>
+              {t("autoHintTail")}
+            </p>
+            <div className="form-row">
+              <label>{t("autoLockUrl")}</label>
+              <div id="sc-url-power" className="mono">
+                {scUrlPower}
+              </div>
+            </div>
+            <div className="form-row">
+              <label>{t("autoAuthHeader")}</label>
+              <div className="mono">{t("autoAuthPlaceholder")}</div>
+            </div>
+            <div className="chip-row-3">
+              <button
+                className="ui-chip"
+                type="button"
+                data-copy-shortcut="lock"
+                disabled={!state.token}
+                onClick={() => void copyShortcutSnippet("lock")}
+              >
+                {t("autoCopyLock")}
+              </button>
+              <button
+                className="ui-chip"
+                type="button"
+                data-copy-shortcut="keep_awake"
+                disabled={!state.token}
+                onClick={() => void copyShortcutSnippet("keep_awake")}
+              >
+                {t("autoCopyKeepAwake")}
+              </button>
+              <button
+                className="ui-chip"
+                type="button"
+                data-copy-shortcut="status"
+                disabled={!state.token}
+                onClick={() => void copyShortcutSnippet("status")}
+              >
+                {t("autoCopyStatus")}
+              </button>
+            </div>
+            <div className="form-row">
+              <label>{t("autoWolMac")}</label>
+              <div id="wol-mac" className="mono">
+                {s?.mac_address || t("notFound")}
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <details id="mac-page-diagnostics" className="ui-accordion">
+          <summary className="ui-accordion-head" data-mac-subpage="diagnostics">
             <span className="ui-list-row-lead">
               <span className="ui-row-icon">
                 <Activity size={18} strokeWidth={1.55} aria-hidden="true" />
               </span>
               <span className="ui-list-row-label">{t("settingsDiagnostics")}</span>
             </span>
-            <span className="ui-list-row-value">
-              <span className="ui-row-trail">
-                <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
-              </span>
-            </span>
-          </button>
-        </div>
+            <ChevronRight size={15} strokeWidth={1.7} className="ui-accordion-chevron" aria-hidden="true" />
+          </summary>
+          <div className="ui-accordion-body">
+            <div id="status-kv" className="kv-list">
+              {kvRows.map(([k, v]) => (
+                <div key={k} className="kv-item">
+                  <span className="kv-key">{k}</span>
+                  <span>{v}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </details>
       </div>
 
       <div
@@ -672,104 +703,6 @@ export function MacSheet() {
               </button>
             ))}
           </div>
-        </div>
-      </div>
-
-      <div
-        id="mac-page-automation"
-        className={cn(
-          "ui-drawer-body",
-          state.macSubpage === "automation" ? "sheet-subpage-enter" : "hidden",
-        )}
-      >
-        <div className="sheet-subpage-bar">
-          <button
-            className="sheet-back-btn"
-            type="button"
-            data-mac-subpage="advanced"
-            onClick={() => setPage("advanced")}
-          >
-            <ChevronLeft size={18} strokeWidth={1.7} aria-hidden="true" />
-            <span>{t("settingsAdvancedRow")}</span>
-          </button>
-        </div>
-        <p className="hint-text">
-          {t("autoHintLead")}
-          <strong>{t("autoHintAction")}</strong>
-          {t("autoHintTail")}
-        </p>
-        <div className="form-row">
-          <label>{t("autoLockUrl")}</label>
-          <div id="sc-url-power" className="mono">
-            {scUrlPower}
-          </div>
-        </div>
-        <div className="form-row">
-          <label>{t("autoAuthHeader")}</label>
-          <div className="mono">{t("autoAuthPlaceholder")}</div>
-        </div>
-        <div className="chip-row-3">
-          <button
-            className="ui-chip"
-            type="button"
-            data-copy-shortcut="lock"
-            disabled={!state.token}
-            onClick={() => void copyShortcutSnippet("lock")}
-          >
-            {t("autoCopyLock")}
-          </button>
-          <button
-            className="ui-chip"
-            type="button"
-            data-copy-shortcut="keep_awake"
-            disabled={!state.token}
-            onClick={() => void copyShortcutSnippet("keep_awake")}
-          >
-            {t("autoCopyKeepAwake")}
-          </button>
-          <button
-            className="ui-chip"
-            type="button"
-            data-copy-shortcut="status"
-            disabled={!state.token}
-            onClick={() => void copyShortcutSnippet("status")}
-          >
-            {t("autoCopyStatus")}
-          </button>
-        </div>
-        <div className="form-row">
-          <label>{t("autoWolMac")}</label>
-          <div id="wol-mac" className="mono">
-            {s?.mac_address || t("notFound")}
-          </div>
-        </div>
-      </div>
-
-      <div
-        id="mac-page-diagnostics"
-        className={cn(
-          "ui-drawer-body",
-          state.macSubpage === "diagnostics" ? "sheet-subpage-enter" : "hidden",
-        )}
-      >
-        <div className="sheet-subpage-bar">
-          <button
-            className="sheet-back-btn"
-            type="button"
-            data-mac-subpage="advanced"
-            onClick={() => setPage("advanced")}
-          >
-            <ChevronLeft size={18} strokeWidth={1.7} aria-hidden="true" />
-            <span>{t("settingsAdvancedRow")}</span>
-          </button>
-        </div>
-        <div id="status-kv" className="kv-list">
-          {kvRows.map(([k, v]) => (
-            <div key={k} className="kv-item">
-              <span className="kv-key">{k}</span>
-              <span>{v}</span>
-            </div>
-          ))}
         </div>
       </div>
     </Sheet>

@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { EyeOff, Hand, Keyboard } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { useAppDispatch, useAppState } from "../../state/AppContext";
 import { cn } from "../ui/cn";
+import { useFocusTrap } from "../ui/useFocusTrap";
 
 export function OnboardingOverlay() {
   const state = useAppState();
   const dispatch = useAppDispatch();
   const { t } = useI18n();
+  const backdropRef = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState(0);
 
   // Show only once after pairing & initial connection, never during automated onboardingDone sessions.
@@ -16,6 +18,12 @@ export function OnboardingOverlay() {
     !state.onboardedV1 &&
     !state.onboardingDone &&
     state.activeModal === "none";
+
+  const complete = () => {
+    dispatch({ type: "PATCH", patch: { onboardedV1: true, onboardingDone: true } });
+  };
+
+  useFocusTrap(shouldShow, backdropRef, complete);
 
   if (!shouldShow) return null;
 
@@ -41,13 +49,10 @@ export function OnboardingOverlay() {
   const Icon = current.Icon;
   const isLast = step === steps.length - 1;
 
-  const complete = () => {
-    dispatch({ type: "PATCH", patch: { onboardedV1: true, onboardingDone: true } });
-  };
-
   return (
     <div
       id="onboarding-overlay"
+      ref={backdropRef}
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
@@ -57,12 +62,10 @@ export function OnboardingOverlay() {
         <div className="modal-hero-icon">
           <Icon size={24} strokeWidth={1.55} aria-hidden="true" />
         </div>
-        <h2 id="onboarding-title" style={{ textAlign: "center", margin: 0 }}>
+        <h2 id="onboarding-title" className="onboard-title">
           {current.title}
         </h2>
-        <p style={{ textAlign: "center", margin: 0, color: "var(--muted-foreground)" }}>
-          {current.body}
-        </p>
+        <p className="onboard-body">{current.body}</p>
 
         <div className="onboard-dots" aria-hidden="true">
           {steps.map((_, idx) => (

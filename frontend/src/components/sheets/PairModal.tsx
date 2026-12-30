@@ -16,9 +16,11 @@ export function PairModal() {
 
   const open = state.activeModal === "pair";
   const otpInputRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
   const [pin, setPin] = useState("");
   const [tokenInput, setTokenInput] = useState("");
   const [error, setError] = useState("");
+  const [shakeSeq, setShakeSeq] = useState(0);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -26,15 +28,19 @@ export function PairModal() {
       setPin("");
       setTokenInput(state.token);
       setError("");
+      setSubmitting(false);
+      submittingRef.current = false;
     }
   }, [open, state.token]);
 
   const submitPairing = async (overridePin?: string) => {
+    if (submittingRef.current) return;
     const code = (overridePin ?? pin).replace(/\D/g, "");
     const tok = tokenInput.trim();
     setError("");
 
     if (code.length === 6) {
+      submittingRef.current = true;
       setSubmitting(true);
       try {
         const resp = await fetch("/api/pair/exchange", {
@@ -47,15 +53,22 @@ export function PairModal() {
           detail?: string;
         };
         if (!resp.ok || !data.token) {
+          setPin("");
           setError(translateServerError(data.detail || t("pairPinInvalid")));
+          setShakeSeq((s) => s + 1);
+          requestAnimationFrame(() => otpInputRef.current?.focus());
           return;
         }
         await pairWithToken(data.token);
         dispatch({ type: "SHOW_HUD", text: t("pairSuccess") });
       } catch (err) {
         console.warn("[pair] Exchange failed:", (err as Error)?.name ?? "unknown");
+        setPin("");
         setError(t("pairConnectFailed"));
+        setShakeSeq((s) => s + 1);
+        requestAnimationFrame(() => otpInputRef.current?.focus());
       } finally {
+        submittingRef.current = false;
         setSubmitting(false);
       }
       return;
@@ -67,6 +80,8 @@ export function PairModal() {
     }
 
     setError(t("pairNeedInput"));
+    setShakeSeq((s) => s + 1);
+    requestAnimationFrame(() => otpInputRef.current?.focus());
   };
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
@@ -80,9 +95,17 @@ export function PairModal() {
       open={open}
       titleId="modal-pair-title"
       initialFocusRef={otpInputRef}
-      onClose={() => dispatch({ type: "CLOSE_MODAL" })}
+      onClose={() => {
+        if (!submitting) dispatch({ type: "CLOSE_MODAL" });
+      }}
     >
-      <form id="form-pair" className="modal" autoComplete="on" onSubmit={handleSubmit}>
+      <form
+        id="form-pair"
+        className={cn("modal", shakeSeq > 0 && error && "is-shaking")}
+        key={shakeSeq > 0 && error ? `shake-${shakeSeq}` : "form-pair"}
+        autoComplete="on"
+        onSubmit={handleSubmit}
+      >
         <div className="modal-hero-icon">
           <Laptop size={24} strokeWidth={1.55} aria-hidden="true" />
         </div>
@@ -96,9 +119,12 @@ export function PairModal() {
         <OtpInput
           id="input-pair-code"
           value={pin}
+          disabled={submitting}
           inputRef={otpInputRef}
           onChange={(digits) => {
+            if (submitting) return;
             setPin(digits);
+            if (error) setError("");
             if (digits.length === 6) void submitPairing(digits);
           }}
         />
@@ -126,6 +152,7 @@ export function PairModal() {
               type="password"
               autoComplete="current-password"
               placeholder={t("pairTokenPlaceholder")}
+              disabled={submitting}
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
             />
@@ -136,6 +163,7 @@ export function PairModal() {
             id="btn-pair-cancel"
             className="ui-btn secondary"
             type="button"
+            disabled={submitting}
             onClick={() => dispatch({ type: "CLOSE_MODAL" })}
           >
             {t("close")}
@@ -146,7 +174,8 @@ export function PairModal() {
             type="submit"
             disabled={submitting}
           >
-            {t("pairConnectBtn")}
+            {submitting && <span className="ui-spinner" aria-hidden="true" />}
+            <span>{t("pairConnectBtn")}</span>
           </button>
         </div>
       </form>
