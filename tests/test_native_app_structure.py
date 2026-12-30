@@ -31,15 +31,19 @@ def test_modular_swift_files_exist_and_legacy_launcher_removed():
 
 
 def test_onboarding_wizard_covers_all_four_steps():
-    content = (APP_SRC_DIR / "OnboardingWindow.swift").read_text(encoding="utf-8")
-    assert "class OnboardingWindowController" in content
-    assert "resumeStepKey" in content
-    assert "requestAccessibility" in content
-    assert "requestScreenRecording" in content
-    assert "enableServe" in content
-    assert "setLaunchAtLogin" in content
-    assert "makeQRImage" in content
-    assert "submitPin" in content
+    win_src = (APP_SRC_DIR / "OnboardingWindow.swift").read_text(encoding="utf-8")
+    view_src = (APP_SRC_DIR / "OnboardingView.swift").read_text(encoding="utf-8")
+    dash_src = (APP_SRC_DIR / "DashboardView.swift").read_text(encoding="utf-8")
+    combined = win_src + "\n" + view_src
+    assert "class OnboardingWindowController" in win_src
+    assert "resumeStepKey" in win_src
+    assert "requestAccessibility" in combined
+    assert "requestScreenRecording" in combined
+    assert "enableServe" in combined
+    assert "toggleLaunchAtLogin" in combined
+    assert "PairingCardView" in view_src
+    assert "makeQRImage" in dash_src
+    assert "submitPin" in dash_src
 
 
 def test_swift_sources_never_invoke_tailscale_funnel():
