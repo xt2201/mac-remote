@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Sparkles } from "lucide-react";
 import type { ModKey } from "../../core/protocol";
 import { useI18n } from "../../i18n";
 import { GestureEngine } from "../../services/GestureEngine";
@@ -106,7 +107,21 @@ export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
     <>
       <section id="trackpad-panel" className="trackpad-panel flex min-h-0 flex-1 flex-col gap-2 px-3 pt-2" aria-label="Trackpad">
         <div id="trackpad" ref={trackpadRef} role="application" aria-label={t("trackpadAria")}>
-          <div className="pointer-events-none absolute right-2 bottom-1 left-3 flex items-center justify-between gap-2">
+          <button
+            id="trackpad-gestures-link"
+            className="trackpad-gestures-btn"
+            type="button"
+            onClick={() => {
+              dispatch({ type: "PATCH", patch: { cmdFilter: "gestures" } });
+              dispatch({ type: "OPEN_SHEET", sheet: "commands" });
+            }}
+          >
+            <span className="trackpad-gestures-face">
+              <Sparkles size={13} strokeWidth={1.7} aria-hidden="true" />
+              <span>{t("trackpadGesturesBtn")}</span>
+            </span>
+          </button>
+          <div className="pointer-events-none absolute right-3 bottom-2 left-3 flex items-center justify-center">
             <span
               id="trackpad-hint"
               className={cn(
@@ -116,17 +131,6 @@ export function TrackpadSurface({ onModTap }: TrackpadSurfaceProps) {
             >
               {t("trackpadHint")}
             </span>
-            <button
-              id="trackpad-gestures-link"
-              className="pointer-events-auto min-h-[44px] min-w-[44px] cursor-pointer border-0 bg-transparent px-2 text-[0.6875rem] font-semibold whitespace-nowrap text-foreground underline underline-offset-2"
-              type="button"
-              onClick={() => {
-                dispatch({ type: "PATCH", patch: { cmdFilter: "gestures" } });
-                dispatch({ type: "OPEN_SHEET", sheet: "commands" });
-              }}
-            >
-              {t("trackpadGesturesBtn")}
-            </button>
           </div>
         </div>
 

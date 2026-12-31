@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { ArrowLeftRight, Mic, SendHorizontal, X } from "lucide-react";
+import { ArrowLeftRight, Check, Mic, SendHorizontal, X } from "lucide-react";
 import { computeLiveDiff } from "../../core/liveDiff";
 import type { ModKey, ServerMessage } from "../../core/protocol";
 import { useI18n } from "../../i18n";
@@ -17,12 +17,13 @@ import { getActiveMods, isModActive, isModLocked } from "../../state/reducer";
 import { cn } from "../ui/cn";
 
 const LIVE_SYNC_DEBOUNCE_MS = 40;
+const LIVE_IDLE_FLUSH_MS = 1200;
 const NON_SHIFT_MODS: readonly ModKey[] = ["cmd", "ctrl", "opt"];
 
-const MOD_KEYS: ReadonlyArray<{ mod: ModKey; symbol: string; label: string }> = [
+const MOD_KEYS: ReadonlyArray<{ mod: ModKey; symbol: string; label: string; isText?: boolean }> = [
   { mod: "cmd", symbol: "⌘", label: "Command" },
   { mod: "opt", symbol: "⌥", label: "Option" },
-  { mod: "ctrl", symbol: "⌃", label: "Control" },
+  { mod: "ctrl", symbol: "ctrl", label: "Control", isText: true },
   { mod: "shift", symbol: "⇧", label: "Shift" },
 ];
 
@@ -51,6 +52,8 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
   const lastSyncedRef = useRef("");
   const isComposingRef = useRef(false);
   const liveSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncedTickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevOpenRef = useRef(false);
 
   const [value, setValue] = useState(() =>
@@ -58,16 +61,30 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
   );
   const [bottomOffset, setBottomOffset] = useState(0);
   const [listening, setListening] = useState(false);
+  const [syncedTick, setSyncedTick] = useState(false);
 
   const hasNonShiftMod = useCallback(() => {
     const mods = getActiveMods(stateRef.current);
     return mods.some((m) => NON_SHIFT_MODS.includes(m));
   }, [stateRef]);
 
+  const flashSyncedTick = useCallback(() => {
+    setSyncedTick(true);
+    if (syncedTickTimerRef.current !== null) clearTimeout(syncedTickTimerRef.current);
+    syncedTickTimerRef.current = setTimeout(() => {
+      syncedTickTimerRef.current = null;
+      setSyncedTick(false);
+    }, 900);
+  }, []);
+
   const cancelLiveTimer = useCallback(() => {
     if (liveSyncTimerRef.current !== null) {
       clearTimeout(liveSyncTimerRef.current);
       liveSyncTimerRef.current = null;
+    }
+    if (liveIdleTimerRef.current !== null) {
+      clearTimeout(liveIdleTimerRef.current);
+      liveIdleTimerRef.current = null;
     }
   }, []);
 
@@ -108,12 +125,25 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
         return { ok: false, sent: false };
       }
       lastSyncedRef.current = diff.cur;
-      if (!isComposingRef.current && diff.cur.length > 160 && /\s$/.test(diff.cur)) {
+      if (!isComposingRef.current && diff.cur.length > 0 && /\s$/.test(diff.cur)) {
         resetLiveBuffer(true);
+        flashSyncedTick();
+      } else if (!isComposingRef.current && diff.cur.length > 0) {
+        if (liveIdleTimerRef.current !== null) clearTimeout(liveIdleTimerRef.current);
+        liveIdleTimerRef.current = setTimeout(() => {
+          liveIdleTimerRef.current = null;
+          if (!isComposingRef.current && stateRef.current.kbMode === "live" && !hasNonShiftMod()) {
+            const latest = inputRef.current?.value ?? "";
+            if (latest && latest === lastSyncedRef.current) {
+              resetLiveBuffer(true);
+              flashSyncedTick();
+            }
+          }
+        }, LIVE_IDLE_FLUSH_MS);
       }
       return { ok: true, sent: true };
     },
-    [cancelLiveTimer, dispatch, resetLiveBuffer, sendControl, t, value],
+    [cancelLiveTimer, dispatch, flashSyncedTick, hasNonShiftMod, resetLiveBuffer, sendControl, stateRef, t, value],
   );
 
   const scheduleLiveSync = useCallback(() => {
@@ -308,6 +338,7 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
   useEffect(() => {
     return () => {
       cancelLiveTimer();
+      if (syncedTickTimerRef.current !== null) clearTimeout(syncedTickTimerRef.current);
       document.body.classList.remove("kb-open", "kb-ios-active");
       document.documentElement.style.setProperty("--kb-drawer-height", "0px");
     };
@@ -501,6 +532,12 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
             onCompositionStart={handleCompositionStart}
             onCompositionEnd={handleCompositionEnd}
           />
+          <span
+            className={cn("kb-synced-tick", syncedTick && "show")}
+            aria-hidden="true"
+          >
+            <Check size={14} strokeWidth={2.2} />
+          </span>
           <button
             id="btn-dictation"
             className={cn("kb-input-action", hasText && "hidden", listening && "is-listening")}
@@ -526,19 +563,19 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
 
         <button
           id="kb-close-btn"
-          className="ui-icon-btn ghost"
+          className="kb-close-btn"
           type="button"
           aria-label={t("kbCloseAria")}
           onClick={onClose}
         >
-          <X size={20} strokeWidth={1.55} aria-hidden="true" />
+          <X size={18} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </div>
 
       <div className="kb-grid" id="kb-mods-row">
         <div className="kb-grid-row">
           <button
-            className="ui-key"
+            className="ui-key is-text-key"
             type="button"
             data-key="esc"
             onClick={() => sendAccessoryKey("esc")}
@@ -546,20 +583,20 @@ export function KeyboardDrawer({ onModTap, onClose }: KeyboardDrawerProps) {
             esc
           </button>
           <button
-            className="ui-key"
+            className="ui-key is-text-key"
             type="button"
             data-key="tab"
             onClick={() => sendAccessoryKey("tab")}
           >
             tab
           </button>
-          {MOD_KEYS.map(({ mod, symbol, label }) => {
+          {MOD_KEYS.map(({ mod, symbol, label, isText }) => {
             const active = isModActive(state, mod);
             const locked = isModLocked(state, mod);
             return (
               <button
                 key={mod}
-                className={cn("ui-key is-symbol", active && "active", locked && "locked")}
+                className={cn("ui-key", isText ? "is-text-key" : "is-symbol", active && "active", locked && "locked")}
                 type="button"
                 data-mod={mod}
                 aria-pressed={active}

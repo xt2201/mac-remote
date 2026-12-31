@@ -1757,11 +1757,13 @@ button.ui-list-row:active:not(:disabled) {
 }
 
 .kb-mode-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 44px;
+  height: 40px;
+  min-height: 40px;
   padding: 0 var(--space-3);
   border-radius: var(--radius-full);
   border: 1px solid var(--border);
@@ -1776,7 +1778,15 @@ button.ui-list-row:active:not(:disabled) {
   transition: transform var(--motion-press), background var(--motion-state), color var(--motion-state), border-color var(--motion-state);
 }
 
-.kb-mode-chip:active {
+.kb-mode-chip::after,
+.kb-close-btn::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+}
+
+.kb-mode-chip:active,
+.kb-close-btn:active {
   transform: scale(0.96);
 }
 
@@ -1786,17 +1796,37 @@ button.ui-list-row:active:not(:disabled) {
   color: var(--background);
 }
 
+.kb-close-btn {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform var(--motion-press), background var(--motion-state), border-color var(--motion-state);
+}
+
 .kb-input-pill {
   display: flex;
   align-items: center;
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 44px;
+  height: 40px;
+  min-height: 40px;
   gap: var(--space-1);
-  padding: 2px 4px 2px 12px;
+  padding: 2px 3px 2px 12px;
   border-radius: var(--radius-full);
   background: var(--secondary);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   transition: border-color var(--motion-state), box-shadow var(--motion-state);
 }
 
@@ -1818,16 +1848,32 @@ button.ui-list-row:active:not(:disabled) {
 }
 
 .kb-input-pill:focus-within {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 2px var(--ring-soft);
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+
+.kb-synced-tick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--success);
+  opacity: 0;
+  transform: scale(0.8);
+  pointer-events: none;
+  transition: opacity var(--motion-press), transform var(--motion-press);
+}
+
+.kb-synced-tick.show {
+  opacity: 0.9;
+  transform: scale(1);
 }
 
 .kb-input-action {
   position: relative;
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
   padding: 0;
   border: none;
   border-radius: var(--radius-full);
@@ -1844,7 +1890,7 @@ button.ui-list-row:active:not(:disabled) {
 .kb-input-action::after {
   content: "";
   position: absolute;
-  inset: -4px;
+  inset: -5px;
 }
 
 .kb-input-action:active {
@@ -1855,6 +1901,46 @@ button.ui-list-row:active:not(:disabled) {
 .kb-input-action.is-listening {
   background: var(--primary);
   color: var(--primary-foreground);
+}
+
+.trackpad-gestures-btn {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.trackpad-gestures-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--surface-border-subtle);
+  background: var(--medallion-bg);
+  color: var(--foreground);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 var(--surface-rim);
+  transition: transform var(--motion-press), background var(--motion-state);
+}
+
+.trackpad-gestures-btn:active .trackpad-gestures-face {
+  transform: scale(0.95);
 }
 
 @keyframes sheet-subpage-enter {
@@ -2583,6 +2669,17 @@ body.is-fullscreen .dock-reveal-edge {
 
 .kb-grid-row .ui-key.is-symbol {
   font-size: var(--text-body);
+}
+
+.kb-grid-row .ui-key.is-text-key {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.kb-grid-row #kb-return-btn {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .modal-hero-icon {

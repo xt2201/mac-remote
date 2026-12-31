@@ -30,8 +30,13 @@ def test_return_key_and_focus_ring_do_not_use_primary_red() -> None:
 
     m_focus = re.search(r"\.kb-input-pill:focus-within\s*\{([^}]*)\}", glass_css)
     assert m_focus, "Missing .kb-input-pill:focus-within"
-    assert "var(--primary" not in m_focus.group(1)
-    assert "var(--ring)" in m_focus.group(1)
+    assert "var(--primary)" in m_focus.group(1)
+    assert "var(--primary-soft)" in m_focus.group(1)
+
+    m_ret = re.search(r"\.kb-grid-row\s+#kb-return-btn\s*\{([^}]*)\}", glass_css)
+    assert m_ret, "Missing .kb-grid-row #kb-return-btn"
+    assert "var(--primary)" in m_ret.group(1)
+    assert "var(--primary-foreground)" in m_ret.group(1)
 
     assert "accent" not in dock_tsx
 
