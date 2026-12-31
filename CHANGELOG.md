@@ -5,6 +5,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and SemV
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-31
+### Fixed & Improved
+- **P0 — Zero-Occlusion Stage & Xoá hố đen trống khi mở bàn phím (`frontend/`):**
+  - `glass.css`: sửa specificity rule `body.kb-open:not(.kb-ios-active) .control-main .trackpad-panel` (`flex: 1 1 auto; min-height: 112px;`) và `body.kb-open.kb-ios-active .control-main .control-stage` để xoá triệt để khoảng đen trống ~26% phía trên `KeyboardDrawer`; giữ `.split-handle` khi bàn phím iOS thu xuống.
+  - `ScreenStage.tsx`: tách `#screen-hud-top` thành **Compact Stage Bar (`36px`)** nằm trên khung video `#screen-viewport` ở chế độ Portrait/Split (0% che góc màn hình Mac); tự động chuyển thành overlay auto-fade `2.5s` ở Fullscreen / Phone Landscape; `#stream-badge` mở thẳng `DisplaySheet`; `#btn-zoom-reset` mở menu `1x/2x/3x` chỉ với 1 chạm.
+  - `TopBar.tsx`: gom badge *Tối màn hình Mac* / *Tắt tiếng Mac* thành icon tròn gọn trên header (bỏ trùng lặp `dragging` và tiết kiệm chiều cao).
+- **P1 — KeyboardDrawer & TrackpadSurface Craft (`frontend/`):**
+  - Đồng bộ 3 phần tử đầu hàng `KeyboardDrawer` (`kb-mode-chip`, `kb-input-pill`, `kb-close-btn`) cùng độ cao `40px`, bo tròn `--radius-full`, nền `--secondary`, viền `--border` (giữ hit-target `>= 44px`); focus ring chuyển sang `--primary` + `--primary-soft`.
+  - Đổi copywriting EN/VI (`Compose` / `Soạn gửi`, placeholder `Type on Mac…` / `Gõ lên Mac…`); tự thu gọn buffer live sau khoảng trắng hoặc dừng gõ `1.2s` kèm dấu tick mờ.
+  - Phím Return (`↵`) dùng nền `--primary` / chữ `--primary-foreground` (WCAG AA `5.18:1`, không chói trắng); đổi nhãn Control từ `⌃` → `ctrl` đồng bộ `esc`/`tab` (`0.75rem`, `600`).
+  - `TrackpadSurface.tsx`: thay link chữ gạch chân `#trackpad-gestures-link` bằng pill bán trong suốt góc trên-phải kèm icon `Sparkles` (vùng chạm `44px`, pill thị giác `32px`).
+- **P2 — macOS Native App Polish (`macos/MacRemoteApp/`):**
+  - `MenuBarPopoverView.swift`: thêm nút `qrcode` rõ ràng trên header cạnh `gearshape` và `arrow.up.forward.app`; cố định `minHeight: 280` cho `controlsPanel` và `quickQRPanel` để không giật khung khi lật mặt.
+  - `OnboardingView.swift`: thay `Timer.publish` bằng `.task` tự huỷ khi đóng cửa sổ (0 CPU wake-up nền); tách hàng vòng tròn & nhãn trong stepper indicator (bỏ `.offset(y: -9)`); đổi nhãn bước 3 thành `Remote` / `Từ xa`.
+  - `ShortcutsStudioView.swift`: thêm icon `line.3.horizontal` làm drag affordance sáng lên khi hover, kèm badge nhóm nhỏ cạnh tên phím tắt.
+  - `DashboardView.swift`: chuyển sang `Form { Section { ... } }.formStyle(.grouped)` đồng bộ 100% với *Thiết bị & Bảo mật* và *Cài đặt*.
+- **Release Versioning:** Nâng `VERSION` lên `1.2.0`, `NATIVE_SHELL_VERSION` lên `4`, `sw.js` lên `macremote-shell-1.2.0-r42`.
+
 ## [1.1.0] - 2026-12-30
 ### Added
 - **Phase 1 — Tactile Motion, Phím tắt & Accessibility trên macOS (`macos/MacRemoteApp/`):**
