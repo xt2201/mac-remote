@@ -7,6 +7,7 @@ struct ShortcutsStudioView: View {
     @State private var showingAddSheet = false
     @State private var editingShortcut: ShortcutModel?
     @State private var pendingDelete: ShortcutModel?
+    @State private var hoveredID: String?
     @State private var errorMessage = ""
 
     private var pinnedCount: Int {
@@ -78,7 +79,14 @@ struct ShortcutsStudioView: View {
             } else {
                 List {
                     ForEach(Array(state.shortcuts.enumerated()), id: \.element.id) { idx, sc in
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "line.3.horizontal")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(hoveredID == sc.id ? Color.secondary : Color.secondary.opacity(0.35))
+                                .frame(width: 14)
+                                .help(L10n.t("Drag to reorder", vi: "Kéo để đổi thứ tự"))
+                                .accessibilityHidden(true)
+
                             ZStack {
                                 RoundedRectangle(cornerRadius: 8)
                                     .fill(Color.primary.opacity(0.08))
@@ -88,12 +96,15 @@ struct ShortcutsStudioView: View {
                             }
                             .accessibilityHidden(true)
 
-                            VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 8) {
                                 Text(sc.label)
                                     .font(.system(size: 13.5, weight: .medium))
                                 Text(sc.group)
-                                    .font(.system(size: 11.5))
+                                    .font(.system(size: 10.5, weight: .medium))
                                     .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
                             }
 
                             Spacer()
@@ -180,6 +191,10 @@ struct ShortcutsStudioView: View {
                             }
                         }
                         .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                        .onHover { isHovering in
+                            hoveredID = isHovering ? sc.id : (hoveredID == sc.id ? nil : hoveredID)
+                        }
                     }
                     .onMove(perform: moveShortcuts)
                 }

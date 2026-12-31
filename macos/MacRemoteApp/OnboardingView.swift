@@ -17,13 +17,11 @@ struct OnboardingView: View {
     @State private var tailscaleErrorText: String?
     @State private var tailscaleEnableURL: URL?
 
-    private let pollTimer = Timer.publish(every: 0.6, on: .main, in: .common).autoconnect()
-
     private var stepTitles: [String] {
         [
             L10n.t("Control", vi: "Điều khiển"),
             L10n.t("Screen", vi: "Màn hình"),
-            L10n.t("Tailscale", vi: "Tailscale"),
+            L10n.t("Remote", vi: "Từ xa"),
             L10n.t("Pair", vi: "Ghép nối"),
         ]
     }
@@ -136,24 +134,29 @@ struct OnboardingView: View {
             state.refreshPermissionsLocal()
             if currentStep == 2 { refreshTailscale() }
         }
-        .onReceive(pollTimer) { _ in
-            pollPermissions()
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled else { break }
+                pollPermissions()
+            }
         }
     }
 
     private var stepperIndicator: some View {
-        HStack(spacing: 0) {
-            ForEach(0..<4, id: \.self) { idx in
-                let done = isStepCompleted(idx)
-                let active = idx == currentStep
+        VStack(spacing: 5) {
+            // Row 1: circles and connecting bars (vertically centered with zero magic offset)
+            HStack(spacing: 0) {
+                ForEach(0..<4, id: \.self) { idx in
+                    let done = isStepCompleted(idx)
+                    let active = idx == currentStep
 
-                Button {
-                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) {
-                        currentStep = idx
-                    }
-                    if idx == 2 { refreshTailscale() }
-                } label: {
-                    VStack(spacing: 5) {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) {
+                            currentStep = idx
+                        }
+                        if idx == 2 { refreshTailscale() }
+                    } label: {
                         ZStack {
                             Circle()
                                 .fill(done ? Color.green : (active ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06)))
@@ -176,21 +179,31 @@ struct OnboardingView: View {
                                     .foregroundStyle(active ? Color.accentColor : Color.secondary)
                             }
                         }
-
-                        Text(stepTitles[idx])
-                            .font(.system(size: 11, weight: active ? .semibold : .medium))
-                            .foregroundStyle(active ? .primary : .secondary)
+                        .frame(width: 74, height: 28)
                     }
-                    .frame(width: 74)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.f("Step %d: %@", vi: "Bước %d: %@", idx + 1, stepTitles[idx]))
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.f("Step %d: %@", vi: "Bước %d: %@", idx + 1, stepTitles[idx]))
 
-                if idx < 3 {
-                    Rectangle()
-                        .fill(isStepCompleted(idx) ? Color.green.opacity(0.7) : Color.secondary.opacity(0.22))
-                        .frame(height: 1.5)
-                        .offset(y: -9)
+                    if idx < 3 {
+                        Rectangle()
+                            .fill(isStepCompleted(idx) ? Color.green.opacity(0.7) : Color.secondary.opacity(0.22))
+                            .frame(height: 1.5)
+                    }
+                }
+            }
+
+            // Row 2: labels cleanly aligned under each circle
+            HStack(spacing: 0) {
+                ForEach(0..<4, id: \.self) { idx in
+                    let active = idx == currentStep
+                    Text(stepTitles[idx])
+                        .font(.system(size: 11, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? .primary : .secondary)
+                        .lineLimit(1)
+                        .frame(width: 74)
+                    if idx < 3 {
+                        Spacer(minLength: 0)
+                    }
                 }
             }
         }
