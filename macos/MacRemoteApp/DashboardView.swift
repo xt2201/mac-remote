@@ -3,6 +3,7 @@ import SwiftUI
 
 struct PairingCardView: View {
     let state: AppState
+    var embeddedInForm: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pinInput = ""
     @State private var showPin = false
@@ -142,9 +143,12 @@ struct PairingCardView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(18)
+        .padding(embeddedInForm ? 4 : 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+        .background(
+            embeddedInForm ? AnyShapeStyle(.clear) : AnyShapeStyle(.quaternary.opacity(0.45)),
+            in: RoundedRectangle(cornerRadius: 12)
+        )
         .confirmationDialog(
             L10n.t("Revoke & regenerate QR code?", vi: "Thu hồi & tạo lại mã QR mới?"),
             isPresented: $confirmRotate,
@@ -196,25 +200,24 @@ struct DashboardView: View {
     @Bindable var state: AppState
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                // Big hero status card
+        Form {
+            Section {
                 HStack(spacing: 16) {
                     ZStack {
                         Circle()
                             .fill(heroColor.opacity(0.16))
-                            .frame(width: 52, height: 52)
+                            .frame(width: 48, height: 48)
                         Image(systemName: heroSymbol)
-                            .font(.system(size: 22, weight: .semibold))
+                            .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(heroColor)
                     }
                     .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(heroTitle)
-                            .font(.system(size: 20, weight: .bold))
+                            .font(.system(size: 18, weight: .bold))
                         Text(heroSubtitle)
-                            .font(.system(size: 13))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -225,34 +228,32 @@ struct DashboardView: View {
                         .buttonStyle(.bordered)
                     }
                 }
-                .padding(18)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
-
-                // Embedded QR + PIN card
-                PairingCardView(state: state)
-
-                // Health check strip
-                HStack(spacing: 12) {
-                    HealthPill(
-                        label: L10n.t("Control Permission", vi: "Quyền điều khiển"),
-                        ok: state.accessibilityGranted,
-                        action: { state.onOpenOnboarding?() }
-                    )
-                    HealthPill(
-                        label: L10n.t("Screen Permission", vi: "Quyền màn hình"),
-                        ok: state.screenRecordingGranted,
-                        action: { state.onOpenOnboarding?() }
-                    )
-                    HealthPill(
-                        label: L10n.t("Remote Access", vi: "Kết nối từ xa"),
-                        ok: state.tailscaleURL != nil,
-                        action: { state.onOpenOnboarding?() }
-                    )
-                }
+                .padding(.vertical, 6)
             }
-            .padding(24)
+
+            Section(L10n.t("iPhone Pairing", vi: "Ghép nối iPhone")) {
+                PairingCardView(state: state, embeddedInForm: true)
+            }
+
+            Section(L10n.t("Setup Health", vi: "Trạng thái thiết lập")) {
+                HealthRow(
+                    label: L10n.t("Control Permission", vi: "Quyền điều khiển"),
+                    ok: state.accessibilityGranted,
+                    action: { state.onOpenOnboarding?() }
+                )
+                HealthRow(
+                    label: L10n.t("Screen Permission", vi: "Quyền màn hình"),
+                    ok: state.screenRecordingGranted,
+                    action: { state.onOpenOnboarding?() }
+                )
+                HealthRow(
+                    label: L10n.t("Remote Access", vi: "Kết nối từ xa"),
+                    ok: state.tailscaleURL != nil,
+                    action: { state.onOpenOnboarding?() }
+                )
+            }
         }
+        .formStyle(.grouped)
         .navigationTitle(L10n.t("Overview", vi: "Tổng quan"))
     }
 
@@ -291,25 +292,30 @@ struct DashboardView: View {
     }
 }
 
-private struct HealthPill: View {
+private struct HealthRow: View {
     let label: String
     let ok: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                     .foregroundStyle(ok ? Color.green : Color.orange)
                 Text(label)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.primary)
                 Spacer(minLength: 0)
+                Text(ok ? L10n.t("Ready", vi: "Sẵn sàng") : L10n.t("Needs setup", vi: "Cần thiết lập"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(ok ? Color.secondary : Color.orange)
+                if !ok {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(label): \(ok ? L10n.t("Ready", vi: "Sẵn sàng") : L10n.t("Needs setup", vi: "Cần thiết lập"))")

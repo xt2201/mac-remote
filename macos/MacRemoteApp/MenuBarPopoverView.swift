@@ -79,6 +79,23 @@ struct MenuBarPopoverView: View {
                 Spacer()
 
                 Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0.04)) {
+                        showQuickQR.toggle()
+                    }
+                } label: {
+                    Image(systemName: "qrcode")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(showQuickQR ? Color.accentColor : Color.primary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.bordered)
+                .tint(showQuickQR ? .accentColor : nil)
+                .help(L10n.t("Toggle quick pairing QR code", vi: "Chuyển nhanh mã QR ghép nối"))
+                .accessibilityLabel(showQuickQR
+                    ? L10n.t("Show controls", vi: "Hiện bảng điều khiển")
+                    : L10n.t("Show quick pairing QR code", vi: "Hiện nhanh mã QR ghép nối"))
+
+                Button {
                     onDismiss()
                     state.onOpenCompanion?(.settings)
                 } label: {
@@ -106,9 +123,11 @@ struct MenuBarPopoverView: View {
 
             if showQuickQR {
                 quickQRPanel
+                    .frame(minHeight: 280, alignment: .top)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else {
                 controlsPanel
+                    .frame(minHeight: 280, alignment: .top)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
