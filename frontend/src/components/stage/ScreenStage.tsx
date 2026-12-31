@@ -24,10 +24,57 @@ export function ScreenStage() {
   const zoomBtnRef = useRef<HTMLButtonElement>(null);
   const zoomWrapRef = useRef<HTMLDivElement>(null);
   const rippleRef = useRef<HTMLDivElement>(null);
-  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const heldRef = useRef(false);
+  const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
+  const [hudFaded, setHudFaded] = useState(false);
+
+  const isOverlayHudMode = () => {
+    if (typeof window === "undefined") return false;
+    return (
+      document.body.classList.contains("is-fullscreen") ||
+      (window.innerWidth > window.innerHeight &&
+        (window.innerWidth < 900 || window.innerHeight < 520))
+    );
+  };
+
+  const revealHud = () => {
+    setHudFaded(false);
+    if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+    if (!isOverlayHudMode() || zoomMenuOpen) return;
+    hudTimerRef.current = setTimeout(() => {
+      if (isOverlayHudMode() && !zoomMenuOpen) {
+        setHudFaded(true);
+      }
+    }, 2500);
+  };
+
+  useEffect(() => {
+    const syncOverlayMode = () => {
+      if (!isOverlayHudMode()) {
+        if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+        setHudFaded(false);
+        return;
+      }
+      if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+      if (zoomMenuOpen) {
+        setHudFaded(false);
+        return;
+      }
+      hudTimerRef.current = setTimeout(() => {
+        if (isOverlayHudMode()) setHudFaded(true);
+      }, 2500);
+    };
+    syncOverlayMode();
+    window.addEventListener("resize", syncOverlayMode);
+    const mo = new MutationObserver(syncOverlayMode);
+    mo.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    return () => {
+      if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+      window.removeEventListener("resize", syncOverlayMode);
+      mo.disconnect();
+    };
+  }, [zoomMenuOpen]);
 
   // Close zoom menu on outside tap or Escape key.
   useEffect(() => {
@@ -167,10 +214,11 @@ export function ScreenStage() {
       data-stream-live={String(live)}
       data-reconnecting={String(live && state.connState === "reconnecting")}
       aria-label={t("screenAria")}
+      onPointerDown={revealHud}
     >
       <div
         id="screen-hud-top"
-        className="pointer-events-none absolute top-2 right-2 left-2 z-[6] flex items-center justify-between gap-2"
+        className={cn("stage-hud-bar", hudFaded && "is-hud-faded")}
       >
         <div className="pointer-events-auto flex items-center gap-1">
           <button
@@ -183,12 +231,8 @@ export function ScreenStage() {
             type="button"
             aria-label={t("hudQualityAria")}
             onClick={() => {
-              if (rtt !== null && rtt >= 300) {
-                dispatch({ type: "OPEN_SHEET", sheet: "display" });
-              } else {
-                dispatch({ type: "OPEN_SHEET", sheet: "mac" });
-                dispatch({ type: "PATCH", patch: { macSubpage: "advanced" } });
-              }
+              revealHud();
+              dispatch({ type: "OPEN_SHEET", sheet: "display" });
             }}
           >
             <span className="hud-pill-face">
@@ -206,7 +250,10 @@ export function ScreenStage() {
             id="btn-retry-webrtc"
             className={cn("hud-pill-btn primary", !showRetry && "hidden")}
             type="button"
-            onClick={() => stream.retryWebRTC()}
+            onClick={() => {
+              revealHud();
+              stream.retryWebRTC();
+            }}
           >
             <span className="hud-pill-face">{t("hudRetryHigh")}</span>
           </button>
@@ -223,6 +270,7 @@ export function ScreenStage() {
                 : t("hudTouchSwitchAria", { mode: isDirect ? t("touchDirect") : t("touchTrackpad") })
             }
             onClick={() => {
+              revealHud();
               if (state.dragging) {
                 sendControl({ t: "up", btn: "left" });
                 dispatch({ type: "PATCH", patch: { dragging: false } });
@@ -251,30 +299,9 @@ export function ScreenStage() {
               type="button"
               aria-label={t("hudZoomResetAria")}
               aria-expanded={zoomMenuOpen}
-              onPointerDown={() => {
-                heldRef.current = false;
-                if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
-                holdTimerRef.current = setTimeout(() => {
-                  heldRef.current = true;
-                  setZoomMenuOpen(true);
-                }, 380);
-              }}
-              onPointerUp={() => {
-                if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
-              }}
-              onPointerCancel={() => {
-                if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
-              }}
-              onPointerLeave={() => {
-                if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
-              }}
               onClick={() => {
-                if (heldRef.current) {
-                  heldRef.current = false;
-                  return;
-                }
-                setZoomMenuOpen(false);
-                stream.resetZoom();
+                revealHud();
+                setZoomMenuOpen((prev) => !prev);
               }}
             >
               <span className="hud-pill-face">
@@ -299,8 +326,10 @@ export function ScreenStage() {
                   role="menuitem"
                   data-zoom-preset={preset}
                   onClick={() => {
+                    revealHud();
                     setZoomMenuOpen(false);
-                    stream.setZoomPreset(preset);
+                    if (preset === 1) stream.resetZoom();
+                    else stream.setZoomPreset(preset);
                   }}
                 >
                   {preset}x

@@ -800,7 +800,7 @@ def test_v5_hud_quality_pill_touch_chip_and_dock_chuot(
     assert rc["btn"] == "right"
     page.locator("#dock-btn-keys").click()
 
-    # Streaming shows quality pill; clicking it opens Mac > Nâng cao
+    # Streaming shows quality pill; clicking it opens DisplaySheet (not Mac > Nâng cao)
     page.locator("#btn-stream-cta").click()
     page.wait_for_function(
         "() => { const img = document.getElementById('screen-jpeg'); return img && !img.classList.contains('hidden') && img.naturalWidth > 0; }",
@@ -808,7 +808,7 @@ def test_v5_hud_quality_pill_touch_chip_and_dock_chuot(
     )
     assert page.locator("#stream-badge").is_visible()
     page.locator("#stream-badge").click()
-    assert page.locator("#mac-page-advanced").is_visible()
+    assert page.locator("#sheet-display").is_visible()
 
 
 def test_default_trackpad_mode_and_smooth_two_finger_screen_zoom(
@@ -859,8 +859,10 @@ def test_default_trackpad_mode_and_smooth_two_finger_screen_zoom(
     assert page.locator("#btn-zoom-reset").is_visible()
     assert not [m for m in mock_server.ws_messages() if m.get("t") == "scroll"]
 
-    # Clicking 1x resets smoothly back to scale(1)
+    # Clicking zoom pill toggles zoom menu; selecting 1x resets smoothly back to scale(1)
     page.locator("#btn-zoom-reset").click()
+    assert page.locator("#zoom-menu").is_visible()
+    page.locator("#zoom-menu [data-zoom-preset='1']").click()
     page.wait_for_timeout(300)
     assert not page.locator("#btn-zoom-reset").is_visible()
 
@@ -1012,12 +1014,21 @@ def test_iphone_ux_7_fixes_hud_alignment_kb_layout_and_direct_override(
         assert m["btnH"] >= 43.5, f"{id_name} hit-target < 44px: {m}"
         assert abs(m["faceH"] - 32.0) <= 0.5, f"{id_name} optical face != 32px: {m}"
 
-    # 2. KeyboardDrawer sets --kb-drawer-height & mini-trackpad stays visible when iOS kb is hidden
+    # 2. KeyboardDrawer sets --kb-drawer-height & mini-trackpad fills space with 0 dead gap when iOS kb is hidden
     kb_h = page.evaluate(
         "() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--kb-drawer-height')) || 0"
     )
     assert kb_h > 80, f"Expected --kb-drawer-height > 80, got {kb_h}"
     assert page.locator("#trackpad").is_visible()
+    gap_px = page.evaluate(
+        """() => {
+            const tp = document.getElementById('trackpad-panel')?.getBoundingClientRect();
+            const kb = document.getElementById('keyboard-drawer')?.getBoundingClientRect();
+            if (!tp || !kb) return 999;
+            return Math.max(0, kb.top - tp.bottom);
+        }"""
+    )
+    assert gap_px <= 16, f"Dead gap between trackpad-panel and keyboard-drawer: {gap_px}px"
     assert page.locator("#kb-live-toggle svg").count() == 1
 
     # 3. Opening keyboard on live stream auto-switches HUD touch mode to Chạm thẳng (temporary)
@@ -1041,12 +1052,12 @@ def test_iphone_ux_7_fixes_hud_alignment_kb_layout_and_direct_override(
     page.wait_for_timeout(120)
     assert "Di chuột" in (page.locator("#hud-touch-label").text_content() or "")
 
-    # 4. JPEG fallback shows actionable relay/quality alert card with low-quality switch
+    # 4. JPEG fallback shows actionable relay/quality alert card with low-quality switch in DisplaySheet
     page.locator("#stream-badge").click()
-    assert page.locator("#relay-latency-alert-advanced").is_visible()
-    page.locator("#btn-switch-low-quality-advanced").click()
-    assert not page.locator("#btn-switch-low-quality-advanced").is_visible()
-    page.locator("#sheet-mac [data-close-sheet]").click()
+    assert page.locator("#relay-latency-alert-main").is_visible()
+    page.locator("#btn-switch-low-quality-main").click()
+    assert not page.locator("#btn-switch-low-quality-main").is_visible()
+    page.locator("#sheet-display [data-close-sheet]").click()
 
     # 5. Live EN/VI language switching without page reload
     page.locator("#dock-btn-mac").click()

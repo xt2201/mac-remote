@@ -1325,6 +1325,75 @@ button.ui-list-row:active:not(:disabled) {
   -webkit-user-select: none;
 }
 
+.stage-hud-bar {
+  position: relative;
+  flex: 0 0 36px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  background: var(--background);
+  border-bottom: var(--hairline);
+  z-index: 6;
+  overflow: visible;
+  transition: opacity var(--motion-state);
+}
+
+.stage-hud-bar .hud-pill-btn {
+  min-height: 44px;
+  margin-block: -4px;
+}
+
+.stage-hud-bar .hud-pill-face {
+  height: 32px;
+  min-height: 32px;
+  background: var(--secondary);
+  border-color: var(--border);
+  color: var(--foreground);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+.stage-hud-bar .hud-pill-btn.primary .hud-pill-face {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.stage-hud-bar .hud-pill-btn.is-dragging .hud-pill-face {
+  background: var(--selected-bg);
+  border-color: var(--selected-bg);
+  color: var(--selected-fg);
+}
+
+.stage-hud-bar .hud-pill-btn.is-bad .hud-pill-face {
+  border-color: var(--destructive);
+}
+
+.topbar-state-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.topbar-state-icon::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+
 .control-main[data-split="balanced"] .control-stage {
   flex: 0 0 auto;
   aspect-ratio: 16 / 10;
@@ -1865,29 +1934,36 @@ body.kb-open .app-shell {
 }
 
 body.kb-open .topbar,
-body.kb-open .split-handle,
 body.kb-open .control-dock,
 body.kb-open .control-mod-bar {
   display: none;
 }
 
+body.kb-open.kb-ios-active .split-handle,
 body.kb-open.kb-ios-active .trackpad-panel {
   display: none;
 }
 
-body.kb-open:not(.kb-ios-active) .trackpad-panel {
-  flex: 0 0 clamp(104px, 18dvh, 148px);
+body.kb-open:not(.kb-ios-active) .control-main .trackpad-panel {
+  flex: 1 1 auto;
+  min-height: 112px;
 }
 
-body.kb-open .control-stage {
+body.kb-open.kb-ios-active .control-main .control-stage {
   flex: 1 1 auto;
-  max-height: none;
   aspect-ratio: auto;
+  max-height: none;
 }
 
 @media (orientation: landscape) and (max-height: 519px) {
-  body.kb-open:not(.kb-ios-active) .trackpad-panel {
+  body.kb-open:not(.kb-ios-active) .control-main .trackpad-panel,
+  body.kb-open:not(.kb-ios-active) .split-handle {
     display: none;
+  }
+  body.kb-open:not(.kb-ios-active) .control-main .control-stage {
+    flex: 1 1 auto;
+    aspect-ratio: auto;
+    max-height: none;
   }
 }
 
@@ -1898,6 +1974,36 @@ body.is-fullscreen .trackpad-panel,
 body.is-fullscreen .control-mod-bar,
 body.is-fullscreen .split-handle {
   display: none !important;
+}
+
+body.is-fullscreen .stage-hud-bar {
+  position: absolute;
+  top: var(--space-2);
+  left: calc(var(--sal) + var(--space-2));
+  right: calc(var(--sar) + var(--space-2));
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border-bottom: none;
+  pointer-events: none;
+}
+
+body.is-fullscreen .stage-hud-bar .hud-pill-btn {
+  margin-block: 0;
+}
+
+body.is-fullscreen .stage-hud-bar .hud-pill-face {
+  background: var(--glass-hud);
+  border-color: var(--glass-hud-border);
+  color: var(--stage-foreground);
+  box-shadow: inset 0 1px 0 var(--surface-rim);
+  backdrop-filter: saturate(160%) blur(18px);
+  -webkit-backdrop-filter: saturate(160%) blur(18px);
+}
+
+body.is-fullscreen .stage-hud-bar.is-hud-faded {
+  opacity: 0;
+  pointer-events: none;
 }
 
 body.is-fullscreen .control-stage {
@@ -1991,6 +2097,32 @@ body.is-fullscreen .dock-reveal-edge {
   }
   .app-shell:not(.dock-hidden) #screen-hud-top {
     right: calc(var(--sar) + 68px);
+  }
+  .app-shell .stage-hud-bar {
+    position: absolute;
+    top: var(--space-2);
+    left: calc(var(--sal) + var(--space-2));
+    right: calc(var(--sar) + var(--space-2));
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+    border-bottom: none;
+    pointer-events: none;
+  }
+  .app-shell .stage-hud-bar .hud-pill-btn {
+    margin-block: 0;
+  }
+  .app-shell .stage-hud-bar .hud-pill-face {
+    background: var(--glass-hud);
+    border-color: var(--glass-hud-border);
+    color: var(--stage-foreground);
+    box-shadow: inset 0 1px 0 var(--surface-rim);
+    backdrop-filter: saturate(160%) blur(18px);
+    -webkit-backdrop-filter: saturate(160%) blur(18px);
+  }
+  .app-shell .stage-hud-bar.is-hud-faded {
+    opacity: 0;
+    pointer-events: none;
   }
   .app-shell .control-dock {
     position: fixed;
